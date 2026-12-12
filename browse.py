@@ -132,7 +132,8 @@ def browse(library, params, *, overview):
                 [*args, params.size, (page - 1) * params.size],
             )
         ]
-        rows = {i["id"]: i for i in library.items(ids=ids, full=False)} if ids else {}
+        items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
+        rows = {item["id"]: item for item in items}
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         if overview:
             result.update(dashboard(db, params.group_id))

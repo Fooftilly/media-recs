@@ -1,6 +1,6 @@
 <script setup>
 import { useLibrary } from '../useLibrary'
-import { MessageSquare, Tag, Folder, X, Plus, Trash2 } from '@lucide/vue'
+import { MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
@@ -91,6 +91,14 @@ function remove(item) {
       </div>
       <div class="item-footer">
         <ItemMetadata :item="item" />
+        <button
+          class="icon quick-edit"
+          title="Edit details"
+          aria-label="Edit details"
+          @click="show('edit', item)"
+        >
+          <Pencil />
+        </button>
         <button class="icon danger" title="Delete" aria-label="Delete" @click="remove(item)">
           <Trash2 />
         </button>

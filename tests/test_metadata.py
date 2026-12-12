@@ -23,6 +23,15 @@ class MetadataTests(LibraryCase):
             "language": "en",
             "thumbnail": "https://example.org/thumb",
             "view_count": 120,
+            "uploader": "Piano Studio",
+            "uploader_id": "@piano",
+            "like_count": 12,
+            "comment_count": 0,
+            "channel_follower_count": 321,
+            "availability": "public",
+            "license": "Creative Commons",
+            "live_status": "was_live",
+            "formats": [{"url": "not-for-storage"}],
         }
         with patch("metadata.run_bounded") as run:
             run.return_value.returncode = 0
@@ -39,6 +48,19 @@ class MetadataTests(LibraryCase):
         self.assertEqual(saved["metadata"]["published"], "2024-03-05")
         self.assertEqual(saved["metadata"]["duration_seconds"], 15)
         self.assertEqual(saved["metadata"]["title"], "Publisher title")
+        self.assertEqual(saved["metadata"]["author"], "Piano Studio")
+        self.assertNotIn("formats", saved["metadata"])
+        for key in (
+            "like_count",
+            "comment_count",
+            "channel_follower_count",
+            "uploader_id",
+            "license",
+            "live_status",
+            "availability",
+        ):
+            self.assertEqual(saved["metadata"][key], info[key])
+            self.assertNotIn(key, summary["metadata"])
         self.assertEqual(saved["title"], PICK["title"])
         self.assertEqual(saved["reason"], PICK["reason"])
         self.assertEqual(saved["rating"], "neutral")
@@ -54,6 +76,36 @@ class MetadataTests(LibraryCase):
         with patch("metadata.fetch", return_value={"title": "New title"}):
             self.assertTrue(metadata.process_one(self.db))
         self.assertEqual(self.db.items()[0]["metadata"]["title"], "New title")
+
+    def test_owner_sees_updated_defaults_only_for_overrides(self):
+        self.owner.post("/items", json={"urls": [VIDEO], "rating": "like"}).raise_for_status()
+        with patch("metadata.fetch", return_value={"title": "First", "duration_seconds": 0}):
+            self.assertTrue(metadata.process_one(self.db))
+        row = self.owner.get("/library").json()["items"][0]
+        self.assertNotIn("defaults", row)
+        overrides = {"title": "My correction", "duration_seconds": 12, "channel": "Manually named"}
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Local", "corrections": overrides, "edit_version": row["edit_version"]},
+        ).raise_for_status()
+        self.owner.post("/items/1/refresh").raise_for_status()
+        with patch(
+            "metadata.fetch",
+            return_value={"title": "Updated", "duration_seconds": 0, "description": "Notes"},
+        ):
+            self.assertTrue(metadata.process_one(self.db))
+        edited = self.owner.get("/page").json()["items"][0]
+        self.assertEqual(
+            edited["defaults"], {"title": "Updated", "duration_seconds": 0, "channel": None}
+        )
+        self.assertEqual(edited["metadata"]["title"], "My correction")
+        self.assertEqual(edited["title"], "Local")
+        self.assertNotIn("defaults", self.call("get_item", item_id=1))
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "", "corrections": {}, "edit_version": edited["edit_version"]},
+        ).raise_for_status()
+        self.assertEqual(self.db.items()[0]["metadata"]["title"], "Updated")
 
     def test_delete_during_fetch(self):
         self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()

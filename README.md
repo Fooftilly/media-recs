@@ -95,8 +95,13 @@ links again after signing in. Keep this key private.
   **Statistics** counts accepted picks as liked agent videos divided by
   all saved agent videos, including pending picks. Deleted links leave
   the calculation.
-- Select links across pages to rate, tag, group, change status, refresh
-  or delete in one transaction. Check the selection count before deleting.
+- Tick a thumbnail to start selecting. Click other thumbnails to toggle
+  selection. Titles still open links. **Select page** toggles the current
+  page. The floating bar shows the total and how many selected links are
+  outside the current page or filter. Minimize it to keep browsing.
+  **Clear** or Escape exits selection.
+- Rate, tag, group, change status, refresh or delete the selection in
+  one transaction. Check the selection count before deleting.
   **Library tools** can rename a tag or merge it into an existing tag.
 - **Preferences** stores permanent exclusions independently of saved
   items. Exclude a video by ID or URL, a creator by channel ID or exact
@@ -298,7 +303,9 @@ new links wait until the web server starts. Imports and ratings work offline.
   concurrent thumbnail downloads. The five-second deadline includes queue
   time, DNS and the full response. Images are limited to 512 KiB.
 - Open **Metadata → Edit title and metadata** for persistent overrides.
-  Remove a correction to resume using the fetched value. Use **Transcript**
+  The pencil shortcut opens the same editor. **Library title** is an optional
+  display name. Untouched fields follow the latest lookup. Choose **Reset**
+  next to a correction and save to use the source again. Use **Transcript**
   on a video to explicitly request available captions for a language code.
   Saved captions are searchable and visible to agents. Caption availability
   depends on YouTube and the selected language.
@@ -306,7 +313,10 @@ new links wait until the web server starts. Imports and ratings work offline.
   The UI and MCP still receive ordinary watch links. Articles keep their URLs.
 - yt-dlp runs with downloads disabled. When available, the cache includes
   title, description, channel name and ID, publication date, duration,
-  thumbnail URL, categories, tags, language, view count and availability.
+  thumbnail URL, categories, tags, language, view count, availability,
+  uploader name and ID, likes, comment and subscriber counts, license
+  and live status. Publisher statistics are separate from your ratings.
+  Refresh existing entries to get new fields or wait for the next lookup.
   YouTube restrictions or changes can prevent extraction.
 - For articles the worker requests the saved URL, follows up to three
   redirects and reads up to 512 KiB of HTML for title, description, author

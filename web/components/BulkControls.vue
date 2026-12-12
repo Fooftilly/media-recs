@@ -1,25 +1,48 @@
 <script setup>
 import { useLibrary, options, ratings } from '../useLibrary'
 import ChoiceButtons from './ChoiceButtons.vue'
-import { ref, computed, toRefs, watch } from 'vue'
+import { ref, computed, toRefs, watch, onMounted, onUnmounted } from 'vue'
+import { X, ChevronDown, CheckCheck } from '@lucide/vue'
 const ui = useLibrary()
 const { info, sort, checked } = toRefs(ui)
 const operation = ref('rate'),
-  bulkValue = ref('')
+  bulkValue = ref(null)
+const minimized = ref(false)
+const visibleCount = computed(() =>
+  ui.pageReady ? info.value.items.filter((i) => checked.value.includes(i.id)).length : 0,
+)
+const partial = computed(
+  () => visibleCount.value > 0 && visibleCount.value < info.value.items.length,
+)
+function clearOnEscape(event) {
+  if (
+    event.key !== 'Escape' ||
+    ui.writing ||
+    !ui.checked.length ||
+    document.querySelector('dialog[open]')
+  )
+    return
+  if (event.target.closest?.('textarea,input:not([type=checkbox])')) return
+  ui.clearSelection()
+}
+onMounted(() => window.addEventListener('keydown', clearOnEscape))
+onUnmounted(() => window.removeEventListener('keydown', clearOnEscape))
 const groups = computed(() => ui.info.groups)
 watch(operation, () => {
-  bulkValue.value = ''
+  bulkValue.value = operation.value === 'tag' ? '' : null
 })
 watch(
   () => checked.value.length,
   (count) => {
     if (!count) {
       operation.value = 'rate'
-      bulkValue.value = ''
+      bulkValue.value = null
+      minimized.value = false
     }
   },
 )
 const valid = computed(() => {
+  if (operation.value === 'rate') return bulkValue.value !== null
   if (operation.value === 'group') return groups.value.some((g) => g.id === bulkValue.value)
   if (operation.value === 'status') return options.status.includes(bulkValue.value)
   if (operation.value === 'tag') return /[^,\s]/.test(bulkValue.value)
@@ -27,7 +50,9 @@ const valid = computed(() => {
 })
 function togglePage(on) {
   if (!ui.pageReady) return
-  for (const item of ui.info.items) ui.toggle(item, on)
+  for (const item of ui.info.items) {
+    if (checked.value.includes(item.id) !== on) ui.toggle(item, on)
+  }
 }
 function bulk() {
   if (!ui.pageReady || !valid.value || !ui.checked.length) return
@@ -41,7 +66,12 @@ function bulk() {
     )
   )
     return
-  const body = { ids: ui.checked, versions: ui.versions, action, value: String(bulkValue.value) }
+  const body = {
+    ids: ui.checked,
+    versions: ui.versions,
+    action,
+    value: String(bulkValue.value ?? ''),
+  }
   if (action === 'tag')
     body.tags = bulkValue.value
       .split(',')
@@ -65,54 +95,74 @@ function bulk() {
     <label class="select-page"
       ><input
         type="checkbox"
-        :disabled="!ui.pageReady"
-        :checked="
-          ui.pageReady && info.items.length > 0 && info.items.every((i) => checked.includes(i.id))
-        "
+        :disabled="!ui.pageReady || !info.items.length"
+        :indeterminate="partial"
+        :checked="visibleCount > 0 && visibleCount === info.items.length"
         @change="togglePage($event.target.checked)"
       />
       Select page</label
     >
-    <button v-if="checked.length" @click="ui.clearSelection()">Clear {{ checked.length }}</button>
   </div>
-  <form class="panel bulk" v-if="checked.length" @submit.prevent="bulk">
-    <ChoiceButtons
-      label="Bulk action"
-      v-model="operation"
-      :options="['rate', 'status', 'tag', 'group', 'refresh', 'delete']"
-    />
-    <ChoiceButtons
-      v-if="operation === 'rate'"
-      label="Bulk rating"
-      v-model="bulkValue"
-      :options="[{ id: '', label: 'Unrated' }, ...ratings]"
-    />
-    <ChoiceButtons
-      v-if="operation === 'status'"
-      label="Bulk status"
-      v-model="bulkValue"
-      :options="options.status"
-    />
-    <input
-      v-if="operation === 'tag'"
-      required
-      v-model="bulkValue"
-      placeholder="Comma-separated tags"
-    />
-    <template v-if="operation === 'group'">
+  <section v-if="checked.length" class="selection" aria-label="Selected links">
+    <div class="selection-head">
+      <CheckCheck />
+      <strong aria-live="polite">{{ checked.length }} selected</strong>
+      <span v-if="ui.pageReady && visibleCount !== checked.length"
+        >{{ checked.length - visibleCount }} off page</span
+      >
+      <button
+        class="icon"
+        type="button"
+        :aria-label="minimized ? 'Show actions' : 'Minimize actions'"
+        :aria-expanded="!minimized"
+        @click="minimized = !minimized"
+      >
+        <ChevronDown />
+      </button>
+      <button type="button" class="clear" @click="ui.clearSelection()"><X />Clear</button>
+    </div>
+    <form class="bulk" v-show="!minimized" @submit.prevent="bulk">
       <ChoiceButtons
-        class="scroll-choices"
-        label="Bulk group"
-        v-model="bulkValue"
-        :options="groups.map((g) => ({ id: g.id, label: g.name }))"
+        label="Bulk action"
+        v-model="operation"
+        :options="['rate', 'status', 'tag', 'group', 'refresh', 'delete']"
       />
-      <p v-if="!groups.length">Create a group first.</p>
-    </template>
-    <button
-      :disabled="!ui.pageReady || !valid"
-      :class="operation === 'delete' ? 'danger' : 'primary'"
-    >
-      Apply to {{ checked.length }}
-    </button>
-  </form>
+      <ChoiceButtons
+        v-if="operation === 'rate'"
+        label="Bulk rating"
+        v-model="bulkValue"
+        :options="[{ id: '', label: 'Unrated' }, ...ratings]"
+      />
+      <ChoiceButtons
+        v-if="operation === 'status'"
+        label="Bulk status"
+        v-model="bulkValue"
+        :options="options.status"
+      />
+      <input
+        v-if="operation === 'tag'"
+        required
+        v-model="bulkValue"
+        aria-label="Tags for selected links"
+        placeholder="Comma-separated tags"
+      />
+      <template v-if="operation === 'group'">
+        <ChoiceButtons
+          class="scroll-choices"
+          label="Bulk group"
+          v-model="bulkValue"
+          :options="groups.map((g) => ({ id: g.id, label: g.name }))"
+        />
+        <p v-if="!groups.length">Create a group first.</p>
+      </template>
+      <p v-if="operation === 'delete'" class="blocked">Delete selected links and their feedback?</p>
+      <p v-if="operation === 'refresh'">Request fresh metadata from the sources.</p>
+      <button
+        :disabled="!ui.pageReady || !valid"
+        :class="operation === 'delete' ? 'danger' : 'primary'"
+      >
+        Apply to {{ checked.length }}
+      </button>
+    </form>
+  </section>
 </template>

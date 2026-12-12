@@ -1,0 +1,158 @@
+.metadata {
+  font-size: 13px;
+}
+.metadata summary,
+.state,
+.field-head,
+.source-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.metadata summary {
+  list-style: none;
+  min-height: 34px;
+  font-weight: 550;
+  color: #474950;
+}
+.metadata summary:hover {
+  color: #111214;
+}
+.metadata summary::-webkit-details-marker {
+  display: none;
+}
+.metadata[open] summary svg {
+  transform: rotate(180deg);
+}
+.state {
+  display: inline-flex;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+  text-transform: capitalize;
+}
+.state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #858891;
+}
+.state.ready::before {
+  background: #22805d;
+}
+.state.failed::before,
+.state.unavailable::before {
+  background: #c33142;
+}
+.state.queued::before {
+  background: #b77810;
+}
+.metadata .actions {
+  gap: 6px;
+  margin: 8px 0;
+}
+.metadata button {
+  font-size: 12px;
+  padding: 6px 10px;
+  gap: 6px;
+  min-height: 32px;
+}
+.metadata dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 14px;
+}
+.metadata dt {
+  color: var(--muted);
+}
+.metadata dd {
+  margin: 0;
+}
+.metadata .description {
+  white-space: pre-wrap;
+  max-height: 200px;
+  overflow: auto;
+}
+.metadata-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 16px;
+}
+.metadata-fields .wide {
+  grid-column: 1/-1;
+}
+.source-head {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.source-head h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.source-head + p,
+.details p {
+  font-size: 13px;
+}
+.field-head {
+  justify-content: space-between;
+  min-height: 26px;
+}
+.field-head label {
+  margin: 0;
+}
+.field-head button {
+  background: transparent;
+  min-height: 26px;
+  padding: 3px 6px;
+  font-size: 12px;
+  gap: 4px;
+  color: #b00824;
+}
+.field-head button:hover {
+  background: #fff1f2;
+}
+.field-head svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.metadata-fields :is(textarea, input) {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.metadata-fields textarea {
+  vertical-align: top;
+}
+.details .actions {
+  margin-top: 14px;
+}
+.details label span {
+  display: block;
+  margin-top: 5px;
+}
+@media (max-width: 560px) {
+  .metadata-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .details :is(textarea, input) {
+    font-size: 16px;
+  }
+}
+
+.details input:not([type='checkbox']),
+.details textarea {
+  padding-block: 8px;
+}
+.details input:focus-visible,
+.details textarea:focus-visible {
+  border-color: #185ecc;
+  outline: 3px solid #185ecc21;
+  outline-offset: 0;
+}
+.metadata-fields > div:has(.field-head button) :is(input, textarea) {
+  border-color: #c18d97;
+}

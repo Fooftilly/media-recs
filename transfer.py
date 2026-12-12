@@ -173,7 +173,13 @@ def validate_fields(data):
         if k in ("tags", "categories"):
             if not isinstance(v, list) or not all(isinstance(t, str) for t in v):
                 raise ValueError("Invalid metadata labels.")
-        elif k in ("duration_seconds", "view_count"):
+        elif k in (
+            "duration_seconds",
+            "view_count",
+            "like_count",
+            "comment_count",
+            "channel_follower_count",
+        ):
             if v is not None and (type(v) not in (float, int) or v < 0):
                 raise ValueError("Invalid number.")
         elif v is not None and not isinstance(v, str):

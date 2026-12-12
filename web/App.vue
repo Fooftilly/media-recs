@@ -94,7 +94,7 @@ function deleteGroup() {
       </button>
     </header>
     <LibraryNav v-show="navigation" :inert="writing" @navigate="navigate" />
-    <main :inert="writing">
+    <main :inert="writing" :class="{ selecting: ui.checked.length }">
       <div class="heading">
         <h1>
           {{ libraryTabs.find((t) => t.id === filter).name
