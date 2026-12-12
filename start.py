@@ -238,28 +238,32 @@ def chatgpt(lock, prepare):
                     with process(
                         lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
                     ) as tunnel:
-                        since = time.monotonic()
+                        restart_at = time.monotonic() + 60
                         while tunnel.poll() is None:
                             try:
-                                healthy = chatgpt_setup.connected(url)
+                                health = chatgpt_setup.poll_health(url)
                             except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
-                            if healthy:
+                            # Repeated or missing observations cannot renew this deadline.
+                            restart_at = max(restart_at, health.poll_until)
+                            if health.connected:
                                 if not announced:
                                     chatgpt_setup.instructions()
                                     announced = True
-                                state["last_success"] = int(time.time())
+                                state["last_success"] = int(health.last_success)
                                 report("Connected")
-                                since = time.monotonic()
                                 delay = 1
-                            elif time.monotonic() - since >= 60:
-                                report("Retrying", "No healthy OpenAI poll for 60 seconds.")
-                                break
-                            elif state["state"] == "Connected":
-                                report("Interrupted", "Tunnel health check failed.")
                             else:
-                                report(state["state"])
+                                if time.monotonic() >= restart_at:
+                                    report(
+                                        "Retrying", "OpenAI polling stalled. Restarting the tunnel."
+                                    )
+                                    break
+                                if state["state"] == "Connected":
+                                    report("Interrupted", "Tunnel health check failed.")
+                                else:
+                                    report(state["state"])
                             wait(owner, 2)
                         else:
                             report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
@@ -306,19 +310,19 @@ def main():
         "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
     )
     args = parser.parse_args()
-    from launch_guard import preferences
+    from launch_guard import preferences, require_existing
 
     os.environ.pop("YT_RECS_STATUS", None)
-    database, keep, remember = preferences(args)
-    # Keep the resolved path on launcher re-exec as well as the first run.
+    selection, keep, remember = preferences(args)
+    database = selection.path
+    # Argparse uses the last occurrence. Preserve that selection across
+    # re-exec from the checkout, even when a wrapper supplied a default.
     if args.database is not None:
-        for i, value in enumerate(sys.argv):
+        for i, value in enumerate(sys.argv[1:], start=1):
             if value == "--database":
                 sys.argv[i + 1] = str(database)
-                break
-            if value.startswith("--database="):
+            elif value.startswith("--database="):
                 sys.argv[i] = "--database=" + str(database)
-                break
     os.chdir(ROOT)
     lock = checkout_lock()
     if args.chatgpt:
@@ -337,7 +341,8 @@ def main():
     else:
 
         def preflight(target, git):
-            if database.exists() or database.is_symlink():
+            if selection.must_exist or database.exists() or database.is_symlink():
+                require_existing(database)
                 if not Path(PYTHON).is_file():
                     prepare_python(lock)
                 run(
@@ -352,6 +357,7 @@ def main():
     prepare_python(lock)
     prepare_ui(lock)
     run(lock, PYTHON, "manage.py", "doctor")
+    require_existing(database)
     remember()
     if args.chatgpt:
         chatgpt(lock, args.prepare)

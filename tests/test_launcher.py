@@ -218,15 +218,33 @@ launcher.restart(launcher.checkout_lock())
         caller = Path.cwd()
         repo = caller / "repo"
         repo.mkdir()
-        for options in (["--database", "custom.db"], ["--database=custom.db"]):
+        for options in (
+            ["--database", "custom.db"],
+            ["--database=custom.db"],
+            ["--database", "default.db", "--database", "custom.db"],
+            ["--database=default.db", "--database", "custom.db"],
+            ["--database", "default.db", "--database=custom.db"],
+            ["--database=default.db", "--database=custom.db"],
+        ):
             with (
                 contextlib.chdir(caller),
                 patch.dict(os.environ, HOME=str(caller)),
                 patch.object(start, "ROOT", repo),
-                patch.object(sys, "argv", ["start.py", *options]),
+                patch.object(sys, "argv", ["start.py", "--update", "--remember", *options]),
                 patch.object(start, "checkout_lock", side_effect=RuntimeError("stop")),
             ):
                 with self.assertRaisesRegex(RuntimeError, "stop"):
                     start.main()
                 self.assertEqual(os.environ["YT_RECS_DB"], str(caller / "custom.db"))
                 self.assertEqual(sys.argv[-1].split("=")[-1], str(caller / "custom.db"))
+                with patch("os.execve") as execute:
+                    start.restart(self.lock)
+                _, argv, env = execute.call_args.args
+                self.assertNotIn("--update", argv)
+                self.assertIn("--remember", argv)
+                self.assertEqual(env["YT_RECS_DB"], str(caller / "custom.db"))
+                # Parse again in the checkout, exactly as the new interpreter will.
+                with patch.object(sys, "argv", argv[1:]), patch.dict(os.environ, env):
+                    with self.assertRaisesRegex(RuntimeError, "stop"):
+                        start.main()
+                    self.assertEqual(os.environ["YT_RECS_DB"], str(caller / "custom.db"))

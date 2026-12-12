@@ -13,6 +13,7 @@ def install(db):
       kind TEXT NOT NULL, spec TEXT NOT NULL)""")
     db.execute("""CREATE TABLE watch_later(
       item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, position INTEGER NOT NULL)""")
+    db.execute("CREATE INDEX later_order ON watch_later(position,item_id)")
     db.execute("""CREATE TABLE recycle(
       id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,summary TEXT,data TEXT,
       created TEXT DEFAULT CURRENT_TIMESTAMP)""")
@@ -30,7 +31,7 @@ def overview(db):
 
 
 class Move(BaseModel):
-    action: Literal["add", "remove", "before", "after"]
+    action: Literal["add", "remove", "before", "after", "up", "down"]
     target: int | None = None
 
 
@@ -43,6 +44,22 @@ def move(db, item, body):
         return
     if body.action == "remove":
         db.execute("DELETE FROM watch_later WHERE item_id=?", (item,))
+        return
+    if body.action in ("up", "down"):
+        row = db.execute("SELECT position FROM watch_later WHERE item_id=?", (item,)).fetchone()
+        if row is None:
+            raise ValueError("This item is no longer queued.")
+        order = "DESC" if body.action == "up" else "ASC"
+        op = "<" if body.action == "up" else ">"
+        neighbor = db.execute(
+            f"SELECT item_id,position FROM watch_later WHERE position{op}? ORDER BY position {order} LIMIT 1",
+            (row[0],),
+        ).fetchone()
+        if neighbor is not None:
+            db.executemany(
+                "UPDATE watch_later SET position=? WHERE item_id=?",
+                [(neighbor[1], item), (row[0], neighbor[0])],
+            )
         return
     places = dict(
         db.execute(
@@ -111,10 +128,42 @@ def capture(db, action, ids):
     return rows(db, f"SELECT id,{fields} FROM items WHERE id" + keys + " ORDER BY id", args)
 
 
+def renamed_views(db, old, name):
+    from library import tag_name
+
+    changes = {}
+    for key, raw in db.execute("SELECT id,spec FROM saved_views"):
+        spec = json.loads(raw)
+        for field in ("tag", "tags_all", "tags_any", "tags_none"):
+            value = spec.get(field)
+            if not value:
+                continue
+            tags = [tag_name(t) for t in value.split(",") if t.strip()]
+            if not any(t.casefold() == old for t in tags):
+                continue
+            renamed = {}
+            for tag in tags:
+                tag = name if tag.casefold() == old else tag
+                renamed.setdefault(tag.casefold(), tag)
+            spec[field] = ",".join(renamed.values())
+        if spec != json.loads(raw):
+            changes[key] = json.dumps(spec)
+    return changes
+
+
+def view_specs(db, ids):
+    return rows(
+        db,
+        "SELECT id,spec FROM saved_views WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(list(ids)),),
+    )
+
+
 @contextmanager
-def record_edit(db, action, ids):
+def record_edit(db, action, ids, *, views=None):
     ids = list(set(ids))
     before = capture(db, action, ids)
+    views_before = view_specs(db, views or ())
     yield
     summary = f"{len(ids)} links"
     if action == "delete":
@@ -124,8 +173,20 @@ def record_edit(db, action, ids):
         remember(db, action, summary, before)
     else:
         after = capture(db, action, ids)
-        if before != after:
-            remember(db, action, summary, dict(ids=ids, before=before, after=after))
+        views_after = view_specs(db, views or ())
+        if before != after or views_before != views_after:
+            remember(
+                db,
+                action,
+                summary,
+                dict(
+                    ids=ids,
+                    before=before,
+                    after=after,
+                    views_before=views_before,
+                    views_after=views_after,
+                ),
+            )
 
 
 def undo(db, key):
@@ -176,8 +237,15 @@ def undo(db, key):
                 )
     else:
         ids = data["ids"]
-        if capture(db, action, ids) != data["after"]:
+        views_after = data.get("views_after", [])
+        if (
+            capture(db, action, ids) != data["after"]
+            or view_specs(db, [v["id"] for v in views_after]) != views_after
+        ):
             raise ValueError("A later edit conflicts. Undo the newer change first.")
+        db.executemany(
+            "UPDATE saved_views SET spec=:spec WHERE id=:id", data.get("views_before", [])
+        )
         if action in ("tag", "group"):
             table = "item_tags" if action == "tag" else "memberships"
             db.execute(

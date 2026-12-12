@@ -50,8 +50,10 @@ calls. An operation already inside its transaction can finish.
 The public userscript contains no per-user data. The rate grant allows
 an atomic save_rate action. The status grant reads saved and rated flags only.
 The tag_suggestions grant reads up to 12 matching labels per nonempty prefix.
-Check playback state per active key. Wait for automatic writes before restart.
- Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
+Bind drafts to the panel's library. Finish validated playback events for the
+original video after navigation. Recheck pairing and opt-ins before each
+write. Wait for automatic writes before restart.
+Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
 checks its browser key before dispatch. Each action rechecks the key and any required scope under
 the same lock as the operation and history event. Browser grants reference credentials and playback references items. Both cascade on deletion.
 Browser credentials use a youtube: prefix on the stored digest so the MCP
@@ -67,16 +69,28 @@ An unchanged launch needs only the built UI. If you add a Vite input outside
 `web/`, include it in `prepare_ui` alongside the package manifests and Vite
 config. The launcher records input and output hashes in `.venv/ui-build`
 only after a successful build. Remove this file to force a rebuild.
+Resolve the last explicit `--database` argument before changing directories.
+Preserve that absolute path across re-exec, including repeated options.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
-Retry transient tunnel failures with capped backoff and keep the UI running. Stop the tunnel first. Signal the owner
+Give the tunnel client 60 seconds without a healthy check. Extend that window
+for a scheduled retry or active poll through its deadline plus five seconds.
+Use the client's observation time for idle and backpressured states. A
+frozen health response must never advance the watchdog. Display the actual
+last successful poll time.
+Restart exited or stalled tunnels with capped backoff and keep the UI running.
+Stop the tunnel first. Signal the owner
 with SIGTERM and hold the checkout lock until the owner has joined its
 worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
 After the first shutdown signal, ignore repeated interrupts during cleanup.
 The tunnel uses explicit flags in the checkout root and starts only
-`agents.py`. Preserve `YT_RECS_DB` when set. Pass the runtime key and
+`agents.py`. Pass the selected path to every child. Use `YT_RECS_DB` for a
+new explicit or default path during setup. Use `_YT_RECS_SAVED_DB` for a remembered
+or already existing path and for every path after diagnostics. These paths must already exist,
+including on launcher restart and tunnel retry. Never recreate their directories
+or files during initialization. Pass the runtime key and
 proxy and CA settings to the tunnel client's doctor and run commands.
 Strip them before executing the stdio agent. Keep profile, endpoint
 and MCP target overrides out of the tunnel environment.
@@ -104,6 +118,11 @@ Preserve the original wording for display. A known URL or a matching
 manual identity must never let an agent overwrite the owner's feedback.
 `watched` is the stored completion status across formats.
 
+Use the channel ID for YouTube identity when available. For other media,
+prefer explicit credits, then corrected or fetched author names, then
+channel hints. Use the same identity in profiles, filters and taste reports.
+Apply exclusions to all submitted channel hints as well as creator credits.
+
 Keep agent-submitted web pages out of automatic retrieval. Only an explicit
 owner refresh may request them. Title-only works have no metadata jobs.
 Mixed batches use the same transaction, policy, evidence and session logic
@@ -125,6 +144,11 @@ default permissions.
 Bump schema.version in the same commit as any incompatible schema change.
 The launcher compares this contract before updating and verifies the existing
 schema, SQLite integrity and foreign keys in a consistent private snapshot.
+Checkouts that share a library lock its backup directory from snapshot
+creation through verification, publication and pruning. Keep this lock
+separate from the checkout lock and from the preferences directory lock.
+Initialize the history index on new and existing current-format libraries.
+Keep the schema check read-only.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
 keys. Development databases have no migration path. Keep existing files
@@ -269,5 +293,6 @@ report queries between owner routes and the audited MCP tools.
 Discovery adds private discovery settings, per-item evidence and embeddings.
 SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
 Build embeddings outside a write transaction. Compare the corpus generation
-before publishing. Item and tag changes invalidate affected rows. Read results
-are bounded. The owner controls indexing and recommendation limits.
+before publishing. Item and tag changes invalidate the entire index because
+vectors share context. Clear the publication timestamp and allow the owner
+to erase surviving vectors without rebuilding. Keep reads bounded. The owner controls indexing and recommendation limits.

@@ -10,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from media import READING, MediaFilter
 
+# Agent pages require an explicit owner request. Title-only works have no lookup.
+AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
+
 # Only read queries accept the virtual Ungrouped section.
 GroupScope = int | Literal["ungrouped"] | None
 
@@ -53,6 +56,12 @@ class Rule(BaseModel):
     preference: Literal["exclude", "prefer", "avoid"] = "exclude"
 
 
+def ensure_history_index(db):
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS mcp_history ON history(id) WHERE operation != 'save_video'"
+    )
+
+
 def install(db):
     db.execute("""CREATE TABLE taste(
         id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, revision INTEGER NOT NULL)""")
@@ -70,7 +79,7 @@ def install(db):
     db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
-    db.execute("CREATE INDEX mcp_history ON history(id) WHERE operation != 'save_video'")
+    ensure_history_index(db)
     db.execute("""CREATE TABLE runtime(
         id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
         metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,
@@ -146,6 +155,8 @@ def transcript_or_none(text):
 
 
 def criteria(filters, query):
+    from library import tag_name
+
     tests, args = [], []
     if filters.media_type == "reading":
         tests.append("media_type IN (SELECT value FROM json_each(?))")
@@ -163,11 +174,11 @@ def criteria(filters, query):
     meta = "json_patch(metadata,corrections)"
     for mode in ("tags_all", "tags_any", "tags_none"):
         values = sorted(
-            {normalize_phrase(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
+            {tag_name(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
         )
         if not values:
             continue
-        if len(values) > 25 or any(len(t) > 60 for t in values):
+        if len(values) > 25:
             raise ValueError("Use up to 25 tags per filter.")
         match = (
             "SELECT count(*) FROM item_tags WHERE item_id=items.id AND tag_key IN ("
@@ -237,9 +248,12 @@ def channel_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
     source = f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
-    if field == "channel":
-        return f"coalesce(CASE WHEN kind!='video' THEN nullif(creator,'') END,{source})"
-    return source
+    if field == "channel_id":
+        # A publisher hint on a page is not a stable ID for its author.
+        return f"CASE WHEN kind='video' THEN {source} END"
+    author = "nullif(coalesce(json_extract(corrections,'$.author'),json_extract(metadata,'$.author')),'')"
+    return f"""CASE WHEN kind='video' THEN coalesce({source},nullif(creator,''))
+               ELSE coalesce(nullif(creator,''),{author},{source}) END"""
 
 
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
@@ -252,7 +266,7 @@ def rule_key(kind, value):
     return normalize_phrase(value).casefold()
 
 
-def excluded(policy, video, channels, topics, require_channel=False):
+def excluded(policy, video, channels, topics, *, required_channels=()):
     names = {rule_key("channel", v) for v in channels if v}
     texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:
@@ -263,10 +277,10 @@ def excluded(policy, video, channels, topics, require_channel=False):
         if kind == "video" and video == value:
             return "Excluded video"
         if kind == "channel":
-            if require_channel and not all(channels):
+            if not all(required_channels):
                 return (
                     "Supply channel and channel_id to check exclusions"
-                    if len(channels) > 1
+                    if len(required_channels) > 1
                     else "Supply creator to check exclusions"
                 )
             if value in names:
@@ -276,6 +290,16 @@ def excluded(policy, video, channels, topics, require_channel=False):
         ):
             return "Excluded topic"
     return None
+
+
+def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
+    """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
+    return excluded(
+        policy,
+        video,
+        [meta.get("channel"), meta.get("channel_id"), *credits],
+        [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+    )
 
 
 def compact(item):

@@ -17,7 +17,7 @@ function byline(item) {
   const m = item.metadata
   return [
     mediaLabels[item.media_type],
-    item.creator || m.channel || m.author || (item.youtube_id ? 'YouTube' : ''),
+    item.creator || (item.youtube_id ? m.channel || m.author || 'YouTube' : m.author || m.channel),
     m.view_count != null ? m.view_count.toLocaleString() + ' views' : '',
     item.release_year || m.published || 'Saved ' + item.created.slice(0, 10),
   ]
@@ -135,10 +135,8 @@ function drop(e) {
         <button
           v-for="(label, d) in ['Up', 'Down']"
           :key="label"
-          :disabled="!info.items[info.items.indexOf(item) + (d ? 1 : -1)]"
-          @click="
-            later(d ? 'after' : 'before', info.items[info.items.indexOf(item) + (d ? 1 : -1)].id)
-          "
+          :disabled="!ui.pageReady || ui.writing || !(d ? item.later_next : item.later_previous)"
+          @click="later(d ? 'down' : 'up')"
         >
           {{ label }}
         </button>

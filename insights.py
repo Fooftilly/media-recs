@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from catalog import Filters, GroupScope, channel_field, criteria
+from catalog import CHANNEL_IDENTITY, Filters, GroupScope, channel_field, criteria
 from library import group_scope, tag_name
 
 
@@ -70,7 +70,7 @@ def recommendation_stats(db, report):
     else:
         name = channel_field("channel")
         channel_id = channel_field("channel_id")
-        key = f"coalesce('id:'||{channel_id}, 'name:'||channel_key({name}))"
+        key = CHANNEL_IDENTITY
         label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
         identity = f"min({channel_id}) AS channel_id,"
     rows = db.execute(

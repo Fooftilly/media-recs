@@ -208,3 +208,125 @@ class MediaTests(LibraryCase):
         self.assertEqual(
             self.owner.post("/items", json=dict(urls=[], rating="like")).status_code, 400
         )
+
+    def test_video_creator_credits_preserve_stable_channel_ids(self):
+        first, second = ("UC" + c * 22 for c in "AB")
+        for i, (identity, credit, rating) in enumerate(
+            [(first, "Lab", "like"), (second, "Lab", "dislike"), (first, "", "like")], 1
+        ):
+            self.add(
+                urls=[f"https://youtu.be/{i:011d}"],
+                media_type="video",
+                creator=credit,
+                rating=rating,
+            )
+            with self.db.connect() as db:
+                db.execute(
+                    "UPDATE items SET channel_hint='Lab',channel_id_hint=? WHERE id=?",
+                    (identity, i),
+                )
+        creators = self.call("get_taste_analysis")["patterns"]["creators"]
+        self.assertEqual(
+            {r["creator"]: (r["likes"], r["dislikes"]) for r in creators},
+            {"id:" + first: (2, 0), "id:" + second: (0, 1)},
+        )
+        for key, count in [(first, 2), (second, 1)]:
+            profile = self.call("get_channel_profile", creator="id:" + key)
+            self.assertEqual(len(profile["history"]), count)
+            self.assertEqual(
+                self.owner.get("/page", params={"creator": "id:" + key}).json()["total"], count
+            )
+
+    def test_restored_page_author_in_reports_and_filters(self):
+        legacy = dict(
+            version="yt-recs/1",
+            count=1,
+            groups=[],
+            rules=[],
+            items=[
+                dict(url=FILM["url"], rating="like", source="agent", metadata={"author": "Alice"})
+            ],
+        )
+        self.owner.post(
+            "/import", json=dict(mode="restore", format="json", text=json.dumps(legacy))
+        ).raise_for_status()
+
+        def check(name):
+            key = "name:" + name.casefold()
+            self.assertEqual(self.call("get_channel_profile", creator=name)["creator"], key)
+            self.assertEqual(self.owner.get("/page", params={"creator": key}).json()["total"], 1)
+            self.assertEqual(self.owner.get("/page", params={"channel": name}).json()["total"], 1)
+            self.assertEqual(
+                self.call("get_taste_analysis")["patterns"]["creators"][0]["creator"], key
+            )
+            self.assertEqual(
+                self.call("get_recommendation_stats", filters={"channel": name})["rows"][0][
+                    "label"
+                ],
+                name,
+            )
+
+        check("Alice")
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET corrections=json_object('author','Jo')")
+        check("Jo")
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET creator='Lee',channel_id_hint='publisher'")
+        check("Lee")
+
+    def test_creator_exclusions_cover_every_submitted_channel_hint(self):
+        self.add()
+        blocked_id = "UC" + "x" * 22
+        for value in ("Blocked publisher", blocked_id):
+            self.owner.post("/rules", json={"kind": "channel", "value": value}).raise_for_status()
+        for fields, reason in [
+            ({"channel": "Blocked publisher"}, "Excluded channel"),
+            ({"channel_id": blocked_id}, "Excluded channel"),
+            ({"creator": "", "channel": "Publisher"}, "Supply creator to check exclusions"),
+        ]:
+            for tool in ("check_media_candidates", "recommend_media"):
+                result = self.call(tool, items=[FILM | fields])["result"][0]
+                self.assertEqual(result.get("blocked"), reason)
+            self.assertEqual(len(self.db.items()), 1)
+        allowed = FILM | {"channel": "Publisher", "channel_id": "UC" + "a" * 22}
+        self.assertEqual(
+            self.call("check_media_candidates", items=[allowed])["result"][0]["status"], "eligible"
+        )
+        self.assertTrue(self.call("recommend_media", items=[allowed])["result"][0]["inserted"])
+        self.assertIsNone(self.db.items()[0]["excluded"])
+
+    def test_failed_agent_page_requires_owner_retry(self):
+        self.add()
+        self.call("recommend_media", items=[FILM])
+        self.owner.patch("/settings", json={"automatic": True}).raise_for_status()
+        self.owner.post("/items/2/refresh").raise_for_status()
+        with patch("metadata.fetch", side_effect=OSError("offline")) as fetch:
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertFalse(metadata.process_one(self.db))
+            fetch.assert_called_once()
+        with self.db.connect() as db:
+            self.assertEqual(
+                db.execute("SELECT next_refresh FROM items WHERE id=2").fetchone()[0], 0
+            )
+        state = self.owner.get("/page").json()
+        self.assertEqual(state["due"], 0)
+        self.assertEqual(state["items"][0]["metadata_status"], "failed")
+        self.assertFalse(state["items"][0]["automatic_metadata"])
+        self.owner.post("/retry").raise_for_status()
+        with patch("metadata.fetch", return_value={"title": "Reviewed"}):
+            self.assertTrue(metadata.process_one(self.db))
+        self.assertEqual(self.db.items()[0]["metadata_status"], "ready")
+
+    def test_learning_path_preserves_media_and_checks_creator_before_stage_limit(self):
+        self.add(title="Power basics")
+        self.add(title="Advanced power", media_type="course")
+        for i in range(6):
+            self.add(title=f"Power basics {i}", creator="Blocked author")
+        self.owner.post(
+            "/rules", json={"kind": "channel", "value": "Blocked author"}
+        ).raise_for_status()
+        path = self.owner.get("/path?topic=power").json()
+        self.assertEqual(
+            [(r["id"], r["media_type"], r["stage"]) for r in path],
+            [(1, "book", "Introductory"), (2, "course", "Advanced")],
+        )

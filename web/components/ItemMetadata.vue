@@ -70,7 +70,10 @@ function refreshMetadata(item) {
     >
       Automatic lookups are off. Refresh to request details now.
     </p>
-    <p v-if="item.metadata_status === 'failed' && ui.info.settings.automatic">
+    <p v-if="item.metadata_status === 'failed' && !item.automatic_metadata">
+      Select Refresh metadata or Retry failed lookups to try again.
+    </p>
+    <p v-else-if="item.metadata_status === 'failed' && ui.info.settings.automatic">
       A retry is scheduled.
     </p>
     <p v-if="item.metadata_status === 'unavailable'">

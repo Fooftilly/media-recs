@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.0
+// @version      2.2.1
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -130,6 +130,8 @@
       rated.clear()
       GM_setValue('browserKey', key)
       activeKey = key
+      // An unpaired panel can finish the action that prompted first setup.
+      if (current && !portOf(current.key)) current.key = key
     }
     return true
   }
@@ -209,8 +211,9 @@
   // progress and status tied to the library that supplied them.
   let activeKey = keyNow()
   function syncPairing() {
-    if (activeKey !== keyNow()) {
-      activeKey = keyNow()
+    const key = keyNow()
+    if (activeKey !== key || (current && current.key !== key)) {
+      activeKey = key
       rated.clear()
       current?.host.remove()
       render()
@@ -296,13 +299,15 @@
     if (ended && !node.ended) return
     if (!ended && (node.ended || node.currentTime < 1 || !Number.isFinite(node.duration))) return
     const seconds = ended ? 0 : Math.floor(node.currentTime)
-    // Serialize the final reset behind any earlier update from this player.
-    if (state.updating) {
-      if (ended) state.updating.finally(() => playback(true, node))
-      return
-    }
+    // A validated end belongs to this video even if YouTube advances
+    // before an earlier write settles. Capture both opt-ins at the event.
+    const previous = state.updating
+    if (previous && !ended) return
+    const progress = enabled('progress')
+    const watched = ended && enabled('watched')
     const report = async (name, values) => {
-      if (!enabled(name) || key !== keyNow() || id !== currentVideoId()) return
+      if (!enabled(name) || key !== keyNow()) return
+      if (!ended && (current !== state || id !== currentVideoId())) return
       try {
         await action(key, id, name, values)
         if (name === 'progress') state.position = seconds
@@ -310,8 +315,9 @@
         if (current === state && status === 403) state.button.textContent = notice(status)
       }
     }
-    state.updating = (async () => {
-      if (!ended && enabled('progress') && !state.resolved) {
+    const update = (async () => {
+      if (previous) await previous
+      if (!ended && progress && !state.resolved) {
         if (state.pendingResume) return
         try {
           const { seconds: saved } = await action(key, id, 'resume')
@@ -329,18 +335,18 @@
           return
         }
       }
-      if (current !== state) return
-      if (ended || seconds !== state.position) await report('progress', { seconds })
+      if (progress && (ended || seconds !== state.position)) await report('progress', { seconds })
       if (ended) {
         state.resolved = true
         state.pendingResume = false
       }
-      if (ended) await report('watched')
+      if (watched) await report('watched')
     })()
+    state.updating = update
     try {
-      await state.updating
+      await update
     } finally {
-      state.updating = null
+      if (state.updating === update) state.updating = null
     }
   }
   function resultId(anchor) {
@@ -514,7 +520,9 @@
     input.addEventListener('input', () => {
       clear()
       const prefix = input.value.split(',').at(-1).trim()
-      const key = keyNow(),
+      syncPairing()
+      if (state !== current) return
+      const key = state.key,
         version = revision
       if (!prefix || prefix.length > 60 || !portOf(key)) return
       const valid = () =>
@@ -614,9 +622,10 @@
       for (const action of root.querySelectorAll('button')) action.disabled = on
     }
     const run = async (fn) => {
+      syncPairing()
       if (button.disabled || current !== state || currentVideoId() !== id) return
-      const key = portOf(keyNow()) ? keyNow() : connect()
-      if (!key || current !== state || currentVideoId() !== id) return
+      const key = portOf(state.key) ? state.key : connect()
+      if (!key || key !== keyNow() || current !== state || currentVideoId() !== id) return
       state.busy(true)
       message.textContent = 'Saving…'
       try {
@@ -630,7 +639,9 @@
     function add(parent, text, fn) {
       const node = element('button', text)
       node.addEventListener('click', (e) => {
-        if (e.isTrusted && !button.disabled && current === state && id === currentVideoId()) fn()
+        if (!e.isTrusted) return
+        syncPairing()
+        if (!button.disabled && current === state && id === currentVideoId()) fn()
       })
       parent.append(node)
       return node
@@ -726,7 +737,7 @@
     const checking = enabled('status') && portOf(key) && force !== true
     host.hidden = Boolean(checking || (!enabled('status') && rated.has(id) && force !== true))
     document.body.append(host)
-    const state = (current = { host, id, button, panel: element('div') })
+    const state = (current = { host, id, key, button, panel: element('div') })
     controls(state, root)
     if (force === true) state.show(true)
     if (checking) {
@@ -756,7 +767,9 @@
     button.addEventListener('click', async (event) => {
       if (!event.isTrusted || button.disabled) return
       if (id !== currentVideoId()) return render()
-      const stored = GM_getValue('browserKey', '')
+      syncPairing()
+      if (current !== state) return
+      const stored = state.key
       const key = reconnect || !portOf(stored) ? connect() : stored
       if (!key || id !== currentVideoId()) return
       reconnect = false

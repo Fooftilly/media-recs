@@ -153,13 +153,12 @@ def analysis(db):
         raw,
         kind,
         media_type,
-        creator,
         title,
         channel,
         identity,
         meta,
         tags,
-    ) in db.execute(f"""SELECT rating,feedback,kind,media_type,creator,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
+    ) in db.execute(f"""SELECT rating,feedback,kind,media_type,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
       json_patch(metadata,corrections),(SELECT json_group_array(tag_key) FROM item_tags WHERE item_id=items.id)
       FROM items WHERE rating IS NOT NULL OR feedback!='[]' ORDER BY id DESC"""):
         total += 1
@@ -167,14 +166,12 @@ def analysis(db):
         reasons = json.loads(raw)
         feedback.update(reasons)
         complaints = set(REASONS["What missed"]).intersection(reasons)
+        context = set(REASONS["Other context"]).intersection(reasons)
         fmt = (
             content_format(kind, title or meta.get("title") or "", meta)
             if media_type in ("video", "web")
             else media_type.replace("_", " ").title()
         )
-        if creator:
-            channel = creator
-            identity = "name:" + catalog.rule_key("channel", creator)
         duration = meta.get("duration_seconds")
         length = None
         if isinstance(duration, (int, float)) and duration > 0:
@@ -188,11 +185,15 @@ def analysis(db):
                 else "60+ min"
             )
 
-        def observe(group, value, negative, rating=rating, complaints=complaints):
+        def observe(group, value, negative, rating=rating, complaints=complaints, context=context):
             if value and rating:
                 # A targeted complaint is evidence for that dimension only.
                 signal = rating
-                if rating == "dislike" and complaints and not negative.intersection(complaints):
+                if (
+                    rating == "dislike"
+                    and (complaints or context)
+                    and not negative.intersection(complaints)
+                ):
                     signal = "other_reason"
                 buckets[group][value][signal] += 1
 
@@ -250,52 +251,80 @@ def evaluate(db):
     return results
 
 
+def path_stage(title, feedback):
+    reasons = json.loads(feedback)
+    if (
+        re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
+        or "Too advanced" in reasons
+    ):
+        return 2
+    if (
+        re.search(
+            r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
+            title,
+            re.I,
+        )
+        or "Too basic" in reasons
+    ):
+        return 0
+    return 1
+
+
 def learning_path(library, db, topic):
-    # Interleave no levels. Prefer liked, unseen material inside each stage.
-    ids = [
-        r[0]
-        for r in db.execute(
-            """SELECT id FROM items WHERE status!='dismissed'
-       AND metadata_status!='unavailable' AND coalesce(rating,'')!='dislike' AND
-       (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),?)
-       OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,?)))
-       ORDER BY status='pending' DESC,rating='like' DESC,id DESC LIMIT 100""",
-            (topic.casefold(), topic.casefold()),
+    policy = [rule for rule in catalog.rules(db) if rule["preference"] == "exclude"]
+
+    def eligible(video, title, reason, meta, credits, tags, groups):
+        return not catalog.saved_exclusion(
+            policy,
+            video,
+            title,
+            reason,
+            json.loads(meta),
+            json.loads(credits),
+            json.loads(tags),
+            json.loads(groups),
         )
-    ]
-    stages = [[], [], []]
-    if not ids:
+
+    db.create_function("path_stage", 2, path_stage, deterministic=True)
+    db.create_function("path_eligible", 7, eligible, deterministic=True)
+    # Rank eligible rows once. A rare or absent stage must not force repeated
+    # searches or full hydration of every matching item.
+    matches = db.execute(
+        """WITH candidates AS MATERIALIZED (
+            SELECT id, status='pending' AS pending, coalesce(rating='like',0) AS liked,
+                path_stage(coalesce(nullif(title,''),
+                    nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
+            FROM items WHERE status!='dismissed' AND metadata_status!='unavailable'
+              AND coalesce(rating,'')!='dislike'
+              AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
+                OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
+              AND (:unrestricted OR path_eligible(youtube_id,title,reason,json_patch(metadata,corrections),
+                   json_array(channel_hint,channel_id_hint,creator),
+                   (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
+                   (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
+                    WHERE item_id=items.id)))
+        ), ranked AS (
+            SELECT id,stage,row_number() OVER (
+                PARTITION BY stage ORDER BY pending DESC,liked DESC,id DESC
+            ) AS position FROM candidates
+        ) SELECT id,stage FROM ranked WHERE position<=5 ORDER BY stage,position""",
+        {"term": topic.casefold(), "unrestricted": not policy},
+    ).fetchall()
+    if not matches:
         return []
-    hydrated = {r["id"]: r for r in library.items(ids=ids, full=False)}
-    for key in ids:
-        row = hydrated[key]
-        if row["excluded"]:
-            continue
-        title = row["title"] or row["metadata"].get("title") or row["url"]
-        level = (
-            2
-            if re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
-            or "Too advanced" in row["feedback"]
-            else 0
-            if re.search(
-                r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
-                title,
-                re.I,
-            )
-            or "Too basic" in row["feedback"]
-            else 1
+    ids = [key for key, _ in matches]
+    rows = {r["id"]: r for r in library.items(ids=ids, full=False)}
+    return [
+        dict(
+            id=key,
+            media_type=rows[key]["media_type"],
+            title=rows[key]["title"] or rows[key]["metadata"].get("title") or rows[key]["url"],
+            url=rows[key]["url"],
+            stage=["Introductory", "Practice", "Advanced"][level],
+            status=rows[key]["status"],
         )
-        stages[level].append(
-            dict(
-                id=key,
-                media_type=row["media_type"],
-                title=title,
-                url=row["url"],
-                stage=["Introductory", "Practice", "Advanced"][level],
-                status=row["status"],
-            )
-        )
-    return [item for stage in stages for item in stage[:5]]
+        for key, level in matches
+    ]
 
 
 def routes(app, library):

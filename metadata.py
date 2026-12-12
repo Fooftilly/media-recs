@@ -15,6 +15,7 @@ import time
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
+from catalog import AUTOMATIC_METADATA
 from library import WATCH_PREFIX, normalize
 
 DAY = 86400
@@ -270,9 +271,9 @@ def process_one(library, stop=None):
         if db.execute("SELECT active FROM runtime").fetchone()[0] is not None:
             return False
         item = db.execute(
-            """SELECT id,youtube_id,url,revision FROM items
+            f"""SELECT id,youtube_id,url,revision FROM items
             WHERE kind!='work' AND next_refresh<=unixepoch()
-            AND (next_refresh=-1 OR (? AND (source='owner' OR kind='video')))
+            AND (next_refresh=-1 OR (? AND {AUTOMATIC_METADATA}))
             ORDER BY next_refresh,id LIMIT 1""",
             (settings["automatic"],),
         ).fetchone()
@@ -321,9 +322,10 @@ def complete(library, item, epoch, finished, status, payload, error):
         settings = db.execute("SELECT * FROM settings").fetchone()
         delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
         db.execute(
-            """UPDATE items SET metadata=coalesce(?,metadata),
+            f"""UPDATE items SET metadata=coalesce(?,metadata),
                   refreshed_at=coalesce(?,refreshed_at),metadata_status=?,failure=?,
-                  last_attempt=?,next_refresh=? WHERE id=? AND revision=?
+                  last_attempt=?,next_refresh=CASE WHEN {AUTOMATIC_METADATA} THEN ? ELSE 0 END
+                  WHERE id=? AND revision=?
                   AND (SELECT epoch FROM runtime)=?""",
             (
                 payload,

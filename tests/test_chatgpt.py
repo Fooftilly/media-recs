@@ -2,6 +2,7 @@ import contextlib
 import getpass
 import hashlib
 import io
+import json
 import os
 import signal
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -163,25 +165,158 @@ class ChatGPTSetupTests(unittest.TestCase):
         path = Path("health.url")
         with patch("http.client.HTTPConnection") as http:
             path.write_text("http://example.org:80")
-            self.assertFalse(setup.connected(path))
+            self.assertFalse(setup.poll_health(path).connected)
             http.assert_not_called()
             path.write_text("http://127.0.0.1:54321\n")
             response = http.return_value.getresponse.return_value
             response.status = 200
             response.read.side_effect = [
                 b'{"details":{}}',
-                b'{"details":{"last_success":"now","consecutive_failures":1}}',
-                b'{"details":{"last_success":"now","consecutive_failures":0}}',
+                *[
+                    json.dumps(
+                        {
+                            "state": "idle",
+                            "observed_at": datetime.now(UTC).isoformat(),
+                            "details": {
+                                "last_success": datetime.now(UTC).isoformat(),
+                                "consecutive_failures": failures,
+                            },
+                        }
+                    ).encode()
+                    for failures in (1, 0)
+                ],
             ]
-            self.assertFalse(setup.connected(path))
-            self.assertFalse(setup.connected(path))
-            self.assertTrue(setup.connected(path))
+            self.assertFalse(setup.poll_health(path).connected)
+            self.assertFalse(setup.poll_health(path).connected)
+            self.assertTrue(setup.poll_health(path).connected)
             http.assert_called_with("127.0.0.1", 54321, timeout=1)
             response.read.side_effect = [b'{"details":{"http_status":403}}']
             with self.assertRaisesRegex(SystemExit, "rejected"):
-                setup.connected(path)
+                setup.poll_health(path)
             response.status = 503
-            self.assertFalse(setup.connected(path))
+            self.assertFalse(setup.poll_health(path).connected)
+
+    def supervise_polls(self, snapshot, until):
+        # Run the real supervisor and HTTP parser on a virtual clock.
+        now = 0.0
+        attempts = []
+        reports = []
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        @contextlib.contextmanager
+        def launch(*args, **kwargs):
+            attempts.append(now)
+            args[-1].write_text("http://127.0.0.1:54321")
+            yield Mock(poll=lambda: None)
+
+        owner = Mock(poll=lambda: None if now < until else 0, returncode=0)
+        with (
+            patch("chatgpt_setup.configure", return_value=([], {})),
+            patch("http.client.HTTPConnection") as http,
+            patch("start.owner_service", return_value=contextlib.nullcontext(owner)) as ui,
+            patch("start.process", launch),
+            patch("time.monotonic", lambda: now),
+            patch("time.time", lambda: now),
+            patch("time.sleep", advance),
+            patch("launch_guard.write_json", lambda _, state: reports.append((now, state.copy()))),
+            self.assertRaisesRegex(SystemExit, "Owner UI exited"),
+        ):
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = lambda: json.dumps(snapshot(now)).encode()
+            start.chatgpt(3, False)
+        ui.assert_called_once()
+        return attempts, reports
+
+    def test_rate_limits_allow_scheduled_retry_and_poll_to_finish(self):
+        def timestamp(t):
+            return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
+
+        def snapshot(now):
+            if now < 30 or now >= 154:
+                return {
+                    "state": "idle",
+                    "observed_at": timestamp(now),
+                    "details": {"last_success": timestamp(now), "consecutive_failures": 0},
+                }
+            if 104 <= now < 124:
+                return {}  # Miss the retry boundary without losing the last known schedule.
+            details = {
+                "consecutive_failures": 1 if now < 60 else 2,
+                "http_status": 429,
+                "deadline_seconds": 35,
+                "last_success": timestamp(28),
+            }
+            if now < 120:
+                details["next_retry"] = timestamp(60 if now < 60 else 120)
+                return {"state": "backoff", "details": details}
+            details["last_attempt"] = timestamp(120)
+            return {"state": "polling", "details": details}
+
+        attempts, reports = self.supervise_polls(snapshot, 158)
+        self.assertEqual(attempts, [0])
+        self.assertEqual(reports[-1][1]["state"], "Connected")
+        self.assertTrue(all(s["state"] == "Interrupted" for t, s in reports if 30 <= t < 154))
+
+    def test_frozen_success_expires_and_stopped_or_invalid_polls_do_not_connect(self):
+        stamp = "1970-01-01T00:00:00Z"
+        for state in ("idle", "backpressured", "stopped", "polling"):
+            with self.subTest(state=state):
+                snapshot = {
+                    "state": state,
+                    "observed_at": stamp,
+                    "details": {
+                        "last_success": stamp,
+                        "consecutive_failures": 0,
+                        "last_attempt": stamp,
+                        "deadline_seconds": -1,
+                    },
+                }
+                attempts, reports = self.supervise_polls(lambda _, value=snapshot: value, 65)
+                self.assertEqual(attempts, [0, 61])
+                connected = [s for _, s in reports if s["state"] == "Connected"]
+                self.assertEqual(bool(connected), state in ("idle", "backpressured"))
+                self.assertTrue(all(s["last_success"] == 0 for s in connected))
+
+    def test_advancing_backpressure_is_progress_without_another_success(self):
+        def snapshot(now):
+            return {
+                "state": "backpressured",
+                "observed_at": datetime.fromtimestamp(now, UTC).isoformat(),
+                "details": {"last_success": "1970-01-01T00:00:00Z", "consecutive_failures": 0},
+            }
+
+        attempts, reports = self.supervise_polls(snapshot, 180)
+        self.assertEqual(attempts, [0])
+        self.assertEqual(reports[-1][1]["state"], "Connected")
+        self.assertEqual(reports[-1][1]["last_success"], 0)
+
+    def test_stalled_tunnel_restarts_even_if_schedule_is_frozen(self):
+        for health, restart in (
+            ({}, 61),
+            ({"state": "backoff", "details": {"next_retry": "invalid"}}, 61),
+            ({"state": "backoff", "details": {"next_retry": "2099-01-01T00:00:00Z"}}, 61),
+            (
+                {
+                    "state": "backoff",
+                    "details": {"next_retry": "1970-01-01T00:01:00Z", "deadline_seconds": 35},
+                },
+                101,
+            ),
+            (
+                {
+                    "state": "polling",
+                    "details": {"last_attempt": "1970-01-01T00:00:00Z", "deadline_seconds": 90},
+                },
+                97,
+            ),
+        ):
+            with self.subTest(health=health):
+                attempts, _ = self.supervise_polls(lambda _, value=health: value, restart + 3)
+                self.assertEqual(attempts, [0, restart])
 
     def launch_supervisor(self, health=""):
         entry = f"""
@@ -334,7 +469,7 @@ sys.exit(5)
         for name in ("app.py", "tunnel.py"):
             Path(name).write_text("import time; time.sleep(20)")
         with self.launch_supervisor(
-            "chatgpt_setup.connected=lambda _:start.interrupted(signal.SIGTERM,None)"
+            "chatgpt_setup.poll_health=lambda _:start.interrupted(signal.SIGTERM,None)"
         ) as process:
             try:
                 self.assertEqual(process.wait(timeout=6), 128 + signal.SIGTERM)

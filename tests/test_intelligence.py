@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from tests.support import PAGE, PICK, LibraryCase
 
 
@@ -93,6 +95,9 @@ class DiscoveryTests(LibraryCase):
         self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [3, 2])
         self.owner.post("/items/1/tags", json={"tags": ["new"]}).raise_for_status()
         self.assertFalse(self.call("find_similar", item_id=1)["items"])
+        other = self.call("find_similar", item_id=2)
+        self.assertTrue(other["index"]["stale"])
+        self.assertEqual(other["items"], [])
         self.owner.delete("/similarity").raise_for_status()
         self.assertFalse(self.owner.get("/discovery").json()["index"]["vectors"])
 
@@ -166,3 +171,75 @@ class DiscoveryTests(LibraryCase):
             [r["inserted"] for r in self.call("recommend_videos", videos=candidates)["result"]],
             [True, False],
         )
+
+    def test_context_feedback_is_not_broad_dislike(self):
+        with self.db.connect() as db:
+            for i, reasons in enumerate(
+                ['["Not right now"]', '["Already familiar"]', '["Not right now","Too long"]']
+            ):
+                db.execute(
+                    """INSERT INTO items(youtube_id,kind,title,reason,source,rating,feedback,
+                    channel_hint,metadata) VALUES(?,'video','Tutorial','','owner','dislike',?,
+                    'Lab','{"duration_seconds":1200}')""",
+                    (f"{i:011d}", reasons),
+                )
+                db.execute(
+                    "INSERT INTO item_tags VALUES(?, 'routing', 'Routing', 'owner')", (i + 1,)
+                )
+        patterns = self.call("get_taste_analysis")["patterns"]
+        for group in ("topics", "creators", "formats", "combinations"):
+            self.assertEqual(patterns[group][0]["dislikes"], 0)
+            self.assertEqual(patterns[group][0]["other_reason"], 3)
+        self.assertEqual(patterns["lengths"][0]["dislikes"], 1)
+
+    def test_learning_path_fills_underrepresented_stages(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source,rating)
+                VALUES(?,'video',?,'','owner','like')""",
+                [
+                    (f"{i:011d}", title)
+                    for i, title in enumerate(
+                        ["Routing basics", "Advanced routing"] + ["Routing lesson"] * 100
+                    )
+                ],
+            )
+        result = self.owner.get("/path?topic=routing").json()
+        self.assertEqual(
+            [r["stage"] for r in result],
+            ["Introductory"] + ["Practice"] * 5 + ["Advanced"],
+        )
+
+    def test_corpus_changes_invalidate_surviving_vectors(self):
+        for i, title in enumerate(["automobile", "car", "automobile car"]):
+            self.owner.post(
+                "/items", json=dict(urls=[PAGE + str(i)], title=title, rating="neutral")
+            ).raise_for_status()
+        self.owner.post("/similarity").raise_for_status()
+        self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [3, 2])
+        self.owner.delete("/items/3").raise_for_status()
+        result = self.call("find_similar", item_id=1)
+        self.assertTrue(result["index"]["stale"])
+        self.assertEqual(result["index"]["vectors"], result["index"]["total"])
+        self.assertEqual(result["items"], [])
+        self.assertEqual(self.owner.get("/similarity/1").json()["items"], [])
+        self.owner.post("/similarity").raise_for_status()
+        self.assertFalse(self.call("find_similar", item_id=1)["index"]["stale"])
+        self.assertEqual(self.call("find_similar", item_id=1)["items"], [])
+
+    def test_large_path_hydrates_only_final_stage_picks(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source)
+                VALUES(?,'video',?,'','owner')""",
+                [(f"{i:011d}", f"Routing lesson L{i}") for i in range(1000)]
+                + [(f"{i:011d}", "Blocked routing basics") for i in range(1000, 1100)],
+            )
+        self.owner.post("/rules", json={"kind": "topic", "value": "blocked"}).raise_for_status()
+        with patch.object(self.db, "items", wraps=self.db.items) as hydrate:
+            result = self.owner.get("/path?topic=routing").json()
+        self.assertEqual(
+            [r["title"] for r in result], [f"Routing lesson L{i}" for i in range(999, 994, -1)]
+        )
+        self.assertLessEqual(hydrate.call_count, 1)
+        self.assertEqual(sum(len(c.kwargs["ids"]) for c in hydrate.call_args_list), 5)

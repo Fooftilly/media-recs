@@ -10,8 +10,11 @@ import platform
 import re
 import sys
 import tempfile
+import time
 import warnings
 import zipfile
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -136,7 +139,7 @@ def configure(lock, run, prepare):
         previous = path.read_text().strip() if path.is_file() else ""
         selected = tunnel_id(previous)
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
-        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", *TRANSPORT)
+        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", "_YT_RECS_SAVED_DB", *TRANSPORT)
         env = {k: os.environ[k] for k in allowed if k in os.environ}
         env[KEY] = runtime_key()
     except EOFError:
@@ -165,36 +168,87 @@ class Rejected(SystemExit):
     """The control plane rejected this connection."""
 
 
-def connected(url_file):
+@dataclass(frozen=True)
+class PollHealth:
+    last_success: float | None = None
+    poll_until: float = 0
+
+    @property
+    def connected(self):
+        return self.last_success is not None
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+        return when.timestamp() if when.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def observation(status, details):
+    # Only client activity advances the watchdog. The HTTP response's
+    # snapshot time changes even if the polling loop has stopped.
+    state = status.get("state")
+    if state in ("idle", "backpressured"):
+        stamp = timestamp(status.get("observed_at"))
+        window = 60
+    elif state in ("backoff", "polling"):
+        stamp = timestamp(details.get("next_retry" if state == "backoff" else "last_attempt"))
+        # tunnel-client allows a one-minute Retry-After and ten-minute polls.
+        deadline = details.get("deadline_seconds", 35)
+        if type(deadline) not in (int, float) or not 0 < deadline <= 600:
+            return PollHealth()
+        window = deadline + 5  # Allow one more probe after the poll finishes.
+    else:
+        return PollHealth()
+
+    now = time.time()
+    if stamp is None or stamp > now + (60 if state == "backoff" else 0):
+        return PollHealth()
+    remaining = stamp + window - now
+    if remaining <= 0:
+        return PollHealth()
+    success = timestamp(details.get("last_success"))
+    if (
+        state == "backoff"
+        or details.get("consecutive_failures") != 0
+        or (success is not None and success > now)
+    ):
+        success = None
+    return PollHealth(success, time.monotonic() + remaining)
+
+
+def poll_health(url_file):
     # The client can report readiness before the first successful OpenAI poll.
     try:
         url = url_file.read_text().strip()
     except FileNotFoundError:
-        return False
+        return PollHealth()
     match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", url)
     if not match or not 1 <= int(match[1]) <= 65535:
-        return False
+        return PollHealth()
     for path in ("/readyz", "/health/control-plane"):
         connection = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=1)
         try:
             connection.request("GET", path)
             response = connection.getresponse()
             if response.status != 200:
-                return False
+                return PollHealth()
             if path == "/health/control-plane":
                 status = json.load(response)
                 details = status.get("details") if isinstance(status, dict) else None
                 if not isinstance(details, dict):
-                    return False
+                    return PollHealth()
                 if details.get("http_status") in (401, 403, 404):
                     raise Rejected(
                         "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
                     )
-                return (
-                    bool(details.get("last_success")) and details.get("consecutive_failures") == 0
-                )
+                return observation(status, details)
         except (OSError, http.client.HTTPException, ValueError):
-            return False
+            return PollHealth()
         finally:
             connection.close()
 

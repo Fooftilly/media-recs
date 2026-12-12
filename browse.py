@@ -7,12 +7,12 @@ from pydantic import Field, model_validator
 
 import access
 import organizer
-from catalog import Filters, criteria, rules
+from catalog import AUTOMATIC_METADATA, Filters, channel_field, criteria, rules
 from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
 
 META = "json_patch(metadata,corrections)"
-CHANNEL = f"coalesce(CASE WHEN kind!='video' THEN nullif(creator,'') END,json_extract({META},'$.channel'),channel_hint,'')"
+CHANNEL = f"coalesce({channel_field('channel')},'')"
 ORDER = {
     "Newest": "created DESC,id DESC",
     "Oldest": "created,id",
@@ -109,7 +109,8 @@ def queue(db):
     )
     state["manual"] = db.execute("SELECT count(*) FROM items WHERE next_refresh=-1").fetchone()[0]
     state["due"] = db.execute(
-        "SELECT count(*) FROM items WHERE kind!='work' AND next_refresh<=unixepoch() AND (source='owner' OR kind='video' OR next_refresh=-1)"
+        f"""SELECT count(*) FROM items WHERE kind!='work' AND next_refresh<=unixepoch()
+        AND ({AUTOMATIC_METADATA} OR next_refresh=-1)"""
     ).fetchone()[0]
     state["settings"] = dict(
         db.execute("SELECT automatic,days,retry_hours FROM settings").fetchone()
@@ -173,10 +174,13 @@ def browse(library, params, *, overview):
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
         for row in db.execute(
-            "SELECT item_id FROM watch_later WHERE item_id IN (SELECT value FROM json_each(?))",
+            """SELECT w.item_id,
+               EXISTS(SELECT 1 FROM watch_later WHERE position<w.position) AS has_previous,
+               EXISTS(SELECT 1 FROM watch_later WHERE position>w.position) AS has_next
+               FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
             (json.dumps(ids),),
         ):
-            rows[row[0]]["later"] = True
+            rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
         if overview:

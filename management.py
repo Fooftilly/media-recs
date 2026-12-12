@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 import media
 from catalog import validate_corrections
 from library import Group, add_membership, insert_tags, tag_name
-from organizer import record_edit
+from organizer import record_edit, renamed_views
 from taste import write_profile
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
@@ -135,8 +135,13 @@ def merge(library, body: Rename):
     name = tag_name(body.new)
     with library.transaction() as db:
         ids = [r[0] for r in db.execute("SELECT item_id FROM item_tags WHERE tag_key=?", (old,))]
-        with record_edit(db, "tag", ids):
+        changes = renamed_views(db, old, name)
+        with record_edit(db, "tag", ids, views=changes):
             rename_tag(db, old, name)
+            db.executemany(
+                "UPDATE saved_views SET spec=? WHERE id=?",
+                [(spec, key) for key, spec in changes.items()],
+            )
 
 
 def rename_tag(db, old, name):
