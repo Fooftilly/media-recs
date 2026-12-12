@@ -364,3 +364,42 @@ class CompanionTests(LibraryCase):
         stale(replacement)
         action(watched, "complete", **target()).raise_for_status()
         self.assertEqual(self.db.items()[0]["status"], "watched")
+
+    def test_completion_clears_position_and_invalidates_delayed_progress_atomically(self):
+        def key(scope):
+            token = self.owner.post(KEYS, json={"name": scope, "scopes": [scope]}).json()["token"]
+            return {"Authorization": "Bearer " + token}
+
+        def act(headers, action, **fields):
+            return self.owner.post(
+                "/companion/action",
+                headers=headers,
+                json=dict(video_id=BODY["video_id"], action=action, **fields),
+            )
+
+        watched, progress = key("watched"), key("progress")
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        initial = act(watched, "watch_target").json()
+        act(progress, "progress", seconds=900, **initial).raise_for_status()
+        target = act(watched, "watch_target").json()
+        with self.db.connect() as db:
+            db.execute("""CREATE TRIGGER fail_status BEFORE UPDATE OF status ON items
+                BEGIN SELECT RAISE(ABORT,'failed'); END""")
+        self.assertEqual(act(watched, "complete", **target).status_code, 409)
+        self.assertEqual(act(progress, "resume").json(), dict(target, seconds=900))
+        self.assertEqual(self.db.items()[0]["status"], "pending")
+        with self.db.connect() as db:
+            db.execute("DROP TRIGGER fail_status")
+        act(watched, "complete", **target).raise_for_status()
+        after = dict(target, revision=target["revision"] + 1, seconds=0)
+        self.assertEqual(act(progress, "resume").json(), after)
+        self.assertEqual(self.db.items()[0]["status"], "watched")
+        self.assertEqual(act(progress, "progress", seconds=915, **target).status_code, 409)
+        self.assertEqual(act(watched, "complete", **target).status_code, 409)
+        self.assertEqual(act(progress, "resume").json(), after)
+
+        # A manual status change is independent of playback.
+        replay = act(watched, "watch_target").json()
+        act(progress, "progress", seconds=30, **replay).raise_for_status()
+        act(watched, "watched").raise_for_status()
+        self.assertEqual(act(progress, "resume").json()["seconds"], 30)

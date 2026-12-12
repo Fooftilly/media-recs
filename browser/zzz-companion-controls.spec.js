@@ -99,8 +99,12 @@ test('a new library must resolve its own position before automatic updates', asy
 }) => {
   await fixture(page, request, 'watch?v=' + first, { progress: true }, ({ headers, body }) =>
     body.action === 'resume'
-      ? { seconds: headers.Authorization === 'Bearer ' + original ? 0 : 900 }
-      : { ok: true },
+      ? {
+          seconds: headers.Authorization === 'Bearer ' + original ? 0 : 900,
+          item_id: 1,
+          revision: 0,
+        }
+      : { ok: true, item_id: 1, revision: 1 },
   )
   await pause(page, 15)
   await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
@@ -263,8 +267,8 @@ for (const seconds of [50, 0]) {
         'watch?v=' + first,
         { progress: true, watched: true },
         async ({ body }) => {
+          if (body.seconds === seconds || (!seconds && body.action === 'resume')) await held
           if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
-          if (body.seconds === seconds) await held
           return { ok: true, item_id: 1, revision: body.revision + 1 }
         },
       )
@@ -273,27 +277,20 @@ for (const seconds of [50, 0]) {
         await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
       }
       await finish(page)
-      await expect.poll(async () => page.evaluate(() => window.sent.at(-1)?.seconds)).toBe(seconds)
+      await expect.poll(() => sent(page)).toEqual(seconds ? ['resume', 'progress'] : ['resume'])
       await navigate(page, second)
       release()
       await expect.poll(() => sent(page)).toContain('complete')
-      const writes = await page.evaluate(() => window.sent.slice(-2))
-      expect(writes).toMatchObject([
-        {
-          video_id: first,
-          action: 'progress',
-          seconds: 0,
-          revision: seconds ? 1 : 0,
-          key: 'Bearer ' + original,
-        },
-        {
-          video_id: first,
-          action: 'complete',
-          item_id: 1,
-          revision: seconds ? 2 : 1,
-          key: 'Bearer ' + original,
-        },
-      ])
+      expect(await sent(page)).toEqual(
+        seconds ? ['resume', 'progress', 'complete'] : ['resume', 'complete'],
+      )
+      expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+        video_id: first,
+        action: 'complete',
+        item_id: 1,
+        revision: seconds ? 1 : 0,
+        key: 'Bearer ' + original,
+      })
     },
   )
 }
@@ -349,8 +346,8 @@ for (const change of ['unpair', 'opt out']) {
       'watch?v=' + first,
       { progress: true, watched: true },
       async ({ body }) => {
-        if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
         await held
+        if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
         return { ok: true, item_id: 1, revision: 1 }
       },
     )
@@ -358,19 +355,19 @@ for (const change of ['unpair', 'opt out']) {
       const send = window.GM_xmlhttpRequest
       window.GM_xmlhttpRequest = async (options) => {
         await send(options)
-        if (JSON.parse(options.data).action === 'progress')
+        if (JSON.parse(options.data).action === 'resume')
           setTimeout(() => (window.finished = true), 0)
       }
     })
     await finish(page)
-    await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+    await expect.poll(() => sent(page)).toEqual(['resume'])
     await page.evaluate((change) => {
       if (change === 'unpair') window.store.browserKey = ''
       else window.store['optIns:initial'].watched = false
     }, change)
     release()
     await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
-    expect(await sent(page)).toEqual(['resume', 'progress'])
+    expect(await sent(page)).toEqual(change === 'unpair' ? ['resume'] : ['resume', 'progress'])
   })
 }
 
@@ -681,11 +678,9 @@ test('deferred completion cannot cross a new pairing with the same library key',
   }
   await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
   expect(await sent(page)).toEqual(['resume', 'progress'])
-  // A new event must resolve its own position before sending either write.
+  // A new event must resolve its own position before submitting completion.
   await finish(page)
-  await expect
-    .poll(() => sent(page))
-    .toEqual(['resume', 'progress', 'resume', 'progress', 'complete'])
+  await expect.poll(() => sent(page)).toEqual(['resume', 'progress', 'resume', 'complete'])
 })
 
 test('a deferred end cannot mark a replacement watched after a stale reset', async ({
@@ -715,9 +710,9 @@ test('a deferred end cannot mark a replacement watched after a stale reset', asy
   await expect
     .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
     .toContain('Position changed')
-  expect(await sent(page)).toEqual(['resume', 'progress', 'progress'])
+  expect(await sent(page)).toEqual(['resume', 'progress', 'complete'])
   expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
-    seconds: 0,
+    action: 'complete',
     item_id: 1,
     revision: 7,
   })
@@ -737,4 +732,41 @@ test('watched-only completion uses a saved target without reading progress', asy
     item_id: 4,
     revision: 3,
   })
+})
+
+test('a missing watched grant still allows the authorized progress reset', async ({
+  page,
+  request,
+}) => {
+  await fixture(
+    page,
+    request,
+    'watch?v=' + first,
+    { progress: true, watched: true },
+    ({ body }) => {
+      if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 4 }
+      if (body.action === 'complete') return { status: 403 }
+      return { ok: true, item_id: 4, revision: 1 }
+    },
+  )
+  await finish(page)
+  await expect.poll(() => sent(page)).toEqual(['resume', 'complete', 'progress'])
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+    item_id: 4,
+    revision: 0,
+    seconds: 0,
+  })
+})
+
+test('automatic completion preserves an unresolved resume position', async ({ page, request }) => {
+  await fixture(page, request, 'watch?v=' + first, { progress: true, watched: true }, () => ({
+    seconds: 900,
+    revision: 6,
+    item_id: 1,
+  }))
+  await finish(page)
+  await expect
+    .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
+    .toContain('Choose Resume')
+  expect(await sent(page)).toEqual(['resume'])
 })

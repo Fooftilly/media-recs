@@ -59,12 +59,13 @@ position, including zero, must match the autoincrement item ID and current
 revision inside the write transaction. Resume registers an initial zero
 position if absent. Recycle undo advances the restored playback revision.
 Portable replacement allocates new item IDs. Automatic completion must use
-the original item ID and playback revision, including the revision returned
-by a successful reset. Stop on a stale reset. The watched grant allows
+the original item ID and playback revision. Reset playback, increment its
+revision and mark pending videos watched in one transaction. Never retry
+a stale completion against a fresh target. The watched grant allows
 watch_target to register a baseline and return only that ID and revision.
-Validate both inside the complete transaction. Reserve the direct watched
-action for the manual button. Bind result card labels to the
-current pairing without exposing the key in the document.
+Validate both inside the complete transaction. The manual watched action
+changes status only. Bind result card labels to the current pairing without
+exposing the key in the document.
 Keep automatic opt-ins and the offline queue ID together under a fresh
 pairing ID. Recheck the pairing and settings revision after confirmation.
 Discard only the queue that was selected when the dialog opened.
