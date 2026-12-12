@@ -555,7 +555,7 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(self.call("get_item", item_id=1)["transcript"], "Specific caption content")
 
     def test_pause_and_inflight_refresh(self):
-        self.owner.put(
+        self.owner.patch(
             "/settings", json={"automatic": False, "days": 3, "retry_hours": 2}
         ).raise_for_status()
         self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()
@@ -643,3 +643,72 @@ class LibraryTest(unittest.TestCase):
             first.close.assert_called_once()
             second.connect.assert_called_once_with(addresses[1][-1])
             conn.close()
+
+    def test_manual_refresh_archive_with_automatic_requests_paused(self):
+        self.owner.patch(
+            "/settings", json={"automatic": False, "days": 7, "retry_hours": 24}
+        ).raise_for_status()
+        self.owner.post("/items", json={"urls": [PAGE, VIDEO], "rating": "like"}).raise_for_status()
+        self.owner.post("/items/1/refresh").raise_for_status()
+        exports = {fmt: self.owner.get("/export/" + fmt).text for fmt in ("json", "csv")}
+        for fmt, text in exports.items():
+            with self.subTest(fmt=fmt):
+                self.owner.post(
+                    "/import", json={"mode": "restore", "format": fmt, "text": text}
+                ).raise_for_status()
+                with patch("metadata.fetch", return_value={"title": "Manual"}) as fetch:
+                    self.assertTrue(metadata.process_one(self.db))
+                    self.assertEqual(fetch.call_args.args[0]["url"], PAGE)
+                    self.assertFalse(metadata.process_one(self.db))
+
+    def test_failed_credential_cleanup_does_not_publish_snapshot(self):
+        import manage
+
+        path = self.db.path.with_suffix(".backup")
+        self.owner.post("/agents", json={"name": "Retired"}).raise_for_status()
+        manage.backup(self.db, path)
+        self.owner.delete("/agents/1").raise_for_status()
+        self.owner.post("/items", json={"urls": [VIDEO], "rating": "like"}).raise_for_status()
+        snapshot = sqlite3.connect(path)
+        with snapshot:
+            snapshot.execute("""CREATE TRIGGER stop_cleanup BEFORE DELETE ON credentials
+                BEGIN SELECT RAISE(ABORT,'interrupted cleanup'); END""")
+        snapshot.close()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "interrupted cleanup"):
+            manage.restore(self.db, path)
+        self.assertEqual(self.owner.get("/library").json()["agents"], [])
+        self.assertEqual(self.db.items()[0]["rating"], "like")
+
+    def test_normalized_topic_exclusions(self):
+        self.owner.post(
+            "/rules", json={"kind": "topic", "value": "Café science"}
+        ).raise_for_status()
+        for fields in [
+            {"topics": ["Cafe\u0301   science"]},
+            {"title": "CAFÉ   SCIENCE lab"},
+            {"reason": "More Cafe\u0301\tscience"},
+        ]:
+            with self.subTest(fields=fields):
+                result = self.call("recommend_videos", videos=[dict(PICK, **fields)])["result"][0]
+                self.assertEqual(result.get("blocked"), "Excluded topic")
+        self.assertEqual(self.db.items(), [])
+
+    def test_interval_edit_does_not_change_automatic_setting(self):
+        self.owner.patch(
+            "/settings", json={"automatic": False, "days": 6, "retry_hours": 24}
+        ).raise_for_status()
+        self.owner.patch("/settings", json={"retry_hours": 9}).raise_for_status()
+        settings = self.owner.get("/library").json()["settings"]
+        self.assertEqual(
+            (settings["automatic"], settings["days"], settings["retry_hours"]), (0, 6, 9)
+        )
+
+    def test_invalid_archive_creation_date_is_atomic(self):
+        self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()
+        archive = self.owner.get("/export/json").json()
+        archive["items"][0]["created"] = "2026-02-31 04:05:06"
+        response = self.owner.post(
+            "/import", json={"mode": "restore", "format": "json", "text": json.dumps(archive)}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.db.items()[0]["id"], 1)
