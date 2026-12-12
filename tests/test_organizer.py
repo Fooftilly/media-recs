@@ -163,9 +163,21 @@ class OrganizerTests(LibraryCase):
         self.assertEqual(self.owner.get("/views/3").json(), {"tags_any": "Art,Arts"})
         self.assertEqual(self.owner.get("/page?tag=Art").json()["total"], 2)
 
+    def test_tag_undo_checks_saved_search_before_reverting_items(self):
+        self.owner.post(
+            "/views", json={"name": "Search", "kind": "search", "spec": {"tags_all": "Art"}}
+        ).raise_for_status()
+        self.owner.post("/tags/merge", json={"old": "Art", "new": "Demo"}).raise_for_status()
+        spec = self.owner.get("/views/1").json()
+        self.assertEqual(spec, {"tags_all": "Demo"})
+        self.assertEqual(self.owner.get("/page", params=spec).json()["total"], 2)
+        self.owner.delete("/views/1").raise_for_status()
+        self.assertEqual(self.revert().status_code, 400)
+        self.assertEqual(self.owner.get("/page?tag=Demo").json()["total"], 2)
+
     def test_queue_keyboard_move_across_pages(self):
         self.owner.post(
-            "/items", json={"urls": [PAGE + str(i) for i in range(9)]}
+            "/items", json={"urls": [PAGE + str(i) for i in range(9)], "rating": "neutral"}
         ).raise_for_status()
         for i in range(1, 12):
             self.owner.post(f"/later/{i}", json={"action": "add"}).raise_for_status()
@@ -181,7 +193,9 @@ class OrganizerTests(LibraryCase):
 
     def test_tag_combination_accepts_expanding_casefold(self):
         tag = "Straße " + "x" * 53
-        self.owner.post("/items", json={"urls": [PAGE + "/fold"], "tags": [tag]}).raise_for_status()
+        self.owner.post(
+            "/items", json={"urls": [PAGE + "/fold"], "tags": [tag], "rating": "like"}
+        ).raise_for_status()
         for field in ("tags_all", "tags_any"):
             self.assertEqual(self.owner.get("/page", params={field: tag}).json()["total"], 1)
         self.assertEqual(self.owner.get("/page", params={"tags_none": tag}).json()["total"], 2)

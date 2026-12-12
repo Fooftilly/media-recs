@@ -49,6 +49,12 @@ class Rule(BaseModel):
     preference: Literal["exclude", "prefer", "avoid"] = "exclude"
 
 
+def ensure_history_index(db):
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS mcp_history ON history(id) WHERE operation != 'save_video'"
+    )
+
+
 def install(db):
     db.execute("""CREATE TABLE taste(
         id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, revision INTEGER NOT NULL)""")
@@ -66,7 +72,7 @@ def install(db):
     db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
-    db.execute("CREATE INDEX mcp_history ON history(id) WHERE operation != 'save_video'")
+    ensure_history_index(db)
     db.execute("""CREATE TABLE runtime(
         id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
         metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,
@@ -142,6 +148,8 @@ def transcript_or_none(text):
 
 
 def criteria(filters, query):
+    from library import tag_name
+
     tests, args = [], []
     for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
@@ -152,8 +160,6 @@ def criteria(filters, query):
             args.append(value)
     meta = "json_patch(metadata,corrections)"
     for mode in ("tags_all", "tags_any", "tags_none"):
-        from library import tag_name
-
         values = sorted(
             {tag_name(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
         )

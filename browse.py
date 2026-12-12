@@ -180,9 +180,7 @@ def browse(library, params, *, overview):
                FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
             (json.dumps(ids),),
         ):
-            rows[row[0]].update(
-                later=True, later_previous=bool(row[1]), later_next=bool(row[2])
-            )
+            rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         if overview:
             result.update(dashboard(db, params.group_id))

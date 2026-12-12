@@ -8,16 +8,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from library import DEFAULT_DB, Library
+from library import Library
 from manage import backup
 
 
 def check_first_open():
     """Run in a child process so HOME, YT_RECS_DB and umask are isolated."""
+    expected = Path(os.getenv("YT_RECS_DB", Path.home() / ".yt-recs/library.sqlite3"))
     connect = sqlite3.connect
 
     def first_open(*args, **kwargs):
-        assert stat.S_IMODE(DEFAULT_DB.stat().st_mode) == 0o600
+        assert stat.S_IMODE(expected.stat().st_mode) == 0o600
         return connect(*args, **kwargs)
 
     with patch("library.sqlite3.connect", side_effect=first_open):
