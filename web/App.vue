@@ -156,7 +156,7 @@ function deleteGroup() {
       <BulkControls />
       <LibraryList v-if="ui.pageReady" />
       <p v-else-if="ui.loadingPage" role="status">Loading links…</p>
-      <LibraryPager v-if="info.stats.total" />
+      <LibraryPager v-if="info.stats.total && ui.browsing === 'pages'" />
     </main>
     <EditorDialog ref="editor" />
   </div>

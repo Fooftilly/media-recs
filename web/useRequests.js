@@ -1,3 +1,5 @@
+import { adjacentPage, appendBatch, nextWindow } from './scrollWindow'
+
 const fields = ['automatic', 'days', 'retry_hours']
 
 export function applySnapshot(ui, data) {
@@ -29,6 +31,8 @@ export function useRequests(ui, api, getQuery, broadcast) {
     generation++
     clearTimeout(timer)
     controller?.abort()
+    ui.reading = false
+    ui.extending = 0
   }
   function stop() {
     cancel()
@@ -58,13 +62,26 @@ export function useRequests(ui, api, getQuery, broadcast) {
       busy ? Math.min(60000, 5000 * 2 ** failures) : 60000,
     )
   }
-  async function run(action = null, mode = 'user') {
+  async function run(action = null, mode = 'user', edge = null) {
+    const direction = edge?.direction ?? 0
     if (ui.writing) return
+    if (
+      direction &&
+      (ui.reading ||
+        !ui.pageReady ||
+        ui.browsing !== 'scroll' ||
+        adjacentPage(ui, direction) < 1 ||
+        adjacentPage(ui, direction) > ui.pages)
+    )
+      return
     cancel()
     const version = generation
     controller = new AbortController()
     const read = (path) => api(path, 'GET', undefined, { signal: controller.signal })
     ui.writing = Boolean(action)
+    ui.reading = true
+    ui.extending = direction
+    if (direction || mode === 'user') ui.edgeError = null
     ui.loadingPage = needsPage()
     if (mode === 'user' || mode === 'browse') ui.error = ui.notice = pollError = ''
     let committed = false
@@ -90,10 +107,23 @@ export function useRequests(ui, api, getQuery, broadcast) {
         overview = data.overview_version !== ui.info.overview_version
         page = overview || data.metadata_version !== ui.info.metadata_version
       }
-      if (page) {
+      if (direction && !overview) {
+        const batch = await read('/page' + getQuery(adjacentPage(ui, direction), 1))
+        // Do not evict cards the reader returned to while this request was in flight.
+        if (stale() || !edge.nearby()) return
+        data = appendBatch(ui, batch, direction)
+        // Re-read the target window in one snapshot if rows may have moved.
+        if (!data) overview = true
+      }
+      if (page && (!direction || overview)) {
         if (overview) overviewDirty = true
-        data = await read((overview ? '/library' : '/page') + query)
-        if (stale()) return
+        let target = query
+        if (direction) {
+          const range = nextWindow(ui, direction)
+          target = getQuery(range.page, range.span)
+        }
+        data = await read((overview ? '/library' : '/page') + target)
+        if (stale() || (direction && !edge.nearby())) return
         // A page can see a catalog change that occurred even after a queue check.
         // Do not combine newer rows with an older overview.
         if (!overview && data.overview_version !== ui.info.overview_version) {
@@ -116,10 +146,10 @@ export function useRequests(ui, api, getQuery, broadcast) {
       ui.open = true
       if (page) {
         // Only a matching response may clamp the requested page.
-        if (ui.page !== data.page) {
-          ui.page = data.page
-          query = getQuery()
-        }
+        ui.page = data.page
+        if (ui.browsing === 'scroll')
+          ui.span = Math.max(1, Math.ceil(data.items.length / ui.batchSize))
+        query = getQuery()
         ui.loadedQuery = query
       }
       if (overview) overviewDirty = false
@@ -130,6 +160,8 @@ export function useRequests(ui, api, getQuery, broadcast) {
       if (version !== generation) return
       if (error.status === 401) {
         expire(error)
+      } else if (direction) {
+        ui.edgeError = { direction, message: error.message }
       } else if (mode === 'poll' || mode === 'sync') {
         failures = Math.min(4, failures + 1)
         if (!ui.error || ui.error === pollError) ui.error = pollError = error.message
@@ -140,6 +172,8 @@ export function useRequests(ui, api, getQuery, broadcast) {
     } finally {
       if (version === generation) {
         ui.writing = false
+        ui.reading = false
+        ui.extending = 0
         ui.loadingPage = false
         if (action && query !== getQuery()) {
           // Even a previously loaded view can predate the write.

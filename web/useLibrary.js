@@ -22,21 +22,23 @@ export const options = {
   metadata_status: ['queued', 'ready', 'failed', 'unavailable'],
 }
 
-export function pageQuery(ui) {
-  const params = new URLSearchParams({ page: ui.page, size: ui.size, sort: ui.sort })
+export function pageQuery(ui, page = ui.page, span = ui.span) {
+  const params = new URLSearchParams({ page, size: ui.batchSize, sort: ui.sort })
+  if (span > 1) params.set('span', span)
   if (ui.filter !== 'all') params.set('rating', ui.filter === 'pending' ? 'unrated' : ui.filter)
   for (const [k, v] of Object.entries({
     ...ui.filters,
     group_id: ui.group,
     query: ui.query.trim(),
   }))
-    if (v) params.set(k, v)
+    if (v || v === 0) params.set(k, v)
   return '?' + params
 }
 
 function initialState() {
   return {
     open: false,
+    refreshVersion: 0,
     writing: false,
     loadingPage: false,
     loadedQuery: null,
@@ -52,6 +54,11 @@ function initialState() {
     query: '',
     filter: 'all',
     group: null,
+    browsing: localStorage.getItem('yt-recs-browsing') === 'pages' ? 'pages' : 'scroll',
+    span: 1,
+    extending: 0,
+    edgeError: null,
+    reading: false,
     page: 1,
     size: 25,
     sort: 'Newest',
@@ -64,7 +71,8 @@ export function createLibrary() {
     ownerKey: sessionStorage.getItem('owner') || '',
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
-    pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.size))),
+    batchSize: computed(() => (ui.browsing === 'scroll' ? 24 : ui.size)),
+    pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.batchSize))),
     show: null,
   })
   let channel, debounce, noticeTimer
@@ -82,7 +90,7 @@ export function createLibrary() {
   const { run, stop, cancel, sync, expire } = useRequests(
     ui,
     (...args) => ui.api(...args),
-    () => pageQuery(ui),
+    (page, span) => pageQuery(ui, page, span),
     () => channel?.postMessage('changed'),
   )
   watch(
@@ -100,7 +108,11 @@ export function createLibrary() {
     },
     { immediate: true, flush: 'sync' },
   )
-  const refresh = () => run()
+  function refresh() {
+    // Explicit refresh also invalidates open panels with time-dependent data.
+    ui.refreshVersion++
+    return run()
+  }
   const change = (path, method, body) =>
     run(async () => {
       await ui.api(path, method, body)
@@ -132,17 +144,24 @@ export function createLibrary() {
     }, 180)
   }
   watch(
-    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort],
+    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.browsing],
     () => {
-      ui.page = 1
+      ui.page = ui.span = 1
+      ui.edgeError = null
       reload()
     },
     { deep: true, flush: 'sync' },
+  )
+  watch(
+    () => ui.browsing,
+    (value) => localStorage.setItem('yt-recs-browsing', value),
   )
   // Accepting a server-clamped page must not schedule another browse.
   ui.goToPage = (page) => {
     if (!ui.pageReady || page === ui.page) return
     ui.page = page
+    ui.span = 1
+    ui.edgeError = null
     reload()
   }
   onMounted(() => {

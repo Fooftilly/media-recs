@@ -35,9 +35,12 @@ class AccessTests(LibraryCase):
                 "list_recommendation_sessions",
                 "recommend_videos",
                 "add_to_group",
+                "list_tags",
+                "check_candidates",
                 "add_tags",
                 "search_library",
                 "preferences",
+                "get_recommendation_stats",
                 "get_item",
             },
         )

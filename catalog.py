@@ -5,7 +5,7 @@ import unicodedata
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Filters(BaseModel):
@@ -20,6 +20,20 @@ class Filters(BaseModel):
     date_field: Literal["added", "published"] = "added"
     group_id: int | None = None
     tag: str | None = None
+    min_minutes: int | None = Field(default=None, ge=1, le=1440)
+    max_minutes: int | None = Field(default=None, ge=1, le=1440)
+    language: str | None = Field(default=None, max_length=64)
+    live_status: Literal["not_live", "is_live", "is_upcoming", "was_live", "post_live"] | None = (
+        None
+    )
+    captions: Literal["saved", "missing"] | None = None
+    transcript_text: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def valid_range(self):
+        if self.min_minutes and self.max_minutes and self.min_minutes > self.max_minutes:
+            raise ValueError("Minimum duration cannot exceed maximum duration.")
+        return self
 
 
 class Rule(BaseModel):
@@ -115,6 +129,11 @@ def search_words(query):
     return words
 
 
+def transcript_or_none(text):
+    """Preserve formatting when a transcript contains non-whitespace text."""
+    return text if text and not text.isspace() else None
+
+
 def criteria(filters, query):
     tests, args = [], []
     for key in ("kind", "status", "rating", "session_id"):
@@ -125,9 +144,37 @@ def criteria(filters, query):
             tests.append(key + "=?")
             args.append(value)
     meta = "json_patch(metadata,corrections)"
+    phrase = (filters.transcript_text or "").strip()
+    if (
+        filters.min_minutes
+        or filters.max_minutes
+        or filters.live_status
+        or filters.captions
+        or phrase
+    ):
+        tests.append("kind='video'")
+    for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
+        if minutes:
+            tests.append(f"json_extract({meta},'$.duration_seconds'){op}?")
+            args.append(minutes * 60)
+    if language := (filters.language or "").strip().casefold().replace("_", "-"):
+        # Match en and en-GB for en, without treating user punctuation as SQL wildcards.
+        tests.append(
+            f"instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1"
+        )
+        args.append(language + "-")
+    if filters.live_status:
+        tests.append(f"json_extract({meta},'$.live_status')=?")
+        args.append(filters.live_status)
+    if filters.captions:
+        tests.append("has_transcript(transcript)=?")
+        args.append(filters.captions == "saved")
+    if phrase:
+        tests.append("transcript IS NOT NULL AND instr(fold(transcript),?)")
+        args.append(phrase.casefold())
     if filters.channel:
-        tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
-                       OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
+        tests.append(f"""(channel_key(?)=channel_key({channel_field("channel")})
+                       OR ?={channel_field("channel_id")})""")
         args.extend([filters.channel, filters.channel.strip()])
     field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
     for op, day in [(">=", filters.since), ("<=", filters.until)]:
@@ -151,6 +198,12 @@ def rules(db):
 
 def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
+def channel_field(field: Literal["channel", "channel_id"]):
+    """Apply a hint to missing metadata first. Owner corrections can clear either field."""
+    return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
+        nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
 
 
 def rule_key(kind, value):

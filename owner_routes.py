@@ -9,6 +9,7 @@ import access
 import management
 from browse import Browse, browse, queue
 from catalog import Rule
+from insights import Report, recommendation_stats
 from library import Group, tag_name, upsert_rule
 from management import (
     Bulk,
@@ -121,6 +122,11 @@ def routes(app, db, thumbnails):
     @app.get("/page")
     def page(params: Annotated[Browse, Query()]):
         return browse(db, params, overview=False)
+
+    @app.get("/insights")
+    def insights(params: Annotated[Report, Query()]):
+        with db.transaction(write=False) as conn:
+            return recommendation_stats(conn, params)
 
     @app.get("/queue")
     def status():

@@ -117,19 +117,36 @@ web search and MCP search include the selected labels.
   **Metadata** for corrections and transcripts.
 - Use the navigation button beside the logo to show or hide rating filters,
   topics and management tools. On small screens navigation starts closed.
-  Choose a sort button above the results and a page size below them.
+  Choose a sort order above the results. **Infinite scroll** loads 24 links
+  at a time as you approach either end. It keeps at most 72 cards loaded
+  and reloads earlier results as you scroll back. Use **Back to start** to
+  jump to the beginning or **Retry** after a failed request. Select **Pages**
+  for manual navigation and a page size below the results. Your browser
+  remembers the choice.
 
 - **Filters** combines rating, topic, tag, source, content type, channel,
-  metadata state, added dates and review status. Sort by date added,
+  metadata state, added or publication dates, language, duration, broadcast
+  status, saved transcript text and review status. Sort by date added,
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
 - Use **pending**, **watched** and **dismissed** independently of the
   rating. Dismissing a video keeps its record for duplicate detection.
-  **Statistics** counts accepted picks as liked agent videos divided by
-  all saved agent videos, including pending picks. Deleted links leave
-  the calculation.
+  **Statistics** shows like rate among rated agent videos and the share
+  of all picks rated, watched, dismissed or liked. A dash means there is
+  no denominator yet. Choose a topic and compare channels, overlapping
+  tags or UTC months. Channel IDs distinguish creators with the same
+  display name. Rows marked **No channel ID** group picks by normalized
+  name. The period uses the date added. While Statistics is open,
+  the 30- and 90-day reports check for expired picks every minute.
+  Use **Refresh** to update immediately. Only saved agent
+  videos count. Deleting a pick removes it from the report.
+  Assistants can read the same counts with `get_recommendation_stats`.
+  Its optional `filters` include `channel`, `group_id`, `tag`, `days`,
+  `breakdown` (channel, tag or month) and `limit` (1–30 rows).
 - Tick a thumbnail to start selecting. Click other thumbnails to toggle
-  selection. Titles still open links. **Select page** toggles the current
-  page. The floating bar shows the total and how many selected links are
+  selection. Titles still open links. **Select loaded** toggles the links in the
+  displayed range, including cards outside the viewport. **Select page**
+  toggles the current page in manual mode. Selected links stay selected
+  when they leave the range. The floating bar shows the total and how many selected links are
   outside the current page or filter. Minimize it to keep browsing.
   **Clear** or Escape exits selection.
 - Rate, tag, group, change status, refresh or delete the selection in
@@ -329,6 +346,17 @@ cloudflared tunnel --config "$HOME/yt-recs-tunnel.yml" run
 
 See [Cloudflare tunnel configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
 
+### Check candidates without saving
+
+Use `list_tags` to reuse existing labels. Supply an optional literal
+`prefix`, `offset` and `limit` (1–100). Counts include every saved link.
+Call `check_candidates` with the same 1–25 video records and optional
+`group_id` that you plan to send to `recommend_videos`. It returns
+`eligible`, `blocked`, `known` or `repeated` in input order. These checks
+use only the local library. Verify availability and channel details
+separately. Never resubmit a blocked pick with different labels to evade a
+rule. The save checks current rules and duplicates again.
+
 ### Recommendation workflow
 
 Try asking **“Use yt-recs to find three new videos on networking. Explain
@@ -360,6 +388,19 @@ this procedure as project instructions:
    the item’s `id` as `item_id` and a list of up to 25 labels.
    Shared `tags` are independent of publisher tags in `metadata.tags`.
    Return the new videos and reasons in chat. Report any failed saves accurately.
+
+The UI and MCP share these optional filters:
+
+- `min_minutes` and `max_minutes` are inclusive whole minutes from 1 to
+  1440. A maximum of 10 minutes excludes a 601-second video.
+- `language` matches a case-insensitive language code and its variants.
+  For example, `en` matches `en-GB`. Missing metadata cannot match a
+  duration, language, publication date or broadcast constraint.
+- `live_status` uses `not_live`, `is_live`, `is_upcoming`, `was_live` or
+  `post_live` from the most recent saved metadata.
+- `captions` accepts `saved` or `missing`. `transcript_text` searches a
+  literal phrase in saved captions, ignoring case. No external requests
+  run during search. Duration, broadcast and caption filters select videos.
 
 Use `search_library` for SQLite FTS5 word-prefix search over titles,
 descriptions, channels, comments, reasons, tags and saved transcripts.

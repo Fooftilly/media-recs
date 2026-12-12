@@ -31,6 +31,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | sessions.py | Batch details, indexed session history, portable session validation and ID remapping |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
+| insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
@@ -153,13 +154,23 @@ archive can resume manual work. Ordinary imports clear that marker.
   use unique keys. Explicit imports follow the replacement rules in README.
 - GET /library returns a page and overview. GET /page returns the filtered
   window without history or management lists. Both clamp page numbers and
-  cap size at 100. Selection uses item IDs across pages. Hide old rows and
+  cap the total response at 100 links. A span of 1–3 consecutive pages
+  supports refreshing the entire scroll window in one snapshot.
+- Infinite scroll loads one adjacent batch of 24 links via GET /page.
+  Retain up to three batches. Never append across different totals, metadata
+  or overview versions. Read a fresh window via GET /library on a mismatch.
+  Keep the first visible surviving card in position and retain selected
+  IDs and their original versions independently of mounted rows.
+- Hide old rows and
   block page selection and bulk actions until the response matches the
   requested group, filters, page, size and sort order. If the query changes
   during a post-save refresh, discard the old response and read the latest
   view once the write ends. Only a matching response may adjust the page
   number. Never repeat the write. Literal owner search
   preserves substring and URL matching. MCP search uses FTS5 prefix matching.
+  Use catalog.criteria for shared duration, language, broadcast and caption
+  filters. Apply owner corrections before filtering and limit hydration to
+  matching rows. Only an explicit transcript filter scans saved caption text.
 - GET /queue returns status without links. Poll every five seconds while work
   is active or due, and every 60 seconds while idle, including when automatic
   requests are paused. A changed metadata counter triggers a page read.
@@ -178,6 +189,13 @@ archive can resume manual work. Ordinary imports clear that marker.
   Ignore stale responses, including late authentication failures.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
+
+## Candidate checks
+
+Preview and insertion use the same group validation, canonical video IDs,
+topic normalization and exclusion logic. A preview has no reservation.
+Only earlier eligible items count toward in-batch duplicates. Always check
+the save result again. Tag counts describe label use only.
 
 ## Extending and verifying
 

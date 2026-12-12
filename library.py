@@ -108,6 +108,27 @@ def tag_name(value):
     return name
 
 
+def group_name(db, group_id):
+    if group_id is None:
+        return ""
+    group = db.execute("SELECT name FROM topics WHERE id=?", (group_id,)).fetchone()
+    if not group:
+        raise ValueError("Unknown group.")
+    return group[0]
+
+
+def candidate_details(policy, key, candidate, group):
+    topics = [tag_name(t) for t in candidate.topics]
+    block = catalog.excluded(
+        policy,
+        key,
+        [candidate.channel, candidate.channel_id],
+        [candidate.title, candidate.reason, group, *topics],
+        require_channel=True,
+    )
+    return topics, block
+
+
 def add_membership(db, item_id, group_id):
     return bool(
         db.execute(
@@ -319,6 +340,12 @@ class Library:
             return
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
         db.row_factory = sqlite3.Row
+        db.create_function(
+            "has_transcript",
+            1,
+            lambda text: catalog.transcript_or_none(text) is not None,
+            deterministic=True,
+        )
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(
             "channel_key",
@@ -355,6 +382,51 @@ class Library:
             except sqlite3.IntegrityError:
                 raise ValueError("Unknown item.") from None
 
+    def list_tags(self, prefix, limit, offset):
+        with self.connect() as db:
+            return [
+                dict(row)
+                for row in db.execute(
+                    """SELECT min(name) AS name,count(*) AS uses FROM item_tags
+                   WHERE instr(tag_key,?)=1 GROUP BY tag_key ORDER BY uses DESC,tag_key LIMIT ? OFFSET ?""",
+                    (catalog.normalize_phrase(prefix).casefold(), limit, offset),
+                )
+            ]
+
+    def check_candidates(self, videos, group_id=None):
+        """Preview this ordered batch without reserving links or changing the catalog."""
+        results = []
+        accepted = set()
+        with self.transaction(write=False) as db:
+            group = group_name(db, group_id)
+            policy = catalog.rules(db)
+            for video in videos:
+                key, kind = normalize(video.url)
+                if kind != "video":
+                    raise ValueError("Use direct YouTube video links.")
+                _, block = candidate_details(policy, key, video, group)
+                existing = db.execute("SELECT id FROM items WHERE youtube_id=?", (key,)).fetchone()
+                status = (
+                    "blocked"
+                    if block
+                    else "known"
+                    if existing
+                    else "repeated"
+                    if key in accepted
+                    else "eligible"
+                )
+                if status == "eligible":
+                    accepted.add(key)
+                results.append(
+                    {
+                        "url": link(key, kind),
+                        "status": status,
+                        "blocked": block,
+                        "existing_id": existing[0] if existing else None,
+                    }
+                )
+        return results
+
     def insert(
         self,
         entries,
@@ -370,13 +442,8 @@ class Library:
         """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
         results = []
         with self.transaction() as db:
-            if (
-                group_id is not None
-                and not db.execute("SELECT 1 FROM topics WHERE id=?", (group_id,)).fetchone()
-            ):
-                raise ValueError("Unknown group.")
+            group = group_name(db, group_id)
             policy = catalog.rules(db)
-            group = db.execute("SELECT name FROM topics WHERE id=?", (group_id,)).fetchone()
             for index, (raw, title, reason) in enumerate(entries, 1):
                 try:
                     key, kind = normalize(raw)
@@ -386,15 +453,9 @@ class Library:
                     raise ValueError("Agents can only recommend unrated YouTube videos.")
                 column = "youtube_id" if kind == "video" else "url"
                 candidate = candidates[index - 1] if candidates else None
-                topics = [tag_name(t) for t in candidate.topics] if candidate else []
+                topics = []
                 if candidate:
-                    block = catalog.excluded(
-                        policy,
-                        key,
-                        [candidate.channel, candidate.channel_id],
-                        [title, reason, group[0] if group else "", *topics],
-                        True,
-                    )
+                    topics, block = candidate_details(policy, key, candidate, group)
                     if block:
                         results.append(
                             {"url": link(key, kind), "inserted": False, "blocked": block}
@@ -477,7 +538,7 @@ class Library:
             if full
             else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
-            channel_id_hint,corrections,failure,transcript IS NOT NULL AS has_transcript"""
+            channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
         if sample is not None:
@@ -515,6 +576,8 @@ class Library:
                 groups[group] = name
                 by_id[item]["groups"].append(group)
             for row in rows:
+                if full:
+                    row["transcript"] = catalog.transcript_or_none(row["transcript"])
                 row.pop("ordinal", None)
                 row.pop("sampled_id", None)
                 row.pop("next_refresh", None)

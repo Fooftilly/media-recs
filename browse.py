@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from catalog import Filters, criteria, rules
 from library import WATCH_PREFIX, tag_name
@@ -23,10 +23,17 @@ ORDER = {
 class Browse(Filters):
     page: int = Field(default=1, ge=1)
     size: int = Field(default=25, ge=1, le=100)
+    span: int = Field(default=1, ge=1, le=3)
     sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
     source: Literal["agent", "owner"] | None = None
     metadata_status: Literal["ready", "failed", "queued", "unavailable"] | None = None
     query: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def bounded_window(self):
+        if self.size * self.span > 100:
+            raise ValueError("Request at most 100 items at a time.")
+        return self
 
 
 def scope(group_id):
@@ -128,12 +135,13 @@ def browse(library, params, *, overview):
     clause, args = conditions(params)
     with library.transaction(write=False) as db:
         total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
-        page = min(params.page, max(1, (total + params.size - 1) // params.size))
+        pages = (total + params.size - 1) // params.size
+        page = min(params.page, max(1, pages - params.span + 1))
         ids = [
             r[0]
             for r in db.execute(
                 f"SELECT id FROM items{clause} ORDER BY {ORDER[params.sort]} LIMIT ? OFFSET ?",
-                [*args, params.size, (page - 1) * params.size],
+                [*args, params.size * params.span, (page - 1) * params.size],
             )
         ]
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []

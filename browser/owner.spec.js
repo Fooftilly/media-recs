@@ -57,6 +57,7 @@ test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
     .fill(Array.from({ length: 11 }, (_, i) => 'https://example.org/batch/' + i).join('\n'))
   await page.getByText('Save links').click()
   await page.getByLabel('Search', { exact: true }).fill('/batch/')
+  await choice(page, 'Browsing', 'Pages').click()
   await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
   await page.getByLabel('Select page').check()
@@ -157,7 +158,7 @@ test('a delayed group switch cannot select or change the previous group', async 
     }
     await route.continue()
   })
-  const select = page.getByLabel('Select page')
+  const select = page.getByLabel('Select loaded')
   await page.locator('aside').getByText('Target', { exact: true }).click()
   try {
     await started.promise
@@ -193,6 +194,7 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   expect(result.ok()).toBe(true)
   await login(page)
   await page.getByLabel('Search', { exact: true }).fill('/clamp/')
+  await choice(page, 'Browsing', 'Pages').click()
   await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
@@ -332,10 +334,10 @@ test('thumbnail selection keeps the grid still and Escape respects the editor', 
   await first.getByRole('checkbox').check()
   await expect(page.getByText('1 selected', { exact: true })).toBeVisible()
   expect((await first.boundingBox()).y).toBe(box.y)
-  await expect(page.getByLabel('Select page')).toHaveJSProperty('indeterminate', true)
+  await expect(page.getByLabel('Select loaded')).toHaveJSProperty('indeterminate', true)
   await expect(page.getByText('Apply to 1', { exact: true })).toBeDisabled()
   await items.last().locator('.preview').click()
-  await expect(page.getByLabel('Select page')).toBeChecked()
+  await expect(page.getByLabel('Select loaded')).toBeChecked()
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
   await page.getByLabel('Minimize actions').click()
   await expect(page.getByLabel('Bulk rating')).toBeHidden()

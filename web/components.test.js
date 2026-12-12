@@ -1,4 +1,5 @@
 import LibraryTools from './components/LibraryTools.vue'
+import LibraryStats from './components/LibraryStats.vue'
 import { expect, test, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive, nextTick, provide, h } from 'vue'
@@ -17,6 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   sessionStorage.clear()
+  localStorage.clear()
 })
 test('a pending save owns the dialog until completion', async () => {
   let finish
@@ -44,6 +46,35 @@ test('a pending save owns the dialog until completion', async () => {
   await flushPromises()
   expect(dialog.close).toHaveBeenCalledOnce()
   expect(wrapper.get('fieldset').element.disabled).toBe(false)
+})
+test('rolling reports wait for slow reads and discard them on a period change or close', async () => {
+  vi.useFakeTimers()
+  const pending = Promise.withResolvers()
+  const report = { totals: { picks: 1, like_pct: 100 }, rows: [] }
+  const api = vi.fn().mockResolvedValue(report)
+  const panel = render(LibraryStats, reactive({ info: { stats: {} }, api }))
+  const period = (name) =>
+    panel.findAll('[aria-label="Period"] button').find((button) => button.text() === name)
+  try {
+    await period('30 days').trigger('click')
+    await flushPromises()
+    api.mockReturnValueOnce(pending.promise)
+    await vi.advanceTimersByTimeAsync(180000)
+    expect(api).toHaveBeenCalledTimes(3)
+    const signal = api.mock.calls[2][3].signal
+    expect(signal.aborted).toBe(false)
+    await period('90 days').trigger('click')
+    expect(signal.aborted).toBe(true)
+    pending.resolve({ totals: { picks: 0 }, rows: [] })
+    await flushPromises()
+    expect(panel.get('.metric').text()).toContain('100%')
+    expect(vi.getTimerCount()).toBe(1)
+    panel.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    if (panel.exists()) panel.unmount()
+    vi.useRealTimers()
+  }
 })
 test('metadata form sends only changed settings', async () => {
   const settings = { days: 7, retry_hours: 24, automatic: false }
@@ -259,6 +290,7 @@ test.each(['refresh', 'save'])('%s accepts page clamping', async (operation) => 
   const wrapper = mount({
     setup() {
       ui = createLibrary()
+      ui.browsing = 'pages'
       ui.page = 3
       return () => null
     },
@@ -378,6 +410,7 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
   const wrapper = mount({
     setup() {
       ui = createLibrary()
+      ui.browsing = 'pages'
       ui.page = 3
       provide(libraryKey, ui)
       return () => (ui.open ? h(BulkControls) : null)

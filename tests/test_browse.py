@@ -180,3 +180,20 @@ class BrowseTests(LibraryCase):
         ).raise_for_status()
         self.assertEqual(sorted_ids(), [1, 4, 3, 2, 6, 5])
         self.assertEqual(sorted_ids(date_field="published", since="2026-01-01"), [1, 4, 3])
+
+    def test_scroll_window_is_bounded_and_clamps_after_shrink(self):
+        urls = [f"https://example.org/scroll/{index}" for index in range(99)]
+        self.owner.post("/items", json={"urls": urls, "rating": "like"}).raise_for_status()
+        for path in ("/page", "/library"):
+            for params in [dict(size=50, span=3), dict(span=4), dict(span=0)]:
+                self.assertEqual(self.owner.get(path, params=params).status_code, 422)
+            response = self.owner.get(
+                path, params=dict(size=24, page=2, span=3, sort="Oldest")
+            ).json()
+            self.assertEqual([i["url"] for i in response["items"]], urls[24:96])
+        self.owner.post(
+            "/bulk", json={"ids": list(range(1, 42)), "action": "delete"}
+        ).raise_for_status()
+        response = self.owner.get("/page?size=24&span=3&page=3&sort=Oldest").json()
+        self.assertEqual(response["page"], 1)
+        self.assertEqual([i["url"] for i in response["items"]], urls[41:])
