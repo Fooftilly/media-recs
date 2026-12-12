@@ -26,6 +26,10 @@ def write_json(path, data):
         staged.replace(path)
 
 
+def read_preferences(config):
+    return json.loads(config.read_text()) if config.is_file() else {}
+
+
 def selected_database(database=None, saved=None) -> DatabaseSelection:
     override = database or os.getenv("YT_RECS_DB")
     if override:
@@ -36,7 +40,7 @@ def selected_database(database=None, saved=None) -> DatabaseSelection:
     if not remembered:
         if saved is None:
             config = Path.home() / ".config/yt-recs/launcher.json"
-            saved = json.loads(config.read_text()) if config.is_file() else {}
+            saved = read_preferences(config)
         remembered = saved.get("database")
     path = Path(remembered or "~/.yt-recs/library.sqlite3").expanduser().absolute()
     if remembered and not path.is_file():
@@ -55,7 +59,7 @@ def require_existing(path):
 
 def preferences(args):
     config = Path.home() / ".config/yt-recs/launcher.json"
-    saved = json.loads(config.read_text()) if config.is_file() else {}
+    saved = read_preferences(config)
     selection = selected_database(args.database, saved)
     path = selection.path
     if selection.must_exist:
@@ -70,10 +74,23 @@ def preferences(args):
         raise SystemExit("Choose --keep-backups between 1 and 100.")
 
     def remember():
-        if args.remember:
-            write_json(config, dict(database=str(path), chatgpt=args.chatgpt, keep=keep))
-        elif args.keep_backups is not None:
-            write_json(config, {**saved, "keep": keep})
+        if not args.remember and args.keep_backups is None:
+            return
+        import fcntl
+
+        # Different checkouts share preferences. Lock the stable directory,
+        # since write_json atomically replaces the file and its inode.
+        config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = os.open(config.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if args.remember:
+                data = dict(database=str(path), chatgpt=args.chatgpt, keep=keep)
+            else:
+                data = {**read_preferences(config), "keep": keep}
+            write_json(config, data)
+        finally:
+            os.close(lock)
 
     return selection, keep, remember
 

@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import sqlite3
@@ -67,6 +68,24 @@ class GuardTests(unittest.TestCase):
         )
         guard.preferences(args)[2]()
         os.environ.pop("YT_RECS_DB")
+
+    def test_retention_save_preserves_another_launchers_newer_selection(self):
+        self.remember_library()
+        args = Namespace(database=None, remember=False, chatgpt=None, offline=False, keep_backups=3)
+        selection, _, finish = guard.preferences(args)
+        other = self.folder / "second.sqlite3"
+        Library(other)
+        with patch.dict(os.environ):
+            second = Namespace(
+                database=other, remember=True, chatgpt=True, offline=False, keep_backups=7
+            )
+            guard.preferences(second)[2]()
+        finish()
+        config = self.folder / ".config/yt-recs/launcher.json"
+        self.assertEqual(
+            json.loads(config.read_text()), dict(database=str(other), chatgpt=True, keep=3)
+        )
+        self.assertEqual(guard.selected_database(), selection)
 
     def test_launch_children_cannot_recreate_a_lost_library(self):
         self.remember_library()
