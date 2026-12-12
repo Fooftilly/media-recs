@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 import access
-from catalog import Rule, rules
+from catalog import Rule, normalize_phrase, rules
 from library import Group, insert_tags, normalize, tag_name
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
@@ -22,9 +22,9 @@ class Bulk(BaseModel):
 
 
 class Settings(BaseModel):
-    automatic: bool
-    days: int = Field(ge=1, le=3650)
-    retry_hours: int = Field(ge=1, le=8760)
+    automatic: bool | None = None
+    days: int | None = Field(default=None, ge=1, le=3650)
+    retry_hours: int | None = Field(default=None, ge=1, le=8760)
 
 
 class Rename(BaseModel):
@@ -145,7 +145,7 @@ def routes(app, library):
 
     @app.post("/rules")
     def save_rule(body: Rule):
-        value = body.value
+        value = normalize_phrase(body.value) if body.kind == "topic" else body.value
         if body.kind != "channel" and body.preference != "exclude":
             raise ValueError("Only channels support prefer and avoid.")
         if body.kind == "video" and not re.fullmatch(r"[a-zA-Z0-9_-]{11}", value):
@@ -168,17 +168,21 @@ def routes(app, library):
     def remove_rule(rule_id: int):
         library.owner_change("DELETE FROM rules WHERE id=?", (rule_id,))
 
-    @app.put("/settings")
+    @app.patch("/settings")
     def settings(body: Settings):
         with library.connect() as db:
             db.execute(
-                "UPDATE settings SET automatic=?,days=?,retry_hours=?",
+                """UPDATE settings SET automatic=coalesce(?,automatic),
+                   days=coalesce(?,days),retry_hours=coalesce(?,retry_hours)""",
                 (body.automatic, body.days, body.retry_hours),
             )
+            if body.days is None and body.retry_hours is None:
+                return
+            days, retry_hours = db.execute("SELECT days,retry_hours FROM settings").fetchone()
             db.execute(
                 """UPDATE items SET next_refresh=last_attempt+CASE WHEN metadata_status='failed'
                        THEN ? ELSE ? END WHERE last_attempt IS NOT NULL AND next_refresh>0""",
-                (body.retry_hours * 3600, body.days * 86400),
+                (retry_hours * 3600, days * 86400),
             )
 
     @app.post("/retry")
