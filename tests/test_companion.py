@@ -305,3 +305,62 @@ class CompanionTests(LibraryCase):
         self.assertNotEqual(restored["item_id"], new["item_id"])
         self.assertEqual(write(new, 930).status_code, 409)
         self.assertEqual(resume(), restored)
+
+    def test_deferred_completion_cannot_follow_recycled_or_replaced_video(self):
+        def key(scope):
+            token = self.owner.post(KEYS, json={"name": scope, "scopes": [scope]}).json()["token"]
+            return {"Authorization": "Bearer " + token}
+
+        watched, progress = key("watched"), key("progress")
+
+        def action(headers, op, **fields):
+            return self.owner.post(
+                "/companion/action",
+                headers=headers,
+                json=dict(video_id=BODY["video_id"], action=op, **fields),
+            )
+
+        def target():
+            response = action(watched, "watch_target")
+            response.raise_for_status()
+            self.assertEqual(set(response.json()), {"item_id", "revision"})
+            return response.json()
+
+        def stale(previous):
+            self.assertEqual(action(watched, "complete", **previous).status_code, 409)
+            self.assertEqual(self.db.items()[0]["status"], "pending")
+
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        self.assertEqual(action(watched, "resume").status_code, 403)
+        self.assertEqual(action(progress, "watch_target").status_code, 403)
+        self.assertEqual(action(watched, "complete").status_code, 422)
+        before = target()
+        self.assertEqual(action(progress, "complete", **before).status_code, 403)
+        self.owner.delete("/items/1").raise_for_status()
+        change = self.owner.get("/recycle").json()[0]
+        self.owner.post(f"/recycle/{change['id']}").raise_for_status()
+        stale(before)
+        after_undo = target()
+        self.assertEqual(before["item_id"], after_undo["item_id"])
+        self.assertNotEqual(before["revision"], after_undo["revision"])
+
+        # The reset succeeds, but the item changes before status is written.
+        reset = action(progress, "progress", seconds=0, **after_undo).json()
+        old = {k: reset[k] for k in ("item_id", "revision")}
+        self.owner.delete("/items/1").raise_for_status()
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        for seconds in (5, 10):
+            action(progress, "progress", seconds=seconds, **target()).raise_for_status()
+        replacement = target()
+        self.assertEqual(old["revision"], replacement["revision"])
+        self.assertNotEqual(old["item_id"], replacement["item_id"])
+        stale(old)
+        self.assertEqual(action(progress, "resume").json()["seconds"], 10)
+
+        archive = self.owner.get("/export/json").text
+        self.owner.post(
+            "/import", json=dict(mode="restore", format="json", text=archive)
+        ).raise_for_status()
+        stale(replacement)
+        action(watched, "complete", **target()).raise_for_status()
+        self.assertEqual(self.db.items()[0]["status"], "watched")

@@ -246,6 +246,8 @@ test('scoped menus, opt-in playback and queued search saves', async ({ page, req
     Object.defineProperty(v, 'ended', { value: true })
     v.dispatchEvent(new Event('ended'))
   })
-  await expect.poll(async () => (await calls()).at(-1).action).toBe('watched')
+  await expect
+    .poll(async () => (await calls()).at(-1))
+    .toMatchObject({ action: 'complete', item_id: 7, revision: 4 })
   expect((await calls()).at(-2)).toMatchObject({ action: 'progress', seconds: 0 })
 })

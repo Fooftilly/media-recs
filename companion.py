@@ -28,7 +28,7 @@ class Target(BaseModel):
 
 
 class Lookup(Target):
-    action: Literal["status", "details", "watched", "resume"]
+    action: Literal["status", "details", "watched", "resume", "watch_target"]
 
 
 class Rate(Target):
@@ -58,6 +58,12 @@ class Assign(Target):
     group: str = Field(min_length=1, max_length=80)
 
 
+class Completion(Target):
+    action: Literal["complete"]
+    item_id: int = Field(gt=0, strict=True)
+    revision: int = Field(ge=0, strict=True)
+
+
 class Progress(Target):
     action: Literal["progress"]
     seconds: int = Field(ge=0, le=31536000, strict=True)
@@ -66,7 +72,7 @@ class Progress(Target):
 
 
 Action = Annotated[
-    Lookup | Rate | SaveRating | TagSuggestions | Tag | Assign | Progress,
+    Lookup | Rate | SaveRating | TagSuggestions | Tag | Assign | Progress | Completion,
     Field(discriminator="action"),
 ]
 
@@ -82,25 +88,30 @@ def apply(db, body):
     item = row["id"]
     if body.action == "details":
         return {"rating": row["rating"], "comment": row["user_comment"]}
-    if body.action == "resume" or isinstance(body, Progress):
+    if body.action in ("resume", "watch_target", "progress", "complete"):
         position = db.execute(
             "SELECT seconds,revision FROM playback WHERE item_id=?", (item,)
         ).fetchone()
         seconds, revision = position or (0, 0)
-        if body.action == "resume":
+        if body.action in ("resume", "watch_target"):
             # Record even a zero baseline so recycle undo can advance every
             # revision already handed out for this item.
             if position is None:
                 db.execute("INSERT INTO playback VALUES(?,0,0)", (item,))
-            return {"item_id": item, "seconds": seconds, "revision": revision}
+            target = {"item_id": item, "revision": revision}
+            if body.action == "resume":
+                target["seconds"] = seconds
+            return target
         # A delayed reset can overwrite newer progress just like a delayed seek.
         if body.item_id != item or position is None or body.revision != revision:
             raise HTTPException(409, "Playback changed. Resume or restart this video.")
-        db.execute(
-            "UPDATE playback SET seconds=?,revision=revision+1 WHERE item_id=?",
-            (body.seconds, item),
-        )
-        return {"ok": True, "item_id": item, "revision": revision + 1}
+        if isinstance(body, Progress):
+            db.execute(
+                "UPDATE playback SET seconds=?,revision=revision+1 WHERE item_id=?",
+                (body.seconds, item),
+            )
+            return {"ok": True, "item_id": item, "revision": revision + 1}
+        # Keep the completion check and pending-only update in this transaction.
     if isinstance(body, (Rate, SaveRating)):
         with record_edit(db, "rate", [item]):
             db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
@@ -113,7 +124,7 @@ def apply(db, body):
             raise HTTPException(404, "Choose an existing group.")
         with record_edit(db, "group", [item]):
             add_membership(db, item, group[0])
-    elif body.action == "watched":
+    elif body.action in ("watched", "complete"):
         with record_edit(db, "status", [item]):
             db.execute("UPDATE items SET status='watched' WHERE id=? AND status='pending'", (item,))
     return {"ok": True}
@@ -142,7 +153,12 @@ def routes(app, library):
             name = access.companion_name(db, header)
             if not name or name != access.identity.get():
                 raise HTTPException(401, "Reconnect the YouTube companion.")
-            scope = {"resume": "progress", "save_rate": "rate"}.get(body.action, body.action)
+            scope = {
+                "resume": "progress",
+                "save_rate": "rate",
+                "watch_target": "watched",
+                "complete": "watched",
+            }.get(body.action, body.action)
             if not db.execute(
                 """SELECT 1 FROM browser_grants JOIN credentials ON credential_id=id
               WHERE name=? AND scope=?""",
