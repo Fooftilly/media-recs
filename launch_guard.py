@@ -21,19 +21,18 @@ def write_json(path, data):
 
 
 def selected_database(database=None, saved=None):
+    override = database or os.getenv("YT_RECS_DB")
+    if override:
+        return Path(override).expanduser().absolute()
     if saved is None:
         config = Path.home() / ".config/yt-recs/launcher.json"
         saved = json.loads(config.read_text()) if config.is_file() else {}
-    selected = database or os.getenv("YT_RECS_DB") or saved.get("database")
-    path = Path(selected or "~/.yt-recs/library.sqlite3").expanduser().absolute()
-    if (
-        not database
-        and not os.getenv("YT_RECS_DB")
-        and saved.get("database")
-        and not path.is_file()
-    ):
+    remembered = saved.get("database")
+    path = Path(remembered or "~/.yt-recs/library.sqlite3").expanduser().absolute()
+    if remembered and not path.is_file():
         raise SystemExit(
-            f"Saved library missing at {path}. Check the mount or use --database PATH."
+            f"Saved library missing at {path}. Check the mount, set YT_RECS_DB "
+            "or use ./start.py --database PATH."
         )
     return path
 

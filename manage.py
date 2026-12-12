@@ -131,7 +131,7 @@ if __name__ == "__main__":
         print(json.dumps(tunnel(args.host, args.uuid, args.credentials), indent=2))
     elif args.command == "doctor":
         try:
-            report = diagnostics(Library(selected_database()))
+            report = diagnostics(Library())
         except ValueError as exc:
             sys.exit(
                 f"{exc} Keep the original file. Use the matching build to export JSON, then choose --database with an unused path and Replace from archive in Library tools."
@@ -144,7 +144,7 @@ if __name__ == "__main__":
             )
         )
     elif args.command == "backup":
-        backup(Library(selected_database()), args.file)
+        backup(Library(), args.file)
     else:
         path = selected_database()
         if path.exists():

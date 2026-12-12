@@ -16,9 +16,6 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, Validat
 import catalog
 
 HTTP = TypeAdapter(HttpUrl)
-DEFAULT_DB = Path(
-    os.getenv("YT_RECS_DB", Path.home() / ".yt-recs" / "library.sqlite3")
-).expanduser()
 
 
 class Group(BaseModel):
@@ -322,7 +319,11 @@ def prepare_database(path: Path) -> Path:
 
 
 class Library:
-    def __init__(self, path=DEFAULT_DB):
+    def __init__(self, path=None):
+        if path is None:
+            from launch_guard import selected_database
+
+            path = selected_database()
         self._transaction = ContextVar("library_transaction", default=None)
         self.path = prepare_database(Path(path).absolute())
         with self.connect() as db:

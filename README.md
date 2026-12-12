@@ -531,8 +531,13 @@ new links wait until the web server starts. Imports and ratings work offline.
 
 ## Data and permissions
 
-SQLite stores one personal library at `~/.yt-recs/library.sqlite3`.
-Set `YT_RECS_DB` to an absolute file path to change storage. Override
+The launcher, direct owner and MCP servers (`app.py` and `agents.py`), and
+maintenance commands (`manage.py`) use the database saved with `--remember`.
+If that file is missing, startup stops. Set `YT_RECS_DB` to an absolute
+file path to override the saved path. With no saved path or override,
+SQLite uses `~/.yt-recs/library.sqlite3`.
+
+Override
 `YT_RECS_OWNER_PORT` (8793), `YT_RECS_MCP_PORT` (8792) and
 `YT_RECS_REMOTE_PORT` (8794) consistently for all commands and clients.
 Port 8791 is reserved. The three ports must be distinct.
