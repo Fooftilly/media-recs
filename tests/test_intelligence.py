@@ -351,3 +351,28 @@ class DiscoveryTests(LibraryCase):
         semantics.build(self.db)
         self.owner.post("/tags/merge", json={"old": "ART", "new": "Painting"}).raise_for_status()
         self.assertIsNone(state()[1]["indexed"])
+
+    def test_undo_display_only_tag_rename_keeps_published_similarity(self):
+        self.call("recommend_videos", videos=[pick(1, "A", "Routing"), pick(2, "B", "Routing")])
+        semantics.build(self.db)
+
+        def snapshot():
+            with self.db.connect() as db:
+                generation = db.execute("SELECT generation FROM discovery").fetchone()[0]
+                matches = semantics.find(self.db, db, 1, 5)
+                return (
+                    generation,
+                    matches["index"],
+                    [(r["id"], r["similarity"]) for r in matches["items"]],
+                )
+
+        baseline = snapshot()
+        self.assertEqual(baseline[1]["vectors"], 2)
+        self.assertEqual(baseline[2], [(2, 1.0)])
+        self.owner.post("/tags/merge", json={"old": "Routing", "new": "ROUTING"}).raise_for_status()
+        self.assertEqual(snapshot(), baseline)
+        self.assertEqual(self.db.items()[0]["tags"], ["ROUTING"])
+        change = self.owner.get("/recycle").json()[0]
+        self.owner.post(f"/recycle/{change['id']}").raise_for_status()
+        self.assertEqual(self.db.items()[0]["tags"], ["Routing"])
+        self.assertEqual(snapshot(), baseline)
