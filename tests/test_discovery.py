@@ -103,3 +103,40 @@ class DiscoveryTests(LibraryCase):
         self.assertEqual([r["id"] for r in result], [1])
         self.assertNotIn("live_status", result[0]["metadata"])
         self.assertEqual(self.call("get_item", item_id=1)["metadata"]["live_status"], "was_live")
+
+    def test_blank_transcript_filters_do_not_exclude_articles(self):
+        for phrase in ("", "   ", "\t\n "):
+            self.matches({1, 2, 3, 4}, transcript_text=phrase)
+            self.matches({4}, kind="page", transcript_text=phrase)
+        self.matches({1}, transcript_text="  BGP\n")
+
+    def test_blank_archived_and_stored_transcripts_are_missing(self):
+        archive = self.owner.get("/export/json").json()
+        archive["items"][1]["transcript"] = ""
+        archive["items"][2]["transcript"] = " \t\n\u2003"
+        self.owner.post(
+            "/import", json={"format": "json", "mode": "restore", "text": json.dumps(archive)}
+        ).raise_for_status()
+        items = self.owner.get("/library?sort=Oldest").json()["items"]
+        saved, empty, blank, _ = [item["id"] for item in items]
+        self.assertEqual(
+            [bool(item["has_transcript"]) for item in items], [True, False, False, False]
+        )
+        self.assertTrue(
+            all(
+                item["transcript"] is None
+                for item in self.owner.get("/export/json").json()["items"][1:]
+            )
+        )
+        self.matches({saved}, captions="saved")
+        self.matches({empty, blank}, captions="missing")
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET transcript=? WHERE id=?", ("\t \n", blank))
+            db.execute("UPDATE items SET transcript='' WHERE id=?", (empty,))
+        self.matches({saved}, captions="saved")
+        self.matches({empty, blank}, captions="missing")
+        for item in self.call("sample_preferences", filters={"kind": "video"})["result"]:
+            self.assertEqual(bool(item["has_transcript"]), item["id"] == saved)
+        for key in (empty, blank):
+            self.assertIsNone(self.owner.get(f"/items/{key}/transcript").json()["text"])
+            self.assertIsNone(self.call("get_item", item_id=key)["transcript"])

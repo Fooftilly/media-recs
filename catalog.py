@@ -128,6 +128,11 @@ def search_words(query):
     return words
 
 
+def transcript_or_none(text):
+    """Preserve formatting when a transcript contains non-whitespace text."""
+    return text if text and not text.isspace() else None
+
+
 def criteria(filters, query):
     tests, args = [], []
     for key in ("kind", "status", "rating"):
@@ -138,12 +143,13 @@ def criteria(filters, query):
             tests.append(key + "=?")
             args.append(value)
     meta = "json_patch(metadata,corrections)"
+    phrase = (filters.transcript_text or "").strip()
     if (
         filters.min_minutes
         or filters.max_minutes
         or filters.live_status
         or filters.captions
-        or filters.transcript_text
+        or phrase
     ):
         tests.append("kind='video'")
     for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
@@ -160,12 +166,11 @@ def criteria(filters, query):
         tests.append(f"json_extract({meta},'$.live_status')=?")
         args.append(filters.live_status)
     if filters.captions:
-        tests.append(
-            "transcript IS NOT NULL" if filters.captions == "saved" else "transcript IS NULL"
-        )
-    if text := (filters.transcript_text or "").strip():
+        tests.append("has_transcript(transcript)=?")
+        args.append(filters.captions == "saved")
+    if phrase:
         tests.append("transcript IS NOT NULL AND instr(fold(transcript),?)")
-        args.append(text.casefold())
+        args.append(phrase.casefold())
     if filters.channel:
         tests.append(f"""(channel_key(?)=channel_key({channel_field("channel")})
                        OR ?={channel_field("channel_id")})""")
