@@ -39,6 +39,13 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
+Use `ChoiceButtons.vue` for a single choice among fixed values. Keep
+numeric group IDs and page sizes typed. Buttons inside a form must not
+submit it until the owner chooses the submit action. Grid and list views
+share `LibraryItem.vue`. Use `MediaCover.vue` and the authenticated thumbnail
+directive for images. Never send the browser directly to a thumbnail URL.
+Import only the Lucide icons each component needs.
+
 ## SQLite invariants
 
 `library.prepare_database` creates a private file exclusively before SQLite

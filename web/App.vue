@@ -1,6 +1,18 @@
 <script setup>
-import { createLibrary, libraryKey, ratings } from './useLibrary'
-import { provide, ref, toRefs } from 'vue'
+import { createLibrary, libraryKey, libraryTabs } from './useLibrary'
+import { computed, onUnmounted, provide, ref, toRefs } from 'vue'
+import {
+  Menu,
+  Plus,
+  Lock,
+  Search,
+  RefreshCw,
+  SlidersHorizontal,
+  X,
+  LayoutGrid,
+  List,
+} from '@lucide/vue'
+import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
 import PreferencesPanel from './components/PreferencesPanel.vue'
 import LibraryTools from './components/LibraryTools.vue'
@@ -10,110 +22,129 @@ import LibraryStats from './components/LibraryStats.vue'
 import BulkControls from './components/BulkControls.vue'
 import LibraryList from './components/LibraryList.vue'
 import EditorDialog from './components/EditorDialog.vue'
+import LibraryPager from './components/LibraryPager.vue'
 const ui = createLibrary()
 provide(libraryKey, ui)
-const { open, ownerKey, error, writing, filter, group, topic, panel, query, notice, info } =
+const { open, ownerKey, error, writing, filter, topic, panel, query, notice, info, view } =
   toRefs(ui)
-const tabs = [{ id: 'all', name: 'All links' }, { id: 'pending', name: 'Unrated' }, ...ratings]
-const editor = ref(null)
-const { refresh, lock } = ui
-function show(...args) {
-  editor.value.show(...args)
+const panels = {
+  Filters: FiltersPanel,
+  Preferences: PreferencesPanel,
+  'Library tools': LibraryTools,
+  'Metadata queue': MetadataQueue,
+  Agents: AgentAccess,
+  Statistics: LibraryStats,
 }
-ui.show = show
+const filterCount = computed(() => Object.values(ui.filters).filter(Boolean).length)
+const small = window.matchMedia('(max-width: 840px)')
+const navigation = ref(!small.matches)
+function resize() {
+  navigation.value = !small.matches
+}
+small.addEventListener('change', resize)
+onUnmounted(() => small.removeEventListener('change', resize))
+function navigate() {
+  if (small.matches) navigation.value = false
+  window.scrollTo(0, 0)
+}
+const editor = ref(null)
+ui.show = (...args) => editor.value.show(...args)
 function deleteGroup() {
   if (confirm('Delete group “' + ui.topic.name + '”? All links will stay in the library.'))
     ui.run(() => ui.api('/groups/' + ui.group, 'DELETE'))
 }
 </script>
 <template>
-  <form v-if="!open" class="login" @submit.prevent="refresh()">
-    <strong><i>▶</i> yt-recs</strong>
-    <h1>Your library</h1>
+  <form v-if="!open" class="login" @submit.prevent="ui.refresh()">
+    <strong class="brand"><img src="/assets/mark.svg" alt="" />yt-recs</strong>
+    <h1>Open your library</h1>
+    <p>Enter the owner key shown in your terminal when you started yt-recs.</p>
     <label
-      >Paste the owner key printed by the web server.
+      >Owner key
       <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />
     </label>
     <p role="alert" v-if="error">{{ error }}</p>
     <button class="primary">Open library</button>
   </form>
-  <div v-else class="shell">
-    <aside :inert="writing">
-      <strong><i>▶</i> yt-recs</strong>
-      <small>Library</small>
+  <div v-else class="shell" :class="{ expanded: navigation }">
+    <header :inert="writing">
       <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        :class="{ active: filter === tab.id }"
-        @click="filter = tab.id"
+        class="icon"
+        aria-label="Toggle navigation"
+        aria-controls="navigation"
+        :aria-expanded="navigation"
+        @click="navigation = !navigation"
       >
-        {{ tab.name }} <b>{{ info.counts[tab.id] }}</b>
+        <Menu />
       </button>
-      <small>Topics</small>
-      <button :class="{ active: group === null }" @click="group = null">All topics</button>
-      <button
-        v-for="g in info.groups"
-        :key="g.id"
-        :class="{ active: group === g.id }"
-        @click="group = g.id"
-      >
-        {{ g.name }}
-      </button>
-      <button @click="show('topic')">＋ New group</button>
-      <button class="lock" @click="lock">Lock library</button>
-    </aside>
-    <main :inert="writing">
-      <header>
-        <div>
-          <small>{{ topic?.name || 'All topics' }}</small>
-          <h1>{{ tabs.find((t) => t.id === filter).name }}</h1>
-        </div>
-        <button class="primary" @click="show('links')">＋ Add links</button>
-      </header>
-      <nav class="toolbar">
-        <button
-          v-for="tab in [
-            'Filters',
-            'Preferences',
-            'Library tools',
-            'Metadata queue',
-            'Agents',
-            'Statistics',
-          ]"
-          :key="tab"
-          :aria-pressed="panel === tab"
-          @click="panel = panel === tab ? '' : tab"
-        >
-          {{ tab }}
-        </button>
-      </nav>
-      <div class="panel" v-if="panel">
-        <FiltersPanel v-if="panel === 'Filters'" />
-        <PreferencesPanel v-if="panel === 'Preferences'" />
-        <LibraryTools v-if="panel === 'Library tools'" />
-        <MetadataQueue v-if="panel === 'Metadata queue'" />
-        <AgentAccess v-if="panel === 'Agents'" />
-        <LibraryStats v-if="panel === 'Statistics'" />
-      </div>
-      <datalist id="saved-tags">
-        <option v-for="t in info.tags" :key="t" :value="t"></option>
-      </datalist>
-      <div class="tools">
-        <input
+      <strong class="brand"><img src="/assets/mark.svg" alt="" />yt-recs</strong>
+      <label class="search"
+        ><Search /><input
           type="search"
           placeholder="Search links, comments and tags"
           aria-label="Search"
           v-model="query"
-        />
-        <button @click="refresh()">↻ Refresh</button>
-        <button v-if="topic" @click="show('rename', topic)">Rename group</button>
-        <button v-if="topic" class="danger" @click="deleteGroup">Delete group</button>
+      /></label>
+      <button class="icon" aria-label="Refresh" title="Refresh" @click="ui.refresh()">
+        <RefreshCw />
+      </button>
+      <button class="primary" @click="ui.show('links')"><Plus />Add links</button>
+      <button class="icon" aria-label="Lock library" title="Lock library" @click="ui.lock">
+        <Lock />
+      </button>
+    </header>
+    <LibraryNav v-show="navigation" :inert="writing" @navigate="navigate" />
+    <main :inert="writing">
+      <div class="heading">
+        <h1>
+          {{ libraryTabs.find((t) => t.id === filter).name
+          }}<span v-if="topic"> / {{ topic.name }}</span>
+        </h1>
+        <button
+          class="filters"
+          :aria-pressed="panel === 'Filters'"
+          @click="panel = panel === 'Filters' ? '' : 'Filters'"
+        >
+          <SlidersHorizontal />Filters <b v-if="filterCount">{{ filterCount }}</b>
+        </button>
+        <div class="view" role="group" aria-label="Layout">
+          <button
+            class="icon"
+            aria-label="Grid view"
+            title="Grid view"
+            :aria-pressed="view === 'grid'"
+            @click="view = 'grid'"
+          >
+            <LayoutGrid />
+          </button>
+          <button
+            class="icon"
+            aria-label="List view"
+            title="List view"
+            :aria-pressed="view === 'list'"
+            @click="view = 'list'"
+          >
+            <List />
+          </button>
+        </div>
+      </div>
+      <div v-if="topic" class="actions">
+        <button @click="ui.show('rename', topic)">Rename group</button>
+        <button class="danger" @click="deleteGroup">Delete group</button>
+      </div>
+      <div v-if="panel" class="panel settings">
+        <button class="icon close" aria-label="Close panel" @click="panel = ''"><X /></button>
+        <component :is="panels[panel]" />
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
-      <p role="status" v-if="notice">{{ notice }}</p>
+      <p v-if="notice" role="status" class="notice">
+        {{ notice
+        }}<button class="icon" aria-label="Dismiss notice" @click="notice = ''"><X /></button>
+      </p>
       <BulkControls />
       <LibraryList v-if="ui.pageReady" />
       <p v-else-if="ui.loadingPage" role="status">Loading links…</p>
+      <LibraryPager v-if="info.stats.total" />
     </main>
     <EditorDialog ref="editor" />
   </div>

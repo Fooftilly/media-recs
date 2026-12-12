@@ -1,18 +1,36 @@
 <script setup>
 import { useLibrary, options, ratings } from '../useLibrary'
-import { ref, computed, toRefs } from 'vue'
+import ChoiceButtons from './ChoiceButtons.vue'
+import { ref, computed, toRefs, watch } from 'vue'
 const ui = useLibrary()
-const { info, sort, size, checked, pages } = toRefs(ui)
+const { info, sort, checked } = toRefs(ui)
 const operation = ref('rate'),
   bulkValue = ref('')
-const current = computed(() => ui.info.page)
 const groups = computed(() => ui.info.groups)
+watch(operation, () => {
+  bulkValue.value = ''
+})
+watch(
+  () => checked.value.length,
+  (count) => {
+    if (!count) {
+      operation.value = 'rate'
+      bulkValue.value = ''
+    }
+  },
+)
+const valid = computed(() => {
+  if (operation.value === 'group') return groups.value.some((g) => g.id === bulkValue.value)
+  if (operation.value === 'status') return options.status.includes(bulkValue.value)
+  if (operation.value === 'tag') return /[^,\s]/.test(bulkValue.value)
+  return true
+})
 function togglePage(on) {
   if (!ui.pageReady) return
   for (const item of ui.info.items) ui.toggle(item, on)
 }
 function bulk() {
-  if (!ui.pageReady) return
+  if (!ui.pageReady || !valid.value || !ui.checked.length) return
   const action = operation.value
   if (
     action === 'delete' &&
@@ -39,7 +57,12 @@ function bulk() {
 </script>
 <template>
   <div class="toolbar" v-if="info.total || info.stats.total || checked.length">
-    <label
+    <ChoiceButtons
+      label="Sort"
+      v-model="sort"
+      :options="['Newest', 'Oldest', 'Title', 'Published', 'Channel']"
+    />
+    <label class="select-page"
       ><input
         type="checkbox"
         :disabled="!ui.pageReady"
@@ -51,47 +74,44 @@ function bulk() {
       Select page</label
     >
     <button v-if="checked.length" @click="ui.clearSelection()">Clear {{ checked.length }}</button>
-    <select v-model="sort" aria-label="Sort">
-      <option>Newest</option>
-      <option>Oldest</option>
-      <option>Title</option>
-      <option>Published</option>
-      <option>Channel</option>
-    </select>
-    <select v-model.number="size" aria-label="Page size">
-      <option v-for="n in [10, 25, 50, 100]" :key="n">{{ n }}</option>
-    </select>
-    <button :disabled="!ui.pageReady || current <= 1" @click="ui.goToPage(current - 1)">
-      Previous
-    </button>
-    <span v-if="ui.pageReady">{{ current }} / {{ pages }} · {{ info.total }} results</span>
-    <button :disabled="!ui.pageReady || current >= pages" @click="ui.goToPage(current + 1)">
-      Next
-    </button>
   </div>
-  <form class="toolbar panel" v-if="checked.length" @submit.prevent="bulk">
-    <select aria-label="Bulk action" v-model="operation" @change="bulkValue = ''">
-      <option v-for="op in ['rate', 'status', 'tag', 'group', 'refresh', 'delete']" :key="op">
-        {{ op }}
-      </option>
-    </select>
-    <select v-if="operation === 'rate'" v-model="bulkValue" aria-label="Bulk rating">
-      <option value="">Unrated</option>
-      <option v-for="r in ratings" :key="r.id">{{ r.id }}</option>
-    </select>
-    <select v-if="operation === 'status'" required v-model="bulkValue" aria-label="Bulk status">
-      <option v-for="s in options.status" :key="s">{{ s }}</option>
-    </select>
+  <form class="panel bulk" v-if="checked.length" @submit.prevent="bulk">
+    <ChoiceButtons
+      label="Bulk action"
+      v-model="operation"
+      :options="['rate', 'status', 'tag', 'group', 'refresh', 'delete']"
+    />
+    <ChoiceButtons
+      v-if="operation === 'rate'"
+      label="Bulk rating"
+      v-model="bulkValue"
+      :options="[{ id: '', label: 'Unrated' }, ...ratings]"
+    />
+    <ChoiceButtons
+      v-if="operation === 'status'"
+      label="Bulk status"
+      v-model="bulkValue"
+      :options="options.status"
+    />
     <input
       v-if="operation === 'tag'"
       required
       v-model="bulkValue"
       placeholder="Comma-separated tags"
     />
-    <select v-if="operation === 'group'" required v-model="bulkValue" aria-label="Bulk group">
-      <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-    </select>
-    <button :disabled="!ui.pageReady" :class="operation === 'delete' ? 'danger' : 'primary'">
+    <template v-if="operation === 'group'">
+      <ChoiceButtons
+        class="scroll-choices"
+        label="Bulk group"
+        v-model="bulkValue"
+        :options="groups.map((g) => ({ id: g.id, label: g.name }))"
+      />
+      <p v-if="!groups.length">Create a group first.</p>
+    </template>
+    <button
+      :disabled="!ui.pageReady || !valid"
+      :class="operation === 'delete' ? 'danger' : 'primary'"
+    >
       Apply to {{ checked.length }}
     </button>
   </form>

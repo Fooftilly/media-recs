@@ -1,4 +1,5 @@
 <script setup>
+import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary } from '../useLibrary'
 import { ref, toRefs } from 'vue'
 const ui = useLibrary()
@@ -75,11 +76,16 @@ function importPlaylist() {
   <p v-if="exportError" role="alert">{{ exportError }}</p>
   <form class="actions" @submit.prevent="importFile">
     <input type="file" required accept=".csv,.json" ref="upload" aria-label="Choose archive" />
-    <select v-model="importMode" aria-label="Import mode">
-      <option value="merge">Add missing links</option>
-      <option value="likes">Import liked videos</option>
-      <option value="restore">Replace from archive</option></select
-    ><button>Import file</button>
+    <ChoiceButtons
+      label="Import mode"
+      v-model="importMode"
+      :options="[
+        { id: 'merge', label: 'Add missing links' },
+        { id: 'likes', label: 'Import liked videos' },
+        { id: 'restore', label: 'Replace from archive' },
+      ]"
+    />
+    <button>Import file</button>
   </form>
   <p>Liked-video files set matching ratings to Like. Restore replaces links, groups and rules.</p>
   <form class="actions" @submit.prevent="importPlaylist">
@@ -88,7 +94,23 @@ function importPlaylist() {
   </form>
   <h3>Rename or merge tags</h3>
   <form class="actions" @submit.prevent="mergeTags">
-    <input required list="saved-tags" v-model="oldTag" placeholder="Existing tag" />
+    <div
+      class="choices scroll-choices"
+      role="group"
+      aria-label="Existing tags"
+      v-if="ui.info?.tags.length"
+    >
+      <button
+        v-for="tag in ui.info.tags"
+        :key="tag"
+        type="button"
+        :aria-pressed="oldTag === tag"
+        @click="oldTag = tag"
+      >
+        {{ tag }}
+      </button>
+    </div>
+    <input required v-model="oldTag" placeholder="Existing tag" />
     <input required v-model="newTag" placeholder="Target tag" /><button>Rename or merge</button>
   </form>
 </template>

@@ -389,7 +389,10 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
     await flushPromises()
     expect(fetch.mock.calls[2][0]).toBe('/library?page=3&size=25&sort=Newest')
     expect(ui.writing).toBe(true)
-    await wrapper.get('[aria-label="Sort"]').setValue('Title')
+    await wrapper
+      .findAll('[aria-label="Sort"] button')
+      .find((button) => button.text() === 'Title')
+      .trigger('click')
     expect(ui.pageReady).toBe(false)
     oldPage.resolve(Response.json({ ...snapshot, page: 2, items: [{ id: 20, edit_version: 0 }] }))
     await save
@@ -410,4 +413,42 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
   } finally {
     wrapper.unmount()
   }
+})
+
+test('bulk status and group buttons require a valid choice and clear it when the operation changes', async () => {
+  const ui = reactive({
+    info: { groups: [{ id: 7, name: 'Engineering' }], total: 1, items: [{ id: 1 }] },
+    checked: [1],
+    versions: { 1: 3 },
+    sort: 'Newest',
+    pageReady: true,
+    run: (fn) => fn(),
+    api: vi.fn(),
+    clearSelection: vi.fn(),
+  })
+  const w = render(BulkControls, ui)
+  const choose = async (label, text) =>
+    w
+      .findAll('[aria-label="' + label + '"] button')
+      .find((b) => b.text() === text)
+      .trigger('click')
+  const disabled = () => w.get('form > button').element.disabled
+  await choose('Bulk action', 'Status')
+  expect(disabled()).toBe(true)
+  await choose('Bulk status', 'Watched')
+  expect(disabled()).toBe(false)
+  await choose('Bulk action', 'Group')
+  expect(disabled()).toBe(true)
+  await choose('Bulk group', 'Engineering')
+  expect(disabled()).toBe(false)
+  expect(ui.api).not.toHaveBeenCalled()
+  await w.get('form').trigger('submit')
+  expect(ui.api).toHaveBeenCalledWith(
+    '/bulk',
+    'POST',
+    expect.objectContaining({ action: 'group', group_id: 7, versions: { 1: 3 } }),
+  )
+  ui.info.groups = []
+  await nextTick()
+  expect(disabled()).toBe(true)
 })

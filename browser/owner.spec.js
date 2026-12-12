@@ -1,4 +1,9 @@
 import { test, expect } from '@playwright/test'
+function choice(page, group, name) {
+  return page
+    .getByRole('group', { name: group, exact: true })
+    .getByRole('button', { name, exact: true })
+}
 async function login(page) {
   await page.goto('/')
   await page.locator('input[type=password]').fill('test-owner')
@@ -7,22 +12,25 @@ async function login(page) {
 }
 test('add, rate, comment, tag, organize, filter, export and lock', async ({ page }) => {
   await login(page)
-  await page.getByText('＋ New group').click()
+  await page.getByRole('button', { name: 'New group', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'New group' })).toBeVisible()
   await page.getByLabel('Topic name').fill('Labs')
   await page.getByText('Create group').click()
   await expect(page.getByText('Labs', { exact: true })).toBeVisible()
-  await page.getByText('＋ Add links').click()
+  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/manual')
   await page.getByLabel('Title or topic').fill('Network manual')
   await page.getByPlaceholder('Networking, tutorials').fill('routers')
-  await page.locator('dialog select').last().selectOption({ label: 'Labs' })
+  await choice(page, 'Group', 'Labs').click()
   await page.getByText('Save links').click()
   const row = page.locator('article').filter({ hasText: 'Network manual' })
   await expect(row.getByText('Groups (1)')).toBeVisible()
-  await row.getByText('Dislike', { exact: true }).click()
-  await expect(row.getByText('Dislike', { exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await row.getByText('Add comment').click()
+  await row.getByRole('button', { name: 'Dislike', exact: true }).click()
+  await expect(row.getByRole('button', { name: 'Dislike', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await row.getByRole('button', { name: 'Add comment', exact: true }).click()
   await page.getByLabel('What should').fill('Too theoretical')
   await page.getByText('Save comment').click()
   await expect(row.getByText('Too theoretical')).toBeVisible()
@@ -36,28 +44,29 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
   const downloaded = page.waitForEvent('download')
   await page.getByText('Export JSON').click()
   expect((await downloaded).suggestedFilename()).toMatch(/json$/)
-  await page.getByText('Lock library').click()
+  await page.getByRole('button', { name: 'Lock library', exact: true }).click()
   await expect(page.getByText('Open library')).toBeVisible()
 })
 
 test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 845 })
   await login(page)
-  await page.getByText('＋ Add links').click()
+  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
   await page
     .getByPlaceholder('https://…')
     .fill(Array.from({ length: 11 }, (_, i) => 'https://example.org/batch/' + i).join('\n'))
   await page.getByText('Save links').click()
   await page.getByLabel('Search', { exact: true }).fill('/batch/')
-  await page.getByLabel('Page size').selectOption({ label: '10' })
+  await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
   await page.getByLabel('Select page').check()
   await page.getByText('Next', { exact: true }).click()
   await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
   await page.getByLabel('Select page').check()
-  await page.getByLabel('Bulk rating').selectOption('neutral')
+  await choice(page, 'Bulk rating', 'Neutral').click()
   await page.getByText('Apply to 11').click()
   await expect(page.getByText('Selection updated')).toBeVisible()
+  await page.getByLabel('Toggle navigation').click()
   await expect(page.locator('aside')).toContainText('Neutral 11')
   await expect(page.locator('article .neutral')).toHaveAttribute('aria-pressed', 'true')
 })
@@ -70,14 +79,14 @@ test('an idle tab receives new rules and rejects a stale comment', async ({ page
   await page.getByPlaceholder('Channel, topic or video').fill('unwanted')
   await page.getByText('Save rule').click()
   await expect(second.getByText(/exclude · topic · unwanted/)).toBeVisible()
-  await page.getByText('＋ Add links').click()
+  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/shared')
   await page.getByText('Save links').click()
   for (const tab of [second, page]) {
     await tab
       .locator('article')
       .filter({ hasText: 'example.org/shared' })
-      .getByText('Add comment')
+      .getByRole('button', { name: 'Add comment', exact: true })
       .click()
     await tab.getByLabel('What should').fill(tab === page ? 'newer' : 'stale')
   }
@@ -90,7 +99,7 @@ test('an idle tab receives new rules and rejects a stale comment', async ({ page
 
 test('edit metadata, manage tags, issue and revoke a key, and delete a link', async ({ page }) => {
   await login(page)
-  await page.getByText('＋ Add links').click()
+  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/metadata')
   await page.getByText('Save links').click()
   const item = page
@@ -102,7 +111,7 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await page.locator('dialog input[type=number]').fill('90')
   await page.getByText('Save details').click()
   await expect(item.getByText('Example article')).toBeVisible()
-  await item.getByText('Add tags').click()
+  await item.getByRole('button', { name: 'Add tags', exact: true }).click()
   await page.getByPlaceholder('Networking, tutorials').fill('TCP')
   await page.getByText('Save tags').click()
   page.on('dialog', (d) => d.accept())
@@ -114,7 +123,7 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await expect(page.locator('.panel code')).toBeVisible()
   await page.getByText('Revoke', { exact: true }).click()
   await expect(page.locator('.panel code')).toHaveCount(0)
-  await item.getByText('Delete', { exact: true }).click()
+  await item.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(item).toHaveCount(0)
 })
 
@@ -138,7 +147,7 @@ test('a delayed group switch cannot select or change the previous group', async 
   await login(page)
   await page.locator('aside').getByText('Previous', { exact: true }).click()
   await expect(page.locator('article')).toHaveCount(1)
-  await expect(page.locator('article a')).toContainText('Previous')
+  await expect(page.locator('article a.title')).toContainText('Previous')
   const started = Promise.withResolvers()
   const release = Promise.withResolvers()
   await page.route('**/library?*', async (route) => {
@@ -159,9 +168,9 @@ test('a delayed group switch cannot select or change the previous group', async 
   } finally {
     release.resolve()
   }
-  await expect(page.locator('article a')).toContainText('Target')
+  await expect(page.locator('article a.title')).toContainText('Target')
   await select.check()
-  await page.getByLabel('Bulk rating').selectOption('dislike')
+  await choice(page, 'Bulk rating', 'Dislike').click()
   const sent = page.waitForRequest('**/bulk')
   await page.getByText('Apply to 1', { exact: true }).click()
   expect((await sent).postDataJSON().ids).toEqual([next.item])
@@ -184,16 +193,16 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   expect(result.ok()).toBe(true)
   await login(page)
   await page.getByLabel('Search', { exact: true }).fill('/clamp/')
-  await page.getByLabel('Page size').selectOption({ label: '10' })
+  await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
-  await page.locator('article').getByText('Delete', { exact: true }).click()
+  await page.locator('article').getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(page.getByText('1 / 1 · 10 results')).toBeVisible()
   await expect(page.getByLabel('Select page')).toBeEnabled()
   const next = page.waitForRequest('**/library?*')
-  await page.getByText('↻ Refresh').click()
+  await page.locator('header').getByRole('button', { name: 'Refresh', exact: true }).click()
   expect(new URL((await next).url()).searchParams.get('page')).toBe('1')
 })
 
@@ -227,15 +236,15 @@ test('re-login at the same origin requires a fresh selection even with matching 
   await login(page)
   const select = page.getByLabel('Select item ' + id, { exact: true })
   await select.check()
-  await page.getByLabel('Bulk action').selectOption('delete')
+  await choice(page, 'Bulk action', 'Delete').click()
   await page.getByText('Metadata queue', { exact: true }).click()
   await page.getByLabel('Refresh after days').fill('99')
   restarted = true
-  await page.getByText('↻ Refresh').click()
+  await page.locator('header').getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('Expired')
   await page.locator('input[type=password]').fill('next-owner')
   await page.getByText('Open library').click()
-  await expect(page.locator('article a')).toContainText('New library link')
+  await expect(page.locator('article a.title')).toContainText('New library link')
   await expect(select).not.toBeChecked()
   await expect(page.getByLabel('Bulk action')).toHaveCount(0)
   await expect(page.getByLabel('Refresh after days')).toHaveCount(0)
@@ -243,7 +252,7 @@ test('re-login at the same origin requires a fresh selection even with matching 
   await expect(page.getByLabel('Refresh after days')).toHaveValue(String(snapshot.settings.days))
   expect(submitted).toEqual([])
   await select.check()
-  await page.getByLabel('Bulk rating').selectOption('neutral')
+  await choice(page, 'Bulk rating', 'Neutral').click()
   await page.getByText('Apply to 1', { exact: true }).click()
   await expect(page.getByText('Selection updated')).toBeVisible()
   expect(submitted).toEqual([
@@ -253,4 +262,50 @@ test('re-login at the same origin requires a fresh selection even with matching 
       action: 'rate',
     }),
   ])
+})
+
+test('video cards keep ratings, status and layout independent on desktop and mobile', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const result = await request.post('/items', {
+    headers,
+    data: {
+      urls: ['https://youtu.be/abcdefghijk'],
+      title: 'Making steel',
+      rating: 'like',
+      tags: ['Steelmaking'],
+    },
+  })
+  expect(result.ok()).toBe(true)
+  await login(page)
+  const card = page.locator('article').filter({ hasText: 'Making steel' })
+  const watch = card.getByRole('button', { name: 'Watched' })
+  const like = card.getByRole('button', { name: 'Like', exact: true })
+  await expect(card.locator('img')).toHaveCount(0)
+  await expect(card.locator('a.preview')).toHaveAttribute('href', /abcdefghijk/)
+  await watch.click()
+  await expect(watch).toHaveAttribute('aria-pressed', 'true')
+  await expect(like).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'List view' }).click()
+  await expect(page.locator('.feed.list')).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await choice(page, 'Content', 'Video').click()
+  await choice(page.locator('.settings'), 'Status', 'Watched').click()
+  await choice(page, 'Saved tags', 'Steelmaking').click()
+  await expect(card).toHaveCount(1)
+  await expect(page.locator('select')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Grid view' }).click()
+  await expect(page.locator('.feed.grid')).toBeVisible()
+  await expect(like).toHaveAttribute('aria-pressed', 'true')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  await choice(page.locator('.settings'), 'Status', 'All').click()
+  await card.getByRole('button', { name: 'Pending' }).click()
+  await expect(card.getByRole('button', { name: 'Pending' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(like).toHaveAttribute('aria-pressed', 'true')
 })

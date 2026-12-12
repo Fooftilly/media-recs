@@ -1,4 +1,5 @@
 <script setup>
+import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary, ratings } from '../useLibrary'
 import { computed, ref, toRefs } from 'vue'
 import { useEditor } from '../useEditor'
@@ -85,19 +86,22 @@ defineExpose({ show })
             >Title or topic (optional)
             <input v-model="title" maxlength="250" />
           </label>
-          <label
-            >Rating for all links
-            <select v-model="rating">
-              <option v-for="r in ratings" :key="r.id" :value="r.id">{{ r.label }}</option>
-            </select>
-          </label>
-          <label
-            >Group
-            <select v-model="target">
-              <option :value="null">No new group</option>
-              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-            </select>
-          </label>
+          <ChoiceButtons
+            v-model="rating"
+            label="Rating for all links"
+            show-label
+            :options="ratings"
+          />
+          <ChoiceButtons
+            class="scroll-choices"
+            v-model="target"
+            label="Group"
+            show-label
+            :options="[
+              { id: null, label: 'No new group' },
+              ...groups.map((g) => ({ id: g.id, label: g.name })),
+            ]"
+          />
           <p>
             Existing links get the selected rating. Automatic lookups follow your metadata settings.
           </p>
