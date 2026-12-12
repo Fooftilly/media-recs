@@ -1,0 +1,218 @@
+import contextlib
+import getpass
+import hashlib
+import io
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import chatgpt_setup as setup
+import start
+
+ID = "tunnel_" + "a" * 32
+
+
+class ChatGPTSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="test checkout ")))
+        self.enterContext(contextlib.chdir(self.root))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root)))
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.saved = self.root / ".config/yt-recs/tunnel-id"
+        setup.MANAGED.parent.mkdir(parents=True)
+
+    @patch("platform.machine", return_value="x86_64")
+    def test_verified_download_and_failed_refresh(self, _machine):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("tunnel-client", b"new client")
+            z.writestr("other", b"unused")
+        data = buf.getvalue()
+        name = "tunnel-client-v1.2.3-linux-amd64.zip"
+        sums = f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode()
+        release = b'{"tag_name":"v1.2.3"}'
+        with patch("chatgpt_setup.download", side_effect=[release, sums, data]) as fetch:
+            setup.install_client()
+        self.assertEqual(
+            fetch.call_args.args[0],
+            f"https://github.com/openai/tunnel-client/releases/download/v1.2.3/{name}",
+        )
+        self.assertEqual(setup.MANAGED.read_bytes(), b"new client")
+        self.assertEqual(setup.MANAGED.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((setup.MANAGED.parent / "other").exists())
+        for responses in ([release, sums, b"invalid"], [release, sums * 2], [release, b""]):
+            with (
+                patch("chatgpt_setup.download", side_effect=responses),
+                self.assertRaisesRegex(SystemExit, "checksum"),
+            ):
+                setup.install_client()
+            self.assertEqual(setup.MANAGED.read_bytes(), b"new client")
+
+    def test_declined_download_or_visible_key_prompt_stops(self):
+        with (
+            patch("pathlib.Path.is_file", return_value=False),
+            patch("builtins.input", return_value="n"),
+            patch("chatgpt_setup.download") as download,
+            self.assertRaisesRegex(SystemExit, "cancelled"),
+        ):
+            setup.choose_client(False)
+        download.assert_not_called()
+        with (
+            patch("getpass.getpass", side_effect=getpass.GetPassWarning),
+            self.assertRaisesRegex(SystemExit, "Cannot hide"),
+        ):
+            setup.runtime_key()
+
+    def test_guided_setup_reuses_id_and_keeps_credentials_out_of_files_and_agent(self):
+        binary = self.root / ".local/bin/tunnel-client"
+        binary.parent.mkdir(parents=True)
+        binary.touch(mode=0o700)
+        runner = Mock()
+        secret = "sk-example-credential"
+        with (
+            patch.dict(
+                os.environ,
+                CONTROL_PLANE_BASE_URL="ignored",
+                MCP_SERVER_URL="ignored",
+                YT_RECS_DB="custom.sqlite",
+                YT_RECS_AGENT_KEY="owner-only",
+            ),
+            patch("builtins.input", side_effect=["incorrect", ID, ""]),
+            patch("getpass.getpass", return_value=secret),
+        ):
+            setup.configure(3, runner, True)
+            cmd, env = setup.configure(3, runner, False)
+        self.assertEqual(self.saved.read_text().strip(), ID)
+        self.assertEqual(self.saved.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(runner.call_args.args[:4], (3, binary, "doctor", "--explain"))
+        self.assertEqual(cmd, [binary, "run", *runner.call_args.args[4:]])
+        self.assertIn(ID, cmd)
+        self.assertNotIn(secret, repr(cmd) + self.output.getvalue())
+        self.assertEqual(env[setup.KEY], secret)
+        self.assertFalse(
+            {"MCP_SERVER_URL", "CONTROL_PLANE_BASE_URL", "YT_RECS_AGENT_KEY"} & env.keys()
+        )
+        # Run the actual configured command with a stand-in for the stdio server.
+        Path(".venv/bin/python").symlink_to(sys.executable)
+        Path("agents.py").write_text(
+            "import os\nassert 'CONTROL_PLANE_API_KEY' not in os.environ\nassert os.environ['YT_RECS_DB']=='custom.sqlite'"
+        )
+        subprocess.run(cmd[cmd.index("--mcp.command") + 1].split(), check=True, env=env, timeout=5)
+
+    def test_failed_doctor_preserves_previous_id_and_never_launches(self):
+        self.saved.parent.mkdir(parents=True)
+        self.saved.write_text(ID)
+        with (
+            patch("chatgpt_setup.choose_client", return_value=setup.MANAGED),
+            patch("builtins.input", return_value="tunnel_abcd_" + "b" * 32),
+            patch("getpass.getpass", return_value="sk-example"),
+            patch("start.run", side_effect=subprocess.CalledProcessError(1, ["doctor"])),
+            patch("start.process") as process,
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            start.chatgpt(3, False)
+        process.assert_not_called()
+        self.assertEqual(self.saved.read_text(), ID)
+
+    def test_no_network_or_owner_server_during_prepare_after_diagnostics(self):
+        with (
+            patch("chatgpt_setup.configure", return_value=([], {})),
+            patch("start.process") as process,
+        ):
+            start.chatgpt(3, True)
+        process.assert_not_called()
+
+    def test_readiness_alone_does_not_prove_a_successful_poll(self):
+        path = Path("health.url")
+        with patch("http.client.HTTPConnection") as http:
+            path.write_text("http://example.org:80")
+            self.assertFalse(setup.connected(path))
+            http.assert_not_called()
+            path.write_text("http://127.0.0.1:54321\n")
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = [
+                b'{"details":{}}',
+                b'{"details":{"last_success":"now","consecutive_failures":1}}',
+                b'{"details":{"last_success":"now","consecutive_failures":0}}',
+            ]
+            self.assertFalse(setup.connected(path))
+            self.assertFalse(setup.connected(path))
+            self.assertTrue(setup.connected(path))
+            http.assert_called_with("127.0.0.1", 54321, timeout=1)
+            response.read.side_effect = [b'{"details":{"http_status":403}}']
+            with self.assertRaisesRegex(SystemExit, "rejected"):
+                setup.connected(path)
+            response.status = 503
+            self.assertFalse(setup.connected(path))
+
+    def test_owner_and_tunnel_stop_together_and_release_lock(self):
+        # Exercise real process groups for an unexpected failure and SIGTERM.
+        Path(".venv/bin/python").symlink_to(sys.executable)
+        program = """
+import os, pathlib, signal, sys, time
+role = pathlib.Path(sys.argv[0]).stem
+assert ('CONTROL_PLANE_API_KEY' in os.environ) == (role == 'tunnel')
+pathlib.Path(role+'.pid').write_text(str(os.getpid()))
+while not pathlib.Path('exit-'+role).exists():
+    time.sleep(.02)
+sys.exit(5)
+"""
+        for name in ("app", "tunnel"):
+            Path(name + ".py").write_text(program)
+        entry = f"""
+import sys, signal, os
+sys.path.insert(0, {str(start.ROOT)!r})
+import start, chatgpt_setup
+signal.signal(signal.SIGTERM, start.interrupted)
+chatgpt_setup.configure = lambda *args: ([sys.executable, 'tunnel.py'], {{'CONTROL_PLANE_API_KEY':'test'}})
+start.chatgpt(start.checkout_lock(), False)
+"""
+        for failure in ("app", "tunnel", None):
+            with (
+                self.subTest(failure=failure),
+                subprocess.Popen(
+                    [sys.executable, "-c", entry],
+                    env={k: v for k, v in os.environ.items() if k != setup.KEY},
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                ) as supervisor,
+            ):
+                files = [Path("app.pid"), Path("tunnel.pid")]
+                try:
+                    until = time.monotonic() + 5
+                    while (
+                        not all(f.exists() and f.stat().st_size for f in files)
+                        and time.monotonic() < until
+                    ):
+                        time.sleep(0.02)
+                    pids = [int(f.read_text()) for f in files]
+                    with self.assertRaisesRegex(SystemExit, "already running"):
+                        start.checkout_lock()
+                    if failure:
+                        Path("exit-" + failure).touch()
+                    else:
+                        supervisor.terminate()
+                    output, _ = supervisor.communicate(timeout=6)
+                    if failure:
+                        self.assertIn("exited with status 5", output)
+                    else:
+                        self.assertEqual(supervisor.returncode, 128 + signal.SIGTERM)
+                    for pid in pids:
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(pid, 0)
+                    os.close(start.checkout_lock())
+                finally:
+                    if supervisor.poll() is None:
+                        supervisor.terminate()
+                        supervisor.wait(timeout=5)
+                    for file in (*files, Path("exit-app"), Path("exit-tunnel")):
+                        file.unlink(missing_ok=True)
