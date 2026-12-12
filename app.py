@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from agents import build_mcp
 from library import Group, Library
 
+OWNER_PORT = 8793
 ROOT = Path(__file__).resolve().parent
 VUE = ROOT / "node_modules/vue/dist/vue.global.prod.js"
 Rating = Literal["like", "neutral", "dislike"]
@@ -109,7 +110,7 @@ def owner_app(db, key):
         db.owner_change("DELETE FROM memberships WHERE group_id=? AND item_id=?",
                         (group_id, item_id))
 
-    return protect(app, key, 8791, public_ui=True)
+    return protect(app, key, OWNER_PORT, public_ui=True)
 
 
 def agent_app(db, key):
@@ -125,7 +126,7 @@ if __name__ == "__main__":
         if not VUE.is_file():
             sys.exit("Install Vue first with npm ci --ignore-scripts")
         key = secrets.token_urlsafe(32)
-        print("Open http://127.0.0.1:8791\nOwner key:", key, flush=True)
-        uvicorn.run(owner_app(Library(), key), host="127.0.0.1", port=8791)
+        print(f"Open http://127.0.0.1:{OWNER_PORT}\nOwner key:", key, flush=True)
+        uvicorn.run(owner_app(Library(), key), host="127.0.0.1", port=OWNER_PORT)
     else:
         sys.exit("Usage: python app.py [mcp]")
