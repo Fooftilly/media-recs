@@ -136,7 +136,7 @@ def configure(lock, run, prepare):
         previous = path.read_text().strip() if path.is_file() else ""
         selected = tunnel_id(previous)
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
-        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", *TRANSPORT)
+        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", "_YT_RECS_SAVED_DB", *TRANSPORT)
         env = {k: os.environ[k] for k in allowed if k in os.environ}
         env[KEY] = runtime_key()
     except EOFError:

@@ -306,10 +306,11 @@ def main():
         "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
     )
     args = parser.parse_args()
-    from launch_guard import preferences
+    from launch_guard import preferences, require_existing
 
     os.environ.pop("YT_RECS_STATUS", None)
-    database, keep, remember = preferences(args)
+    selection, keep, remember = preferences(args)
+    database = selection.path
     # Keep the resolved path on launcher re-exec as well as the first run.
     if args.database is not None:
         for i, value in enumerate(sys.argv):
@@ -337,7 +338,7 @@ def main():
     else:
 
         def preflight(target, git):
-            if database.exists() or database.is_symlink():
+            if selection.must_exist or database.exists() or database.is_symlink():
                 if not Path(PYTHON).is_file():
                     prepare_python(lock)
                 run(
@@ -352,6 +353,7 @@ def main():
     prepare_python(lock)
     prepare_ui(lock)
     run(lock, PYTHON, "manage.py", "doctor")
+    require_existing(database)
     remember()
     if args.chatgpt:
         chatgpt(lock, args.prepare)

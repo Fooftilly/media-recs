@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import chatgpt_setup
 import launch_guard as guard
 import library
 from library import Library
@@ -33,6 +34,7 @@ class GuardTests(unittest.TestCase):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HOME=str(self.folder)))
         os.environ.pop("YT_RECS_DB", None)
+        os.environ.pop("_YT_RECS_SAVED_DB", None)
         self.path = self.folder / "custom.sqlite3"
         Library(self.path)
 
@@ -65,6 +67,65 @@ class GuardTests(unittest.TestCase):
         )
         guard.preferences(args)[2]()
         os.environ.pop("YT_RECS_DB")
+
+    def test_launch_children_cannot_recreate_a_lost_library(self):
+        self.remember_library()
+        args = Namespace(
+            database=None, remember=False, chatgpt=None, offline=False, keep_backups=None
+        )
+        guard.preferences(args)
+        (self.folder / ".config/yt-recs/launcher.json").unlink()
+        guard.preferences(args)  # A launcher restart inherits its previous selection.
+        with (
+            patch("chatgpt_setup.choose_client", return_value=chatgpt_setup.MANAGED),
+            patch("chatgpt_setup.tunnel_id", return_value="tunnel_" + "a" * 32),
+            patch("chatgpt_setup.runtime_key", return_value="sk-example"),
+        ):
+            command, env = chatgpt_setup.configure(3, lambda *a, **kw: None, False)
+        stdio = command[command.index("--mcp.command") + 1].split()
+        stdio[stdio.index(".venv/bin/python")] = sys.executable
+        existing = Library()
+        self.assertEqual(existing.path, self.path)
+        self.path.rename(self.folder / "unmounted.sqlite3")
+        for cmd, child_env in (([sys.executable, "manage.py", "doctor"], None), (stdio, env)):
+            with self.subTest(cmd=cmd):
+                result = subprocess.run(
+                    cmd, env=child_env, input="", text=True, capture_output=True, timeout=20
+                )
+                self.assertFalse(self.path.exists())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Saved library missing", result.stderr)
+        with self.assertRaises(sqlite3.OperationalError), existing.connect():
+            self.fail("A replacement database was opened")
+
+    def test_new_explicit_library_can_be_created_once_then_pinned(self):
+        self.remember_library()
+        self.path.unlink()
+        new = self.folder / "new/library.sqlite3"
+        args = Namespace(
+            database=new, remember=True, chatgpt=False, offline=False, keep_backups=None
+        )
+        selection, _, remember = guard.preferences(args)
+        self.assertEqual(Library().path, new)
+        guard.require_existing(selection.path)
+        remember()
+        new.parent.rename(self.folder / "disconnected")
+        with self.assertRaisesRegex(SystemExit, "Saved library missing"):
+            Library()
+        self.assertFalse(new.parent.exists())
+
+    def test_loss_between_selection_and_file_preparation(self):
+        self.remember_library()
+        prepare = library.prepare_database
+
+        def remove_before_open(path, **kwargs):
+            path.unlink()
+            return prepare(path, **kwargs)
+
+        with patch("library.prepare_database", side_effect=remove_before_open):
+            with self.assertRaises(FileNotFoundError):
+                Library()
+        self.assertFalse(self.path.exists())
 
     def test_maintenance_uses_remembered_library(self):
         self.remember_library()
@@ -137,6 +198,6 @@ class GuardTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "missing"):
                     guard.preferences(args)
             else:
-                self.assertEqual(guard.selected_database(), self.path)
-                path, keep, _ = guard.preferences(args)
-                self.assertEqual((path, keep, args.chatgpt), (self.path, 3, True))
+                self.assertEqual(guard.selected_database().path, self.path)
+                selection, keep, _ = guard.preferences(args)
+                self.assertEqual((selection.path, keep, args.chatgpt), (self.path, 3, True))

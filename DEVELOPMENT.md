@@ -73,7 +73,11 @@ worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
 After the first shutdown signal, ignore repeated interrupts during cleanup.
 The tunnel uses explicit flags in the checkout root and starts only
-`agents.py`. Preserve `YT_RECS_DB` when set. Pass the runtime key and
+`agents.py`. Pass the selected path to every child. Use `YT_RECS_DB` for an
+explicit or default path during setup. Use `_YT_RECS_SAVED_DB` for a remembered
+path and for every path after diagnostics. These paths must already exist,
+including on launcher restart and tunnel retry. Never recreate their directories
+or files during initialization. Pass the runtime key and
 proxy and CA settings to the tunnel client's doctor and run commands.
 Strip them before executing the stdio agent. Keep profile, endpoint
 and MCP target overrides out of the tunnel environment.
