@@ -234,3 +234,27 @@ class OrganizerTests(LibraryCase):
             "/tags/merge", json={"old": first, "new": rows[0]["similar"][0]}
         ).raise_for_status()
         self.assertEqual(self.owner.get("/page", params={"tag": second}).json()["total"], 2)
+
+    def test_portable_replacement_removes_private_organizer_records(self):
+        for fmt in ("json", "csv"):
+            with self.subTest(fmt=fmt):
+                item = self.db.items()[0]["id"]
+                for kind in ("search", "smart"):
+                    self.owner.post(
+                        "/views", json={"name": kind, "kind": kind, "spec": {"tag": "Art"}}
+                    ).raise_for_status()
+                self.owner.post(f"/later/{item}", json={"action": "add"}).raise_for_status()
+                self.owner.patch(
+                    f"/items/{item}", json={"rating": "dislike" if fmt == "json" else "like"}
+                ).raise_for_status()
+                before = self.owner.get("/library").json()
+                self.assertEqual((len(before["views"]), before["later"]), (2, 1))
+                self.assertTrue(self.owner.get("/recycle").json())
+                archive = self.owner.get(f"/export/{fmt}").text
+                self.owner.post(
+                    "/import", json={"mode": "restore", "format": fmt, "text": archive}
+                ).raise_for_status()
+                after = self.owner.get("/library").json()
+                self.assertEqual(after["total"], before["total"])
+                self.assertEqual((after["views"], after["later"]), ([], 0))
+                self.assertEqual(self.owner.get("/recycle").json(), [])
