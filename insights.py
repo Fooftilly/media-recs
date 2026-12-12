@@ -67,7 +67,7 @@ def recommendation_stats(db, report):
         meta = "json_patch(metadata,corrections)"
         name = f"coalesce(nullif(json_extract({meta},'$.channel'),''),channel_hint)"
         channel_id = f"coalesce(nullif(json_extract({meta},'$.channel_id'),''),channel_id_hint)"
-        key = f"coalesce('id:'||{channel_id}, 'name:'||fold({name}))"
+        key = f"coalesce('id:'||{channel_id}, 'name:'||channel_key({name}))"
         label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
     rows = db.execute(
         f"""SELECT {key} AS bucket, {label} AS label, {COUNTS} FROM {source}

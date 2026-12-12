@@ -77,3 +77,17 @@ class InsightTests(LibraryCase):
         self.assertIsNone(report["totals"]["like_pct"])
         for bad in ["days=0", "limit=31", "breakdown=title"]:
             self.assertEqual(self.owner.get("/insights?" + bad).status_code, 422)
+
+    def test_channel_names_without_ids_use_library_normalization(self):
+        self.call(
+            "recommend_videos",
+            videos=[
+                dict(PICK, url=f"https://youtu.be/{i:011d}", channel=name)
+                for i, name in enumerate(["Café Lab", "Cafe\u0301  LAB"])
+            ],
+        )
+        self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+        self.owner.patch("/items/2", json={"rating": "dislike"}).raise_for_status()
+        for report in (self.owner.get("/insights").json(), self.call("get_recommendation_stats")):
+            self.assertEqual(len(report["rows"]), 1)
+            self.assertEqual(report["rows"][0]["like_pct"], 50.0)
