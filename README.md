@@ -285,6 +285,17 @@ cloudflared tunnel --config "$HOME/yt-recs-tunnel.yml" run
 
 See [Cloudflare tunnel configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
 
+### Check candidates without saving
+
+Use `list_tags` to reuse existing labels. Supply an optional literal
+`prefix`, `offset` and `limit` (1–100). Counts include every saved link.
+Call `check_candidates` with the same 1–25 video records and optional
+`group_id` that you plan to send to `recommend_videos`. It returns
+`eligible`, `blocked`, `known` or `repeated` in input order. These checks
+use only the local library. Verify availability and channel details
+separately. Never resubmit a blocked pick with different labels to evade a
+rule. The save checks current rules and duplicates again.
+
 ### Recommendation workflow
 
 Try asking **“Use yt-recs to find three new videos on networking. Explain
