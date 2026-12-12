@@ -20,6 +20,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 
 | Module | Responsibility |
 | --- | --- |
+| start.py | Linux owner launcher, optional Git fast-forward, environment setup, UI build checks and diagnostics |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
@@ -38,6 +39,14 @@ owner key with an agent. A named credential authenticates MCP and is checked
 again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
+
+The launcher uses the Python standard library before the virtual environment
+exists. It locks the checkout while it prepares and runs the owner app.
+An unchanged launch needs only the built UI. If you add a Vite input outside
+`web/`, include it in `prepare_ui` alongside the package manifests and Vite
+config. The launcher records input and output hashes in `.venv/ui-build`
+only after a successful build. Remove this file to force a rebuild.
+Launcher tests use local Git repositories and need no GitHub access.
 
 Use `ChoiceButtons.vue` for a single choice among fixed values. Keep
 numeric group IDs and page sizes typed. Buttons inside a form must not
