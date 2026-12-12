@@ -22,28 +22,41 @@ watch(
     ui.group,
     days.value,
     breakdown.value,
+    ui.refreshVersion,
     ui.info.overview_version,
     ui.info.metadata_version,
     retry.value,
   ],
-  async (_, __, onCleanup) => {
+  (_, __, onCleanup) => {
     const controller = new AbortController()
     const { signal } = controller
-    onCleanup(() => controller.abort())
+    let timer
+    onCleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
     error.value = ''
     report.value = null
     const params = new URLSearchParams({ breakdown: breakdown.value })
     if (days.value) params.set('days', days.value)
     if (ui.group) params.set('group_id', ui.group)
-    try {
-      const result = await ui.api('/insights?' + params, 'GET', undefined, {
-        signal,
-        standalone: true,
-      })
-      if (!signal.aborted) report.value = result
-    } catch (e) {
-      if (!signal.aborted) error.value = e.message
+    async function load() {
+      try {
+        const result = await ui.api('/insights?' + params, 'GET', undefined, {
+          signal,
+          standalone: true,
+        })
+        if (signal.aborted) return
+        report.value = result
+        error.value = ''
+      } catch (e) {
+        if (signal.aborted) return
+        error.value = e.message
+      }
+      // Picks age out without changing library revisions. Never overlap slow reads.
+      if (days.value && report.value?.totals.picks !== 0) timer = setTimeout(load, 60000)
     }
+    load()
   },
   { immediate: true },
 )

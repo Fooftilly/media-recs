@@ -123,5 +123,8 @@ class InsightTests(LibraryCase):
             clock = iter(["2026-01-01 00:00:00", "2026-01-01 00:00:01"])
             db.create_function("datetime", 2, lambda now, delta: next(clock))
             result = recommendation_stats(db, Report(days=30))
+            expired = recommendation_stats(db, Report(days=30))
         self.assertEqual(result["totals"]["picks"], 1)
         self.assertEqual([r["picks"] for r in result["rows"]], [1])
+        self.assertEqual(expired["totals"]["picks"], 0)
+        self.assertEqual(expired["rows"], [])

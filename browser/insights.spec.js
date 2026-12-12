@@ -73,3 +73,41 @@ test('statistics are on demand, show denominators and recover after a failed rea
   await page.setViewportSize({ width: 360, height: 740 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
+
+for (const [days, manual] of [
+  [30, true],
+  [90, false],
+]) {
+  test(`${days}-day statistics expire on ${manual ? 'header Refresh' : 'the timer'} without library changes`, async ({
+    page,
+  }) => {
+    await page.clock.install()
+    // Only the report clock changes. The real library and its revision counters stay fixed.
+    let expires
+    let reads = 0
+    await page.route('**/insights?*', async (route) => {
+      reads++
+      const period = new URL(route.request().url()).searchParams.get('days')
+      if (!period) return route.continue()
+      const now = await page.evaluate(() => Date.now())
+      expires ??= now + 10000
+      if (now < expires) return route.continue()
+      return route.fulfill({ json: { totals: { picks: 0 }, rows: [] } })
+    })
+    await openLibrary(page)
+    await page.getByText('Statistics', { exact: true }).click()
+    await expect(page.locator('.metric').first()).toContainText('50%')
+    await page.clock.fastForward(61000)
+    await page.getByRole('button', { name: days + ' days', exact: true }).click()
+    await expect.poll(() => expires).toBeDefined()
+    await expect(page.locator('.metric').first()).toContainText('50%')
+    expect(reads).toBe(2)
+    await page.clock.fastForward(manual ? 11000 : 61000)
+    if (manual) await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByText('No saved agent videos in this period.')).toBeVisible()
+    expect(reads).toBe(3)
+    await page.getByRole('button', { name: 'Close panel' }).click()
+    await page.clock.fastForward(120000)
+    expect(reads).toBe(3)
+  })
+}

@@ -104,7 +104,9 @@ links again after signing in. Keep this key private.
   no denominator yet. Choose a topic and compare channels, overlapping
   tags or UTC months. Channel IDs distinguish creators with the same
   display name. Rows marked **No channel ID** group picks by normalized
-  name. The period uses the date added. Only saved agent
+  name. The period uses the date added. While Statistics is open,
+  the 30- and 90-day reports check for expired picks every minute.
+  Use **Refresh** to update immediately. Only saved agent
   videos count. Deleting a pick removes it from the report.
   Assistants can read the same counts with `get_recommendation_stats`.
   Its optional `filters` include `channel`, `group_id`, `tag`, `days`,
