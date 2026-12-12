@@ -6,6 +6,14 @@ const ratings = [
 
 Vue.createApp({
   data: () => ({
+    info: {}, settings: null, health: {}, panel: '', checked: [], filters: {},
+    options: {kind:['video','page'], status:['pending','watched','dismissed'], source:['owner','agent'],
+              metadata_status:['queued','ready','failed','unavailable']},
+    page: 1, size: 25, sort: 'Newest', bulkValue: '', operation: 'rate',
+    agentName: '', token: '', oldTag:'', newTag:'', playlist:'', importMode:'merge',
+    rule: {kind:'topic',preference:'exclude',value:''},
+    correctionFields: ['title','channel','channel_id','author','description','published','language','duration_seconds'],
+    fixes:{}, language:'en', transcript:'',
     generation: 0, writing: false, timer: null,
     key: sessionStorage.getItem('owner') || '', open: false, saving: false,
     items: [], groups: [], query: '', filter: 'all', group: null, editing: null,
@@ -18,7 +26,16 @@ Vue.createApp({
     if (this.key) this.refresh()
   },
   beforeUnmount() { clearTimeout(this.timer) },
+  watch: {
+    filters: {deep:true, handler() { this.page = 1 }},
+    query() { this.page=1 }, filter() { this.page=1 }, group() { this.page=1 },
+    panel() { this.token='' },
+  },
   computed: {
+    allTags() { return [...new Set(this.items.flatMap(i=>i.tags))].sort() },
+    pages() { return Math.max(1, Math.ceil(this.shown.length / this.size)) },
+    current() { return Math.min(this.page, this.pages) },
+    pageItems() { return this.shown.slice((this.current-1)*this.size,this.current*this.size) },
     topic() { return this.groups.find(g => g.id === this.group) },
     tags() { return this.tagText.split(',').map(tag => tag.trim()).filter(Boolean) },
     urls() { return this.raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) },
@@ -30,13 +47,117 @@ Vue.createApp({
     },
     shown() {
       const term = this.query.toLowerCase().trim()
-      return this.scoped.filter(i =>
+      const f = this.filters
+      const result = this.scoped.filter(i =>
+        Object.keys(this.options).every(k => !f[k] || i[k] === f[k]) &&
+        (!f.channel || (i.metadata.channel || '').toLowerCase().includes(f.channel.toLowerCase())) &&
+        (!f.tag || i.tags.some(t=>t.toLowerCase()===f.tag.toLowerCase())) &&
+        (!f.since || i.created.slice(0,10)>=f.since) && (!f.until || i.created.slice(0,10)<=f.until) &&
         (this.filter === 'all' || (i.rating || 'pending') === this.filter) &&
         [i.title, i.reason, i.url, i.user_comment, ...i.tags, i.metadata.title, i.metadata.channel,
-          i.metadata.author, ...(i.metadata.tags || [])].some(s => s?.toLowerCase().includes(term)))
+          i.metadata.author, i.metadata.description, ...(i.metadata.tags || [])].some(s => s?.toLowerCase().includes(term)))
+      if (this.sort==='Oldest') return result.reverse()
+      if (this.sort==='Newest') return result
+      const key = i => this.sort==='Title' ? i.title || i.metadata.title || i.url :
+        this.sort==='Channel' ? i.metadata.channel || '' : i.metadata.published || ''
+      return result.sort((a,b) => key(a).localeCompare(key(b)) * (this.sort==='Published' ? -1 : 1))
     },
   },
   methods: {
+    change(path, method, body) {
+      return this.run(async () => {
+        await this.api(path, method, body)
+        this.notice = 'Changes saved'
+      })
+    },
+    togglePage(on) {
+      const ids = new Set(this.checked)
+      for (const row of this.pageItems) on ? ids.add(row.id) : ids.delete(row.id)
+      this.checked = [...ids]
+    },
+    bulk() {
+      const action = this.operation
+      if (action === 'delete' && !confirm('Permanently delete all ' + this.checked.length + ' selected links, including selections on other pages?')) return
+      const body = { ids: this.checked, action, value: String(this.bulkValue) }
+      if (action === 'tag') body.tags = this.bulkValue.split(',').map(t => t.trim()).filter(Boolean)
+      if (action === 'group') body.group_id = Number(this.bulkValue)
+      this.run(async () => {
+        await this.api('/bulk', 'POST', body)
+        this.checked = []
+        this.notice = 'Selection updated'
+      })
+    },
+    setStatus(item, event) {
+      const value = event.target.value
+      event.target.value = item.status
+      return this.change('/bulk', 'POST', { ids: [item.id], action: 'status', value })
+    },
+    saveRule() {
+      this.run(async () => {
+        await this.api('/rules', 'POST', this.rule)
+        this.rule.value = ''
+      })
+    },
+    mergeTags() {
+      if (confirm('Rename or merge this tag across the entire library?'))
+        this.change('/tags/merge', 'POST', { old: this.oldTag, new: this.newTag })
+    },
+    diagnose() {
+      this.run(async () => { this.health = await this.api('/health') })
+    },
+    issue() {
+      this.run(async () => {
+        const data = await this.api('/agents', 'POST', { name: this.agentName })
+        this.token = data.token
+        this.agentName = ''
+      })
+    },
+    revoke(agent) {
+      if (!confirm('Revoke access for ' + agent.name + '?')) return
+      this.token = ''
+      this.change('/agents/' + agent.id, 'DELETE')
+    },
+    async download(fmt) {
+      try {
+        const result = await fetch('/export/' + fmt, { headers: { Authorization: 'Bearer ' + this.key } })
+        if (!result.ok) throw Error('Export failed. Refresh and try again.')
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(await result.blob())
+        a.download = 'yt-recs-' + new Date().toISOString().slice(0,10) + '.' + fmt
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+      } catch (error) { this.error = error.message }
+    },
+    importFile() {
+      const file = this.$refs.upload.files[0]
+      const mode = this.importMode
+      if (!file || (mode === 'restore' && !confirm('Replace ALL links, groups and rules from this archive? Export your current library first.'))) return
+      this.run(async () => {
+        const result = await this.api('/import', 'POST', {
+          mode, format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json', text: await file.text(),
+        })
+        this.notice = result.added + ' added · ' + result.existing + ' existing'
+        this.importMode = 'merge'
+        this.checked = []
+        this.group = null
+        this.$refs.upload.value = ''
+      })
+    },
+    importPlaylist() {
+      this.run(async () => {
+        this.notice = 'Reading playlist…'
+        const result = await this.api('/playlist','POST',{url:this.playlist, group_id:this.group})
+        this.notice = result.filter(i=>i.inserted).length + ' added from playlist'
+        this.playlist = ''
+      })
+    },
+    readTranscript(item) {
+      this.run(async () => {
+        this.transcript = (await this.api('/items/' + item.id + '/transcript')).text
+        this.show('transcript',item)
+      })
+    },
+
     lock() {
       this.generation++
       sessionStorage.removeItem('owner')
@@ -58,19 +179,23 @@ Vue.createApp({
     async load(version) {
       const data = await this.api('/library')
       if (version !== this.generation) return
+      this.info = data
+      if (!this.settings && data.settings) this.settings = { ...data.settings, automatic: Boolean(data.settings.automatic) }
+      const ids = new Set(data.items.map(i=>i.id))
+      this.checked = (this.checked || []).filter(id=>ids.has(id))
       this.groups = data.groups
       this.items = data.items
       if (!this.topic) this.group = null
       sessionStorage.setItem('owner', this.key)
       this.open = true
-      if (this.items.some(i => i.metadata_status === 'queued')) {
+      if (data.active || (data.due && data.settings?.automatic) || data.manual) {
         this.timer = setTimeout(() => {
           this.run(null, true)
         }, 5000)
       }
     },
     async run(action, quiet = false) {
-      if (this.writing) return
+      if (this.writing) { this.error = "Wait for the current save to finish."; return }
       clearTimeout(this.timer)
       const version = ++this.generation
       this.writing = Boolean(action)
@@ -81,6 +206,7 @@ Vue.createApp({
       } catch (error) {
         if (version !== this.generation) return
         if (error.status === 401) {
+          this.token = ''
           sessionStorage.removeItem('owner')
           this.open = false
         }
@@ -106,19 +232,34 @@ Vue.createApp({
         this.run(() => this.api('/items/' + item.id + '/tags?tag=' + encodeURIComponent(tag), 'DELETE'))
     },
     show(mode, item = null) {
+      if (this.saving) return
       this.selected = item
       this.comment = item?.user_comment || ''
       this.tagText = ''
       this.mode = mode
       this.name = this.raw = this.title = this.error = ''
+      if (mode === 'edit') {
+        this.title = item.title
+        this.fixes = { ...item.corrections }
+      }
+      if (mode === 'rename') this.name = item.name
       this.rating = 'like'
       this.target = this.group
       this.$nextTick(() => this.$refs.dialog.showModal())
     },
     async submit() {
+      if (this.saving || this.writing) { this.error = 'Save already in progress.'; return }
       this.saving = true
       await this.run(async () => {
-        if (this.mode === 'links') {
+        if (this.mode === 'edit') {
+          const corrections = Object.fromEntries(Object.entries(this.fixes).filter(([,v])=>v!=='' && v!=null))
+          await this.api('/items/'+this.selected.id+'/details','PUT',{title:this.title,corrections})
+        } else if (this.mode === 'transcript') {
+          await this.api('/items/'+this.selected.id+'/transcript?language='+encodeURIComponent(this.language),'POST')
+          this.notice = 'Transcript saved. Open Transcript to read it.'
+        } else if (this.mode === 'rename') {
+          await this.api('/groups/'+this.selected.id,'PUT',{name:this.name})
+        } else if (this.mode === 'links') {
           const result = await this.api('/items', 'POST', {
             urls: this.urls, title: this.title, tags: this.tags, rating: this.rating, group_id: this.target,
           })
