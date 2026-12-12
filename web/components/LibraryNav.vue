@@ -1,6 +1,7 @@
 <script setup>
 import {
   Library,
+  History,
   Heart,
   CircleDashed,
   ThumbsUp,
@@ -26,6 +27,7 @@ const icons = {
 }
 const panels = [
   ['Taste', Heart],
+  ['Sessions', History],
   ['Preferences', SlidersHorizontal],
   ['Library tools', Settings2],
   ['Metadata queue', HardDrive],

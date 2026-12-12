@@ -147,10 +147,31 @@ web search and MCP search include the selected labels.
   The UI flags later matches using fetched metadata. Rules cannot control
   what a model says outside MCP.
 
+### Revisit recommendations
+
+Open **Sessions** to see batches in the order they were saved. **View picks**
+replaces the current filters with that session. Use the regular cards to rate
+or dismiss picks. **Clear session filter** returns to the broader library.
+Counts reflect the remaining picks and their current feedback. Deleting
+the last pick removes the session.
+
+Each successful `recommend_videos` batch creates one session for new picks.
+The optional `session` argument can describe the request, for example
+`{"brief":"Routing labs","mode":"deep_dive","signals":"Prefers practical examples"}`.
+The agent may include a known `model` name. These details are visible to
+connected agents and included in portable exports. Keep private chat text out.
+Modes guide the assistant's search. They do not run a separate ranking engine.
+Choose `for_you`, `discover`, `deep_dive`, `fresh`, `hidden_gems`, `similar`,
+`new_creators`, `surprise` or `continue_learning`.
+
+Use `list_recommendation_sessions` to get recent batches. Pass `next_before`
+as `before` for older results. Use `filters.session_id` with `search_library`
+or `sample_preferences`. Portable restores assign fresh session IDs.
+
 ### Import, export and recovery
 
 **Library tools** exports JSON or CSV. Keep exports private. Both include
-links, feedback, taste profile, tags, rules, groups, corrections, transcripts and cached
+links, feedback, taste profile, recommendation sessions, tags, rules, groups, corrections, transcripts and cached
 metadata. Neither includes credentials, operation logs or machine settings.
 CSV uses a library header record and a JSON data column for lossless
 restoration. Keep that column intact. Spreadsheet edits to display columns

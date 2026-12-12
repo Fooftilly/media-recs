@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue'
 import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
+import SessionsPanel from './components/SessionsPanel.vue'
 import TastePanel from './components/TastePanel.vue'
 import PreferencesPanel from './components/PreferencesPanel.vue'
 import LibraryTools from './components/LibraryTools.vue'
@@ -30,6 +31,7 @@ const { open, ownerKey, error, writing, filter, topic, panel, query, notice, inf
   toRefs(ui)
 const panels = {
   Filters: FiltersPanel,
+  Sessions: SessionsPanel,
   Taste: TastePanel,
   Preferences: PreferencesPanel,
   'Library tools': LibraryTools,
@@ -129,6 +131,10 @@ function deleteGroup() {
             <List />
           </button>
         </div>
+      </div>
+      <div v-if="ui.filters.session_id" class="actions">
+        <strong>Session #{{ ui.filters.session_id }}</strong>
+        <button @click="delete ui.filters.session_id">Clear session filter</button>
       </div>
       <div v-if="topic" class="actions">
         <button @click="ui.show('rename', topic)">Rename group</button>

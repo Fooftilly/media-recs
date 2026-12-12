@@ -23,6 +23,7 @@ from library import (
     upsert_rule,
 )
 from metadata import failure, run_bounded
+from sessions import SessionImport
 from taste import Profile, Reasons, profile_state, write_profile
 
 VERSION = "yt-recs/1"
@@ -57,6 +58,7 @@ class Record(BaseModel):
     metadata: dict = {}
     corrections: dict = {}
     agent: str | None = None
+    session_id: int | None = Field(default=None, strict=True, gt=0)
     created: str | None = None
     channel_hint: str | None = None
     channel_id_hint: str | None = None
@@ -75,6 +77,9 @@ def snapshot(library):
         result = {
             "version": VERSION,
             "profile": profile_state(db)["profile"],
+            "sessions": [
+                dict(r) for r in db.execute("SELECT * FROM recommendation_sessions ORDER BY id")
+            ],
             "groups": list(groups.values()),
             "rules": [dict(r) for r in db.execute("SELECT kind,value,preference FROM rules")],
             "items": [],
@@ -219,6 +224,7 @@ def apply_records(library, data, mode):
         raise TypeError("Invalid archive groups or rules.")
     if not data["items"] and mode != "restore":
         raise ValueError("No links found.")
+    batches = SessionImport(data.get("sessions", []))
     added = 0
     with library.transaction() as db:
         if mode == "restore":
@@ -238,6 +244,7 @@ def apply_records(library, data, mode):
         for entry in data["items"]:
             record = Record.model_validate(entry)
             key, kind = normalize(record.url)
+            batches.validate(record, kind)
             if mode == "likes" and kind != "video":
                 raise ValueError("A liked-video file must contain only YouTube links.")
             validate_fields(record.metadata)
@@ -254,7 +261,7 @@ def apply_records(library, data, mode):
                     raise ValueError(
                         "Expected a UTC creation timestamp in YYYY-MM-DD HH:MM:SS format."
                     )
-            args = record.model_dump(exclude={"url", "tags", "groups", "tag_sources"})
+            args = record.model_dump(exclude={"url", "tags", "groups", "tag_sources", "session_id"})
             args.update(
                 kind=kind,
                 youtube_id=key if kind == "video" else None,
@@ -277,10 +284,13 @@ def apply_records(library, data, mode):
                     db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue
             added += 1
+            if record.session_id is not None:
+                batches.members[record.session_id].append(cursor.lastrowid)
             for name in record.groups:
                 add_membership(db, cursor.lastrowid, group_id(name))
             for tag in record.tags:
                 insert_tags(db, cursor.lastrowid, [tag], record.tag_sources.get(tag, "owner"))
+        batches.save(db)
     return {"added": added, "existing": len(data["items"]) - added}
 
 

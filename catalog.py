@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    session_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
     kind: Literal["video", "page"] | None = None
     status: Literal["pending", "watched", "dismissed"] | None = None
@@ -116,7 +117,7 @@ def search_words(query):
 
 def criteria(filters, query):
     tests, args = [], []
-    for key in ("kind", "status", "rating"):
+    for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
         if value == "unrated":
             tests.append("rating IS NULL")
@@ -196,6 +197,7 @@ def compact(item):
             "user_comment",
             "feedback",
             "agent",
+            "session_id",
             "created",
             "metadata_status",
             "excluded",

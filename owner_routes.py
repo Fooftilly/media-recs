@@ -23,6 +23,7 @@ from management import (
     retry,
     settings,
 )
+from sessions import history
 from taste import ProfileEdit, Reasons
 from thumbnails import ThumbnailUnavailable
 
@@ -76,6 +77,13 @@ def routes(app, db, thumbnails):
     @app.post("/tags/merge")
     def merge_route(body: Rename):
         return merge(db, body)
+
+    @app.get("/sessions")
+    def sessions(
+        before: Annotated[int, Query(gt=0, le=2**63 - 1)] | None = None,
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    ):
+        return history(db, before, limit)
 
     @app.put("/taste")
     def update_taste(body: ProfileEdit):
