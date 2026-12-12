@@ -73,7 +73,7 @@ def build(library):
             key: tokens(text)
             for key, text in db.execute("""SELECT id,
             title||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
-            ' '||coalesce(json_extract(metadata,'$.title'),'')||' '||
+            ' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')||' '||
             substr(coalesce(json_extract(json_patch(metadata,corrections),'$.description'),''),1,1600)
             FROM items ORDER BY id""")
         }

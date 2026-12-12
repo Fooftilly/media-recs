@@ -117,7 +117,7 @@ def explain(db, by_id):
     ):
         by_id[item]["evidence"] = dict(preferences=json.loads(prefs), likes=[], strategy=strategy)
     for item, ref, title in db.execute(
-        """SELECT item_id,items.id,coalesce(nullif(title,''),json_extract(metadata,'$.title'),url,youtube_id)
+        """SELECT item_id,items.id,coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections),'$.title'),url,youtube_id)
         FROM evidence JOIN json_each(likes) refs JOIN items ON items.id=refs.value
         WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id,refs.key""",
         args,
@@ -239,7 +239,7 @@ def learning_path(library, db, topic):
         for r in db.execute(
             """SELECT id FROM items WHERE kind='video' AND status!='dismissed'
        AND metadata_status!='unavailable' AND coalesce(rating,'')!='dislike' AND
-       (instr(fold(title||' '||coalesce(json_extract(metadata,'$.title'),'')),?)
+       (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),?)
        OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,?)))
        ORDER BY status='pending' DESC,rating='like' DESC,id DESC LIMIT 100""",
             (topic.casefold(), topic.casefold()),

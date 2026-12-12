@@ -95,3 +95,14 @@ class DiscoveryTests(LibraryCase):
         self.assertFalse(self.call("find_similar", item_id=1)["items"])
         self.owner.delete("/similarity").raise_for_status()
         self.assertFalse(self.owner.get("/discovery").json()["index"]["vectors"])
+
+    def test_corrected_metadata_for_index_and_path(self):
+        self.call("recommend_videos", videos=[pick(1, "X", "Art"), pick(2, "Y", "Lab")])
+        with self.db.connect() as db:
+            db.execute(
+                """UPDATE items SET title='',metadata=json_object('title','old'||id),corrections='{"title":"Automobile"}'"""
+            )
+        self.owner.post("/similarity").raise_for_status()
+        self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [2])
+        self.assertEqual(len(self.owner.get("/path?topic=automobile").json()), 2)
+        self.assertEqual(self.owner.get("/path?topic=old").json(), [])
