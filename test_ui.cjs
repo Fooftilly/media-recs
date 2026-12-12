@@ -41,7 +41,7 @@ function fixture() {
   let component
   vm.runInNewContext(fs.readFileSync('web/app.js', 'utf8'), {
     Vue: { createApp(c) { component = c; return { mount() {} } } },
-    sessionStorage: { getItem() {} }, clearTimeout,
+    sessionStorage: { getItem() {}, setItem() {} }, clearTimeout,
   })
   const ui = { ...component.data(), ...component.methods }
   for (const [name, getter] of Object.entries(component.computed))
@@ -73,7 +73,7 @@ test('combine status, tag, search, sorting and page selection', () => {
   const ui = fixture()
   ui.items = Array.from({length:21}, (_,id)=>({
     id, status: id%2 ? 'dismissed':'watched', title: 'Demo', metadata: {},
-    groups: [], tags: ['Lab'], user_comment:'Routing', created:'2026-01-01',
+    groups: [], tags: ['Lab'], user_comment:'Routing', created:'2026-01-' + String(21-id).padStart(2, '0') + ' 00:00:00',
   }))
   ui.filters = {status:'watched',tag:'lab',since:'2025-12-01'}
   ui.query = 'routing'
@@ -87,4 +87,35 @@ test('combine status, tag, search, sorting and page selection', () => {
   assert.equal(ui.checked.length,11)
   ui.togglePage(false)
   assert.equal(ui.checked.length,10)
+})
+
+test('refresh picks up another tab’s pause without dropping a pending retry edit', async () => {
+  const ui = fixture()
+  const settings = { automatic: 1, days: 7, retry_hours: 24 }
+  const writes = []
+  ui.api = async (path, method, body) => {
+    if (path === '/library') return { settings: { ...settings }, items: [], groups: [] }
+    writes.push([path, method, JSON.stringify(body)])
+    Object.assign(settings, body)
+  }
+  await ui.refresh()
+  ui.settings.retry_hours = 8
+  settings.automatic = 0
+  await ui.refresh()
+  assert.equal(ui.settings.automatic, false)
+  assert.equal(ui.settings.retry_hours, 8)
+  await ui.saveSettings()
+  assert.deepEqual(writes, [['/settings', 'PATCH', '{"retry_hours":8}']])
+  assert.equal(settings.automatic, 0)
+})
+
+test('added date sort uses creation time and ID to break ties after imports', () => {
+  const ui = fixture()
+  ui.items = [3, 2, 1].map(id => ({
+    id, title: 'Saved', metadata: {}, tags: [],
+    created: id === 3 ? '2025-12-31 23:59:59' : '2026-01-01 00:00:00',
+  }))
+  assert.deepEqual(ui.shown.map(i => i.id), [2, 1, 3])
+  ui.sort = 'Oldest'
+  assert.deepEqual(ui.shown.map(i => i.id), [3, 1, 2])
 })
