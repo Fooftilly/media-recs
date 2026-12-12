@@ -14,6 +14,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 npm ci --ignore-scripts
+python manage.py doctor
 python app.py
 ```
 
@@ -29,7 +30,7 @@ Keep this key private.
   URL gets your new rating. One invalid link cancels the whole import.
 - **Unrated** includes new agent picks. Click a rating to apply it.
   Click the selected rating again to clear it. Neutral is explicit feedback.
-- Select **Add comment** on a video to explain what worked and what did
+- Select **Add comment** on a video or article to explain what worked and what did
   not. For example, “I liked the routing lab but prefer less theory.”
   **Edit comment** replaces your note. Save an empty comment to remove
   it. Only you can write comments. Connected agents can read them.
@@ -40,6 +41,67 @@ Keep this key private.
   its topics. Deleting a group keeps its links. Deleting a link removes
   its rating, comment, tags and all memberships. Both actions require confirmation.
 - Click **Refresh** after an agent saves new picks.
+
+## Manage the library
+
+- **Filters** combines rating, topic, tag, source, content type, channel,
+  metadata state, added dates and review status. Sort by date added,
+  publication, channel or title. Pagination is in the browser.
+- Use **pending**, **watched** and **dismissed** independently of the
+  rating. Dismissing a video keeps its record for duplicate detection.
+  **Statistics** counts accepted picks as liked agent videos divided by
+  all saved agent videos, including pending picks. Deleted links leave
+  the calculation.
+- Select links across pages to rate, tag, group, change status, refresh
+  or delete in one transaction. Check the selection count before deleting.
+  **Library tools** can rename a tag or merge it into an existing tag.
+- **Preferences** stores permanent exclusions independently of saved
+  items. Exclude a video by ID or URL, a creator by channel ID or exact
+  name, or a topic by phrase. Use **prefer** or **avoid** for softer
+  channel preferences. Remove a rule to undo it. A preference about one
+  video does not set a channel preference.
+- The server checks new agent picks against the submitted video ID,
+  channel, title, reason, topics and group name. Channel exclusions require
+  both channel name and ID. Topic checks use case-insensitive phrase
+  boundaries. Incomplete or inaccurate agent data can miss a match.
+  The UI flags later matches using fetched metadata. Rules cannot control
+  what a model says outside MCP.
+
+### Import, export and recovery
+
+**Library tools** exports JSON or CSV. Keep exports private. Both include
+links, feedback, tags, rules, groups, corrections, transcripts and cached
+metadata. Neither includes credentials, operation logs or machine settings.
+CSV uses a library header record and a JSON data column for lossless
+restoration. Keep that column intact. Spreadsheet edits to display columns
+do not change the archive.
+
+- **Add missing links** skips existing links. Use an archive, a JSON array
+  of records or a CSV with a `url` column and optional `title`, `rating`,
+  `status`, `comment` and comma-separated `tags`. For JSON, use an array
+  of tag strings. Rules are imported only during restoration.
+- **Import liked videos** accepts extracted YouTube Takeout CSV files
+  with a `Video ID` column and JSON records with `videoId`, `titleUrl`
+  or `snippet.resourceId.videoId`. This explicitly marks matches as liked.
+- **Import playlist** requests a public YouTube playlist of up to 5,000
+  videos. New videos start unrated. Select a group before importing to
+  group new entries. Existing links are skipped.
+- **Replace from archive** replaces items, groups and rules in a single
+  transaction after confirmation. Back up first. Internal item and group
+  IDs may change. File imports accept up to 50 million text characters.
+  Use the SQLite commands for larger libraries.
+
+For a full SQLite backup, use a new file name. Stop all listeners and
+stdio clients before restoring a trusted backup made with this version.
+
+```sh
+python manage.py backup ~/yt-recs-backup.sqlite3
+python manage.py restore ~/yt-recs-backup.sqlite3 --replace
+```
+
+Restore saves a timestamped copy of the current database first. It clears
+the restored named credentials to keep revoked keys from becoming active
+again. Issue new keys after restoring. Keep backups outside the checkout.
 
 ## Connect an assistant
 
@@ -72,6 +134,44 @@ to a long random value before starting it. Keep it out of git and chat.
 Both listeners bind to loopback. A hosted assistant cannot reach your
 computer's localhost directly.
 
+### Named agents and optional remote MCP
+
+In **Agents**, issue one key per assistant. Copy it once into the client's
+private credential store. Revoke it from the same panel. The server stores
+a digest and checks each HTTP request. Successful and failed tool calls
+are recorded with identity, operation, outcome and UTC time. The panel
+shows the latest 100. Picks store their origin and creation time. Shared
+local access is labelled `local` and stdio access is labelled `stdio`.
+Use named HTTP keys when attribution or individual revocation matters.
+
+The optional remote service requires named keys. It has no owner routes
+and does not accept the local bootstrap key. It listens only on
+`127.0.0.1:8794`. Use a dedicated HTTPS hostname and a locally managed
+Cloudflare Tunnel for clients that can send a bearer header. No tunnel
+starts during ordinary use. This is not an OAuth server.
+
+1. Provision a dedicated named tunnel and hostname in your Cloudflare
+   account. Set HTTPS-only access at the edge. Keep tunnel credentials
+   and configuration outside this checkout.
+2. Start `python app.py remote`. In another shell, use the same port and
+   database settings. Generate a configuration with your actual hostname,
+   tunnel UUID and tunnel credentials file. The output is JSON, valid YAML.
+
+```sh
+python manage.py tunnel "$HOSTNAME_MCP" "$TUNNEL_ID" "$TUNNEL_CREDENTIALS" > "$HOME/yt-recs-tunnel.yml"
+cloudflared tunnel --config "$HOME/yt-recs-tunnel.yml" ingress validate
+cloudflared tunnel --config "$HOME/yt-recs-tunnel.yml" run
+```
+
+3. Configure the client for `https://YOUR-HOSTNAME/mcp` and
+   `Authorization: Bearer <named agent key>`. The generated ingress maps
+   only the exact MCP path and rewrites the origin host to loopback.
+   All other paths use a 404 fallback. Never route the owner port through
+   this tunnel. Use a separate credential for each client. Verify the
+   tools list and revocation before relying on a remote deployment.
+
+See [Cloudflare tunnel configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
+
 ### Recommendation workflow
 
 Try asking **“Use yt-recs to find three new videos on networking. Explain
@@ -79,7 +179,7 @@ each choice and save the picks.”** The MCP server sends instructions for
 each connected assistant. Clients that ignore server instructions can use
 this procedure as project instructions:
 
-1. Call `list_groups`, then `sample_preferences` each turn. Request 1–50
+1. Call `preferences`, `list_groups`, then `sample_preferences` each turn. Request 1–50
    random rated or commented examples, optionally by group ID or exact tag.
    Fall back to a global sample for an empty group. Ask for interests if there is no feedback.
 2. For both videos and pages, use likes as positive evidence, dislikes
@@ -92,11 +192,41 @@ this procedure as project instructions:
 3. Find and verify direct YouTube links with the assistant's search tools.
    Check each URL with `lookup`. Skip known links, including unrated picks.
 4. Use `create_group` if needed. Call `recommend_videos` with 1–25 objects
-   containing `url`, `title` and `reason`, plus an optional batch `group_id`.
+   containing `url`, `title`, `reason`, `channel`, `channel_id` and a list of
+   `topics`, plus an optional batch `group_id`. Only present new, inserted
+   picks. Respect excluded topics, channels and videos across turns.
    Use `add_to_group` for additional memberships. Call `add_tags` with
    the item’s `id` as `item_id` and a list of up to 25 labels.
    Shared `tags` are independent of publisher tags in `metadata.tags`.
    Return the new videos and reasons in chat. Report any failed saves accurately.
+
+Use `search_library` for SQLite FTS5 word-prefix search over titles,
+descriptions, channels, comments, reasons, tags and saved transcripts.
+It accepts `query`, `limit`, `offset` and the same optional `filters` object
+as `sample_preferences`. Dates are inclusive. Omit unused fields.
+
+```json
+{
+  "query": "routing lab",
+  "limit": 10,
+  "filters": {
+    "rating": "like",
+    "kind": "video",
+    "status": "watched",
+    "channel": "Example Channel",
+    "date_field": "published",
+    "since": "2025-01-01",
+    "until": "2026-12-31",
+    "group_id": 1,
+    "tag": "networking"
+  }
+}
+```
+
+`date_field` defaults to `added`. Content types are `video` and `page`.
+The sample includes only rated or commented links. Search also includes
+pending entries. Call `get_item` with `item_id` for full feedback, metadata
+and any saved transcript. No MCP read triggers external retrieval.
 
 ## Metadata and privacy
 
@@ -105,6 +235,17 @@ in the background without a YouTube API key. It processes one entry at a
 time, including existing entries on upgrade. If only MCP is running,
 new links wait until the web server starts. Imports and ratings work offline.
 
+- Open **Metadata queue** to monitor due and active work, retry failures,
+  or change refresh and retry intervals. Disable automatic requests here
+  to stop future scheduled lookups and browser thumbnails. A running
+  request may finish. Explicit refreshes, playlist imports and transcript
+  requests still contact their sources. Thumbnails load from i.ytimg.com
+  in the browser when automatic retrieval is enabled.
+- Open **Metadata → Edit title and metadata** for persistent overrides.
+  Remove a correction to resume using the fetched value. Use **Transcript**
+  on a video to explicitly request available captions for a language code.
+  Saved captions are searchable and visible to agents. Caption availability
+  depends on YouTube and the selected language.
 - SQLite stores only the 11-character YouTube ID as video identity.
   The UI and MCP still receive ordinary watch links. Articles keep their URLs.
 - yt-dlp runs with downloads disabled. When available, the cache includes
@@ -116,7 +257,7 @@ new links wait until the web server starts. Imports and ratings work offline.
   and publication date. It uses public addresses on standard HTTP(S)
   ports only. It does not run page scripts.
 - Open **Metadata → Refresh metadata** to request a new lookup. Successful
-  and unavailable entries are checked weekly. Other failures retry after
+  and unavailable entries are checked weekly by default. Other failures retry after
   one day. The last successful result stays visible on failure. The status
   reflects the latest attempt. The stored title, recommendation reason,
   rating and groups are independent of fetched data.
@@ -127,8 +268,14 @@ new links wait until the web server starts. Imports and ratings work offline.
 ## Data and permissions
 
 SQLite stores one personal library at `~/.yt-recs/library.sqlite3`.
-Before upgrading, stop both servers and stdio clients and copy the file
+Set `YT_RECS_DB` to an absolute file path to change storage. Override
+`YT_RECS_OWNER_PORT` (8793), `YT_RECS_MCP_PORT` (8792) and
+`YT_RECS_REMOTE_PORT` (8794) consistently for all commands and clients.
+Port 8791 is reserved. The three ports must be distinct.
+Before upgrading, stop all servers and stdio clients and copy the file
 for backup. First startup automatically migrates the original URL schema.
+If legacy URLs collide, migration keeps the oldest ID, first nonempty
+title and reason, latest explicit rating and the union of group memberships.
 Restart all clients with the same checkout.
 The web app uses FastAPI and local Vue 3 assets. Edit the files in `web/`
 and reload. No frontend build or Node server is needed.
@@ -141,4 +288,7 @@ owner browser or owner key is outside this permission boundary.
 
 Run `python -m unittest` in the virtual environment. Tests use temporary
 databases and exercise the owner API, metadata worker and MCP over HTTP.
-Run `node --test test_ui.cjs` to check out-of-order UI responses.
+Run `node --test test_ui.cjs` for browser state, sorting and selection tests.
+Use `python manage.py doctor` to check SQLite, FTS5, pinned dependencies,
+Vue and the Node runtime. yt-dlp uses the local Node runtime with pinned
+EJS scripts. Diagnostics do not send requests to YouTube.
