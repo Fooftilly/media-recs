@@ -26,6 +26,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | chatgpt_setup.py | Optional tunnel-client installation, guided prompts, stdio configuration and polling checks |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
+| companion.py, web/public/assets/yt-recs.user.js | Owner-managed browser keys and explicit saves from YouTube |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
@@ -44,6 +45,15 @@ owner key with an agent. A named credential authenticates MCP and is checked
 again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
+
+The public userscript contains no per-user data. The only cross-origin
+write it uses is POST /companion/videos on the owner listener. The middleware
+checks its browser key before dispatch. The save rechecks the key under
+the same lock as the duplicate-safe owner insert and history event.
+Browser credentials use a youtube: prefix on the stored digest so the MCP
+lookup cannot match them. Both types share the credential name constraint
+and the backup restore cleanup. The browser test uses a local YouTube
+fixture, a simulated userscript API and the real disposable owner app.
 
 The launcher uses the Python standard library before the virtual environment
 exists. Setup commands, launcher self-updates and the owner server share

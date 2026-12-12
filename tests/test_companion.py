@@ -1,0 +1,146 @@
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import access
+import companion
+import manage
+from app import owner_app
+from library import Library
+from tests.support import PICK, VIDEO, LibraryCase
+
+SAVE = "/companion/videos"
+KEYS = "/companion/keys"
+BODY = {"video_id": "abcdefghijk", "title": "Practical networking"}
+
+
+class CompanionTests(LibraryCase):
+    def setUp(self):
+        super().setUp()
+        result = self.owner.post(KEYS, json={"name": "Firefox"})
+        result.raise_for_status()
+        self.key = result.json()["token"]
+        self.headers = {"Authorization": "Bearer " + self.key}
+
+    def test_owner_save_persists_across_restarts_and_respects_pause(self):
+        self.assertTrue(self.key.startswith(f"yt-recs.{access.OWNER_PORT}."))
+        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
+        restarted = TestClient(
+            owner_app(Library(self.db.path), "new-owner"), base_url=str(self.owner.base_url)
+        )
+        saved = restarted.post(
+            SAVE, headers={**self.headers, "Origin": "https://www.youtube.com"}, json=BODY
+        )
+        self.assertEqual(saved.json(), {"inserted": True})
+        self.assertNotIn("access-control-allow-origin", saved.headers)
+        self.assertEqual(saved.headers["cache-control"], "no-store")
+        (item,) = self.db.items(url=VIDEO)
+        self.assertEqual(
+            (item["source"], item["rating"], item["status"]), ("owner", None, "pending")
+        )
+        self.assertEqual((item["title"], item["metadata_status"]), (BODY["title"], "queued"))
+        self.assertEqual(self.owner.get("/queue").json()["manual"], 0)
+        self.assertEqual(
+            self.call("search_library", query="practical")["result"][0]["id"], item["id"]
+        )
+        data = self.owner.get("/library").json()
+        self.assertEqual([k["name"] for k in data["companions"]], ["Firefox"])
+        self.assertEqual(data["agents"], [])
+        self.assertNotIn(self.key, str(data))
+        self.assertNotIn(self.key, self.owner.get("/export/json").text)
+
+    def test_duplicate_keeps_owner_feedback_and_recommendation(self):
+        self.call("recommend_videos", videos=[PICK])
+        self.owner.patch("/items/1", json={"rating": "dislike"}).raise_for_status()
+        self.owner.put("/items/1/comment", json={"user_comment": "Keep this"}).raise_for_status()
+        self.owner.post(
+            "/bulk", json={"action": "status", "value": "dismissed", "ids": [1]}
+        ).raise_for_status()
+        before = self.db.items()
+        self.assertEqual(
+            self.owner.post(SAVE, json=BODY, headers=self.headers).json(), {"inserted": False}
+        )
+        self.assertEqual(before, self.db.items())
+        event = self.owner.get("/library").json()["history"][0]
+        self.assertEqual(
+            (event["agent"], event["operation"], event["outcome"]),
+            ("Firefox", "save_video", "existing"),
+        )
+
+    def test_browser_keys_only_allow_one_operation_and_can_be_revoked(self):
+        mcp = self.owner.post("/agents", json={"name": "Reader"}).json()["token"]
+        mcp_headers = {"Authorization": "Bearer " + mcp}
+        self.assertEqual(self.owner.get("/library", headers=mcp_headers).status_code, 401)
+        for method, path in [
+            ("GET", "/library"),
+            ("POST", KEYS),
+            ("POST", "/items"),
+            ("DELETE", KEYS + "/1"),
+        ]:
+            self.assertEqual(
+                self.owner.request(method, path, headers=self.headers).status_code, 401
+            )
+        self.assertEqual(self.agent.post("/mcp", headers=self.headers).status_code, 401)
+        self.assertEqual(self.agent.post(SAVE, json=BODY).status_code, 404)
+        for token in ["", "owner", mcp, "yt-recs.invalid"]:
+            self.assertEqual(
+                self.owner.post(
+                    SAVE, json=BODY, headers={"Authorization": "Bearer " + token}
+                ).status_code,
+                401,
+            )
+        self.assertEqual(
+            self.owner.post(
+                KEYS, headers={"Origin": "https://www.youtube.com"}, json={"name": "Bad"}
+            ).status_code,
+            403,
+        )
+        overview = self.owner.get("/library").json()
+        (browser,) = overview["companions"]
+        (agent,) = overview["agents"]
+        self.assertEqual(self.owner.delete(f"/agents/{browser['id']}").status_code, 400)
+        self.assertEqual(self.owner.delete(f"{KEYS}/{agent['id']}").status_code, 400)
+        self.owner.delete(f"{KEYS}/{browser['id']}").raise_for_status()
+        self.assertEqual(self.owner.post(SAVE, headers=self.headers, json=BODY).status_code, 401)
+        self.assertEqual(self.db.items(), [])
+
+    def test_validate_video_and_rollback_on_failed_history(self):
+        for change in [
+            dict(video_id=VIDEO),
+            dict(video_id="bad"),
+            dict(video_id="abcdefghijk\n"),
+            dict(title="x" * 251),
+            dict(rating="like"),
+            dict(status="watched"),
+        ]:
+            self.assertEqual(
+                self.owner.post(SAVE, headers=self.headers, json={**BODY, **change}).status_code,
+                422,
+            )
+        with self.db.connect() as db:
+            db.execute("""CREATE TRIGGER fail_history BEFORE INSERT ON history
+                BEGIN SELECT RAISE(ABORT,'failed'); END""")
+        self.assertEqual(self.owner.post(SAVE, headers=self.headers, json=BODY).status_code, 409)
+        self.assertEqual(self.db.items(), [])
+
+    def test_revoked_before_insert_is_rechecked_in_the_write_transaction(self):
+        check = companion.authenticate
+
+        def revoke(library, header):
+            name = check(library, header)
+            access.revoke(library, 1, companion=True)
+            access.issue(library, name, companion=True)
+            return name
+
+        with patch("companion.authenticate", side_effect=revoke):
+            self.assertEqual(
+                self.owner.post(SAVE, headers=self.headers, json=BODY).status_code, 401
+            )
+        self.assertEqual(self.db.items(), [])
+
+    def test_backup_restore_removes_browser_credentials(self):
+        path = self.db.path.with_suffix(".backup")
+        manage.backup(self.db, path)
+        manage.restore(self.db, path)
+        self.assertEqual(self.owner.get("/library").json()["companions"], [])
+        self.assertEqual(self.owner.post(SAVE, headers=self.headers, json=BODY).status_code, 401)

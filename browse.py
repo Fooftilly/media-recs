@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+import access
 from catalog import Filters, criteria, rules
 from library import WATCH_PREFIX, tag_name
 from taste import REASONS, profile_state
@@ -124,9 +125,8 @@ def dashboard(db, group_id):
         rules=rules(db),
         groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
         tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],
-        agents=[
-            dict(r) for r in db.execute("SELECT id,name,created FROM credentials ORDER BY name")
-        ],
+        agents=access.list_keys(db),
+        companions=access.list_keys(db, companion=True),
         history=[dict(r) for r in db.execute("SELECT * FROM history ORDER BY id DESC LIMIT 100")],
     )
 
