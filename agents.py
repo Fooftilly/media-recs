@@ -51,19 +51,19 @@ def build_mcp(library: Library, port=MCP_PORT):
         return library.groups()
 
     @server.tool()
-    @audited(library)
+    @audited(library, mutation=True)
     def create_group(name: str) -> dict[str, str | int]:
         """Create a topic or return the existing group."""
         return library.create_group(Group(name=name))
 
     @server.tool()
-    @audited(library)
+    @audited(library, mutation=True)
     def add_to_group(item_id: int, group_id: int) -> dict[str, bool]:
         """Add a saved link to a topic without removing any memberships."""
         return library.attach(item_id, group_id)
 
     @server.tool()
-    @audited(library)
+    @audited(library, mutation=True)
     def add_tags(item_id: int, tags: list[str]) -> dict[str, list[str]]:
         """Append 1–25 topic tags to a saved item. Each tag allows 1–60 characters, no commas."""
         return library.add_tags(item_id, tags, source="agent")
@@ -124,7 +124,7 @@ def build_mcp(library: Library, port=MCP_PORT):
         return [compact(r) for r in library.items(full=False, url=url)]
 
     @server.tool()
-    @audited(library)
+    @audited(library, mutation=True)
     def recommend_videos(videos: list[Recommendation], group_id: int | None = None) -> list[dict]:
         """Insert 1–25 verified YouTube links with titles and reasons. Skip known links."""
         if not 1 <= len(videos) <= 25:
