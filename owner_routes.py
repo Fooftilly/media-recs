@@ -180,10 +180,11 @@ def routes(app, db, thumbnails):
 
     @app.delete("/items/{item_id}/tags")
     def remove_tag(item_id: int, tag: str):
-        db.owner_change(
-            "DELETE FROM item_tags WHERE item_id=? AND tag_key=?",
-            (item_id, tag_name(tag).casefold()),
-        )
+        with db.transaction() as conn, organizer.record_edit(conn, "tag", [item_id]):
+            db.owner_change(
+                "DELETE FROM item_tags WHERE item_id=? AND tag_key=?",
+                (item_id, tag_name(tag).casefold()),
+            )
 
     @app.patch("/items/{item_id}")
     def rate(item_id: int, body: Feedback):
@@ -204,10 +205,12 @@ def routes(app, db, thumbnails):
 
     @app.post("/groups/{group_id}/{item_id}")
     def attach(group_id: int, item_id: int):
-        return db.attach(item_id, group_id)
+        with db.transaction() as conn, organizer.record_edit(conn, "group", [item_id]):
+            return db.attach(item_id, group_id)
 
     @app.delete("/groups/{group_id}/{item_id}")
     def detach(group_id: int, item_id: int):
-        db.owner_change(
-            "DELETE FROM memberships WHERE group_id=? AND item_id=?", (group_id, item_id)
-        )
+        with db.transaction() as conn, organizer.record_edit(conn, "group", [item_id]):
+            db.owner_change(
+                "DELETE FROM memberships WHERE group_id=? AND item_id=?", (group_id, item_id)
+            )

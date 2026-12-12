@@ -146,7 +146,10 @@ def undo(db, key):
             "evidence",
         ):
             columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
-            for record in data.get(table, []):
+            records = data.get(table, [])
+            if table == "watch_later":
+                records.sort(key=lambda r: r["position"])
+            for record in records:
                 if table == "recommendation_sessions":
                     current = db.execute(
                         "SELECT * FROM recommendation_sessions WHERE id=?", (record["id"],)
@@ -156,7 +159,12 @@ def undo(db, key):
                 if table == "items":
                     record["revision"] += 1
                     record["edit_version"] += 1
-                if table == "watch_later":
+                if (
+                    table == "watch_later"
+                    and db.execute(
+                        "SELECT 1 FROM watch_later WHERE position=?", (record["position"],)
+                    ).fetchone()
+                ):
                     db.execute(
                         "UPDATE watch_later SET position=position+1 WHERE position>=?",
                         (record["position"],),
