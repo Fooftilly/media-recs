@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue'
 import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
+import TastePanel from './components/TastePanel.vue'
 import PreferencesPanel from './components/PreferencesPanel.vue'
 import LibraryTools from './components/LibraryTools.vue'
 import MetadataQueue from './components/MetadataQueue.vue'
@@ -29,6 +30,7 @@ const { open, ownerKey, error, writing, filter, topic, panel, query, notice, inf
   toRefs(ui)
 const panels = {
   Filters: FiltersPanel,
+  Taste: TastePanel,
   Preferences: PreferencesPanel,
   'Library tools': LibraryTools,
   'Metadata queue': MetadataQueue,
@@ -131,6 +133,10 @@ function deleteGroup() {
       <div v-if="topic" class="actions">
         <button @click="ui.show('rename', topic)">Rename group</button>
         <button class="danger" @click="deleteGroup">Delete group</button>
+      </div>
+      <div class="actions" v-if="!panel && info.taste?.revision === 0 && info.stats.rated < 3">
+        <button @click="panel = 'Taste'">Set up your taste profile</button>
+        <p>Help your assistant choose topics, formats and length.</p>
       </div>
       <div v-if="panel" class="panel settings">
         <button class="icon close" aria-label="Close panel" @click="panel = ''"><X /></button>

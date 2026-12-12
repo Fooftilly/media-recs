@@ -28,6 +28,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
+| taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
@@ -99,12 +100,19 @@ stable release, introduce explicit schema versions and tested migrations.
 | Table or projection | Invariants |
 | --- | --- |
 | items | Autoincrement ID. Unique 11-character YouTube ID or unique normalized page URL. Rating may be null. Review status is independent. UTC creation time and ID break date ties. Agent and reason record provenance. |
+| taste | One explicit profile. A matching revision is required on owner saves. Archive replacement advances the revision and restores the saved profile or defaults. |
 | topics, memberships | Group names are unique under SQLite NOCASE. Each item and group pair is unique. Cascading deletes remove memberships. Deleting a group preserves its items. |
 | item_tags | One normalized, case-folded key per item. Store display spelling and source. Delete with the item. |
 | rules | Unique kind and canonical key. Video IDs and recognized YouTube channel IDs preserve case. Names and topics use Unicode normalization and case folding. Only channels support prefer and avoid. |
 | settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and separate metadata and overview change counters. |
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
+
+Feedback labels belong to the owner. Save them with the comment in a single
+item edit. Omitted labels leave existing choices intact. An empty list clears
+them. Include them in both search paths, archive records and MCP examples.
+Read recommendation context in one transaction and label global fallback.
+Keep recent agent picks separate from feedback.
 
 Fetched JSON and owner corrections stay separate. Corrections take precedence.
 Owner pages include `defaults` only for keys with corrections, so the editor
@@ -137,7 +145,7 @@ archive can resume manual work. Ordinary imports clear that marker.
   Acquire a slot before checking the saved setting and video ID. Close the
   database connection before HTTP. Keep the queue and stream under one
   deadline. Return 503 on transient failure and 204 for ineligible images.
-- The UI sends the item edit version for rating, status, comment, details,
+- The UI sends the item edit version for rating, status, comment with feedback labels, details,
   deletion and selected rows. A mismatch rejects the entire edit. Refresh and
   review the new values before resubmitting. Additive tags and memberships
   use unique keys. Explicit imports follow the replacement rules in README.

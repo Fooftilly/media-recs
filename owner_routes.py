@@ -23,6 +23,7 @@ from management import (
     retry,
     settings,
 )
+from taste import ProfileEdit, Reasons
 from thumbnails import ThumbnailUnavailable
 
 Rating = Literal["like", "neutral", "dislike"]
@@ -39,6 +40,7 @@ class ImportLinks(BaseModel):
 class Comment(BaseModel):
     edit_version: int | None = None
     user_comment: str = Field(max_length=2000)
+    feedback: Reasons | None = None
 
 
 class Tags(BaseModel):
@@ -74,6 +76,10 @@ def routes(app, db, thumbnails):
     @app.post("/tags/merge")
     def merge_route(body: Rename):
         return merge(db, body)
+
+    @app.put("/taste")
+    def update_taste(body: ProfileEdit):
+        management.save_profile(db, body)
 
     @app.post("/rules")
     def save_rule(body: Rule):
@@ -136,7 +142,7 @@ def routes(app, db, thumbnails):
 
     @app.put("/items/{item_id}/comment")
     def set_comment(item_id: int, body: Comment):
-        management.set_comment(db, item_id, body.user_comment, body.edit_version)
+        management.set_comment(db, item_id, body.user_comment, body.edit_version, body.feedback)
 
     @app.post("/items/{item_id}/tags")
     def add_tags(item_id: int, body: Tags):

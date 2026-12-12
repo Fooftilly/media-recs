@@ -32,3 +32,9 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(reply.is_error, reply.content)
             rows = reply.structured_content["result"]
             self.assertEqual([(row["kind"], row["rating"]) for row in rows], [("video", "like")])
+            context = await client.call_tool("get_recommendation_context", {"query": "steel"})
+            self.assertFalse(context.is_error, context.content)
+            self.assertEqual(context.structured_content["examples"], rows)
+            batch = await client.call_tool("lookup_many", {"urls": [VIDEO]})
+            self.assertFalse(batch.is_error, batch.content)
+            self.assertTrue(batch.structured_content["result"][0]["known"])
