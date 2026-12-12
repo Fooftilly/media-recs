@@ -1,8 +1,10 @@
 """Local settings and named MCP credentials. The database stores digests only."""
 
 import hashlib
+import logging
 import os
 import secrets
+import sqlite3
 from contextvars import ContextVar
 from functools import wraps
 
@@ -40,23 +42,44 @@ def authenticate(library, header):
         return row[0] if row else None
 
 
-def audited(library):
+def record(db, operation, outcome):
+    db.execute(
+        "INSERT INTO history(agent,operation,outcome) VALUES(?,?,?)",
+        (identity.get(), operation, outcome),
+    )
+
+
+def record_best_effort(library, operation, outcome):
+    try:
+        with library.connect() as db:
+            record(db, operation, outcome)
+    except sqlite3.Error:
+        logging.getLogger(__name__).exception("Cannot record %s (%s)", operation, outcome)
+
+
+def audited(library, *, mutation=False):
     def decorate(fn):
+        operation = fn.__name__
+
         @wraps(fn)
         def call(*args, **kwargs):
-            outcome = "failed"
             try:
+                if mutation:
+                    with library.transaction() as db:
+                        result = fn(*args, **kwargs)
+                        outcome = "ok"
+                        if operation == "recommend_videos":
+                            added = sum(r["inserted"] for r in result)
+                            blocked = sum("blocked" in r for r in result)
+                            outcome = f"{added} added, {blocked} blocked"
+                        record(db, operation, outcome)
+                    return result
                 result = fn(*args, **kwargs)
-                outcome = "ok"
-                if fn.__name__ == "recommend_videos":
-                    outcome = f"{sum(r['inserted'] for r in result)} added, {sum('blocked' in r for r in result)} blocked"
-                return result
-            finally:
-                with library.connect() as db:
-                    db.execute(
-                        "INSERT INTO history(agent,operation,outcome) VALUES(?,?,?)",
-                        (identity.get(), fn.__name__, outcome),
-                    )
+            except Exception:
+                record_best_effort(library, operation, "failed")
+                raise
+            record_best_effort(library, operation, "ok")
+            return result
 
         return call
 
