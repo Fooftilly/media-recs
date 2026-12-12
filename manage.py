@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -61,20 +62,23 @@ def backup(library, target):
 def restore(library, path):
     if not path.is_file() or path.resolve() == library.path.resolve():
         raise ValueError("Choose a separate existing backup.")
-    source = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-    try:
+    # A SQLite backup commits independently. Only copy a sanitized snapshot
+    # into the live database, so an interrupted cleanup cannot revive old keys.
+    with closing(sqlite3.connect("")) as staged:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as source:
+            source.backup(staged)
+        check_schema(staged)
+        with staged:
+            staged.execute("DELETE FROM credentials")
+            staged.execute("UPDATE runtime SET active=NULL,epoch=epoch+1")
         if (
-            source.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
-            or source.execute("PRAGMA foreign_key_check").fetchone()
+            staged.execute("SELECT 1 FROM credentials LIMIT 1").fetchone()
+            or staged.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+            or staged.execute("PRAGMA foreign_key_check").fetchone()
         ):
             raise ValueError("Invalid backup.")
-        check_schema(source)
         with library.connect() as dest:
-            source.backup(dest)
-            dest.execute("DELETE FROM credentials")
-            dest.execute("UPDATE runtime SET active=NULL,epoch=epoch+1")
-    finally:
-        source.close()
+            staged.backup(dest)
 
 
 def tunnel(host, tunnel_id, credentials):
