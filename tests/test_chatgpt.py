@@ -183,7 +183,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             response.status = 503
             self.assertFalse(setup.connected(path))
 
-    def launch_supervisor(self):
+    def launch_supervisor(self, health=""):
         entry = f"""
 import sys, signal
 sys.path.insert(0, {str(start.ROOT)!r})
@@ -192,6 +192,7 @@ start.PYTHON = sys.executable
 signal.signal(signal.SIGINT, start.interrupted)
 signal.signal(signal.SIGTERM, start.interrupted)
 chatgpt_setup.configure = lambda *args: ([sys.executable, 'tunnel.py'], {{'CONTROL_PLANE_API_KEY':'test'}})
+{health}
 start.chatgpt(start.checkout_lock(), False)
 """
         return subprocess.Popen(
@@ -328,3 +329,15 @@ sys.exit(5)
                         supervisor.wait(timeout=5)
                     for file in (*files, Path("exit-app"), Path("exit-tunnel")):
                         file.unlink(missing_ok=True)
+
+    def test_shutdown_while_checking_health(self):
+        for name in ("app.py", "tunnel.py"):
+            Path(name).write_text("import time; time.sleep(20)")
+        with self.launch_supervisor(
+            "chatgpt_setup.connected=lambda _:start.interrupted(signal.SIGTERM,None)"
+        ) as process:
+            try:
+                self.assertEqual(process.wait(timeout=6), 128 + signal.SIGTERM)
+            finally:
+                if process.poll() is None:
+                    process.kill()

@@ -20,13 +20,14 @@ def write_json(path, data):
         staged.replace(path)
 
 
-def preferences(args):
-    config = Path.home() / ".config/yt-recs/launcher.json"
-    saved = json.loads(config.read_text()) if config.is_file() else {}
-    selected = args.database or os.getenv("YT_RECS_DB") or saved.get("database")
+def selected_database(database=None, saved=None):
+    if saved is None:
+        config = Path.home() / ".config/yt-recs/launcher.json"
+        saved = json.loads(config.read_text()) if config.is_file() else {}
+    selected = database or os.getenv("YT_RECS_DB") or saved.get("database")
     path = Path(selected or "~/.yt-recs/library.sqlite3").expanduser().absolute()
     if (
-        not args.database
+        not database
         and not os.getenv("YT_RECS_DB")
         and saved.get("database")
         and not path.is_file()
@@ -34,6 +35,13 @@ def preferences(args):
         raise SystemExit(
             f"Saved library missing at {path}. Check the mount or use --database PATH."
         )
+    return path
+
+
+def preferences(args):
+    config = Path.home() / ".config/yt-recs/launcher.json"
+    saved = json.loads(config.read_text()) if config.is_file() else {}
+    path = selected_database(args.database, saved)
     os.environ["YT_RECS_DB"] = str(path)
     if args.chatgpt is None:
         args.chatgpt = bool(saved.get("chatgpt")) and not args.offline

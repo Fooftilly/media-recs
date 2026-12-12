@@ -95,3 +95,15 @@ class OrganizerTests(LibraryCase):
                 ),
                 ("failed", "offline", 83),
             )
+
+    def test_incomplete_schema_is_never_upgraded(self):
+        from library import Library
+
+        with self.db.connect() as db:
+            db.execute("DROP TABLE saved_views")
+        with self.assertRaisesRegex(ValueError, "schema"):
+            Library(self.db.path)
+        with self.db.connect() as db:
+            self.assertFalse(
+                db.execute("SELECT 1 FROM sqlite_schema WHERE name='saved_views'").fetchone()
+            )

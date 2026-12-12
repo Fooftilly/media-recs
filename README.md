@@ -27,8 +27,8 @@ to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-export YT_RECS_DB="$HOME/.yt-recs/taste.sqlite3"
-./start.py --chatgpt
+export YT_RECS_DB="$HOME/.yt-recs/organized-library.sqlite3"
+./start.py --update --chatgpt --remember
 ```
 
 Set the same path on subsequent launches. In the new empty library choose
@@ -293,7 +293,7 @@ The browser tab can be closed while the agent works.
 Run this in an interactive terminal on the PC that has your library.
 
 ```sh
-./start.py --chatgpt
+./start.py --update --chatgpt --remember
 ```
 
 1. The launcher prepares the app. It looks for OpenAI's `tunnel-client` in

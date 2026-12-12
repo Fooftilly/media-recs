@@ -239,10 +239,10 @@ Use `npx prettier --write web browser *.config.js` and `ruff format .` to
 format changes. For backup and offline recovery see the README. Do not
 restore snapshots while any owner or MCP process is running.
 
-Organizer storage is initialized in the same transaction as core validation.
+Organizer storage is created only in fresh databases.
 The independent saved_views, watch_later and recycle tables store owner state.
 They invalidate the overview on writes. Item deletion cascades to queue entries.
 The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.
-Use organizer.install on staged SQLite restores. reports.py shares bounded
+Reject earlier schemas on open and restore. reports.py shares bounded
 report queries between owner routes and the audited MCP tools.
