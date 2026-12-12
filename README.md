@@ -232,7 +232,7 @@ and any saved transcript. No MCP read triggers external retrieval.
 
 The assistant discovers videos in chat. The web server fetches metadata
 in the background without a YouTube API key. It processes one entry at a
-time, including existing entries on upgrade. If only MCP is running,
+time. If only MCP is running,
 new links wait until the web server starts. Imports and ratings work offline.
 
 - Open **Metadata queue** to monitor due and active work, retry failures,
@@ -272,11 +272,13 @@ Set `YT_RECS_DB` to an absolute file path to change storage. Override
 `YT_RECS_OWNER_PORT` (8793), `YT_RECS_MCP_PORT` (8792) and
 `YT_RECS_REMOTE_PORT` (8794) consistently for all commands and clients.
 Port 8791 is reserved. The three ports must be distinct.
-Before upgrading, stop all servers and stdio clients and copy the file
-for backup. First startup automatically migrates the original URL schema.
-If legacy URLs collide, migration keeps the oldest ID, first nonempty
-title and reason, latest explicit rating and the union of group memberships.
-Restart all clients with the same checkout.
+
+This project is pre-production. Development commits may change the
+schema, API and file formats without backward compatibility. The app
+creates a fresh database at an unused path. It does not migrate older
+schemas. If your database is incompatible, keep the original and set
+`YT_RECS_DB` to a new path. Run all processes from the same checkout.
+
 The web app uses FastAPI and local Vue 3 assets. Edit the files in `web/`
 and reload. No frontend build or Node server is needed.
 
