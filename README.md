@@ -87,7 +87,9 @@ do not change the archive.
   videos. New videos start unrated. Select a group before importing to
   group new entries. Existing links are skipped.
 - **Replace from archive** replaces items, groups and rules in a single
-  transaction after confirmation. Back up first. Internal item and group
+  transaction after confirmation. It resumes manually queued lookups even
+  if automatic requests are paused. Ordinary imports do not resume them.
+  Back up first. Internal item and group
   IDs may change. File imports accept up to 50 million text characters.
   Use the SQLite commands for larger libraries.
 
@@ -99,9 +101,9 @@ python manage.py backup ~/yt-recs-backup.sqlite3
 python manage.py restore ~/yt-recs-backup.sqlite3 --replace
 ```
 
-Restore saves a timestamped copy of the current database first. It clears
-the restored named credentials to keep revoked keys from becoming active
-again. Issue new keys after restoring. Keep backups outside the checkout.
+Restore saves a timestamped copy of the current database first. It removes
+named credentials from a temporary copy and validates that copy before
+replacing the live database. Issue new keys after restoring. Keep backups outside the checkout.
 
 ## Connect an assistant
 
