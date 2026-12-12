@@ -58,9 +58,11 @@ function remove(item) {
       <div class="item-tools">
         <button
           @click="show('comment', item)"
-          :aria-label="item.user_comment ? 'Edit comment' : 'Add comment'"
+          :aria-label="item.user_comment || item.feedback?.length ? 'Edit comment' : 'Add comment'"
         >
-          <MessageSquare />{{ item.user_comment ? 'Edit comment' : 'Comment' }}
+          <MessageSquare />{{
+            item.user_comment || item.feedback?.length ? 'Edit comment' : 'Comment'
+          }}
         </button>
         <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
         <button :aria-expanded="editing" @click="editing = !editing">
@@ -77,6 +79,7 @@ function remove(item) {
         </label>
         <button @click="show('topic')"><Plus />New group</button>
       </div>
+      <p v-if="item.feedback?.length" class="feedback">{{ item.feedback.join(' · ') }}</p>
       <p class="feedback" v-if="item.user_comment">{{ item.user_comment }}</p>
       <div class="tags" v-if="item.tags.length">
         <button

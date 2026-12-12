@@ -12,6 +12,7 @@ const {
   mode,
   selected,
   comment,
+  feedback,
   tagText,
   title,
   name,
@@ -97,6 +98,28 @@ defineExpose({ show })
         <template v-else-if="mode === 'comment'">
           <h2 id="editor-heading">Your comment</h2>
           <p>{{ selected.title || selected.metadata.title || selected.url }}</p>
+          <div
+            v-for="(options, heading) in ui.info.feedback_options"
+            :key="heading"
+            class="choices"
+            role="group"
+            :aria-label="heading"
+          >
+            <span class="caption">{{ heading }}</span>
+            <button
+              type="button"
+              v-for="option in options"
+              :key="option"
+              :aria-pressed="feedback.includes(option)"
+              @click="
+                feedback = feedback.includes(option)
+                  ? feedback.filter((value) => value !== option)
+                  : [...feedback, option]
+              "
+            >
+              {{ option }}
+            </button>
+          </div>
           <label
             >What should your assistant learn from this link?
             <textarea
@@ -107,8 +130,8 @@ defineExpose({ show })
             ></textarea>
           </label>
           <p>
-            Connected agents can read this even without a rating. Clear the text and save to remove
-            it.
+            Connected assistants can read your selections and comment even without a rating. Clear
+            both and save to remove them.
           </p>
         </template>
         <template v-else-if="mode === 'tags'">

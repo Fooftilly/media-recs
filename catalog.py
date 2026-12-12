@@ -43,6 +43,9 @@ class Rule(BaseModel):
 
 
 def install(db):
+    db.execute("""CREATE TABLE taste(
+        id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, revision INTEGER NOT NULL)""")
+    db.execute("INSERT INTO taste VALUES(1,'{}',0)")
     db.execute("""CREATE TABLE rules(
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, value TEXT, preference TEXT,
         rule_key TEXT NOT NULL, UNIQUE(kind,rule_key))""")
@@ -66,9 +69,10 @@ def install(db):
     # The overview and page can change through MCP or another process without a browser event.
     # Keep the counter transactional and independent of metadata-only updates.
     overview_events = {
+        "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,status,title,user_comment,corrections,transcript,created",
+            "UPDATE OF rating,status,title,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -84,7 +88,7 @@ def install(db):
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )
     db.execute("""CREATE VIEW documents AS
-        SELECT i.id, i.title||' '||i.user_comment||' '||i.reason||' '||
+        SELECT i.id, i.title||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
         coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
@@ -96,7 +100,7 @@ def install(db):
             "id",
             [
                 "INSERT",
-                "UPDATE OF title,user_comment,metadata,corrections,transcript,channel_hint",
+                "UPDATE OF title,user_comment,feedback,metadata,corrections,transcript,channel_hint",
                 "DELETE",
             ],
         ),
@@ -163,8 +167,8 @@ def criteria(filters, query):
         tests.append("transcript IS NOT NULL AND instr(fold(transcript),?)")
         args.append(text.casefold())
     if filters.channel:
-        tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
-                       OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
+        tests.append(f"""(channel_key(?)=channel_key({channel_field("channel")})
+                       OR ?={channel_field("channel_id")})""")
         args.extend([filters.channel, filters.channel.strip()])
     field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
     for op, day in [(">=", filters.since), ("<=", filters.until)]:
@@ -188,6 +192,12 @@ def rules(db):
 
 def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
+def channel_field(field: Literal["channel", "channel_id"]):
+    """Apply a hint to missing metadata first. Owner corrections can clear either field."""
+    return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
+        nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
 
 
 def rule_key(kind, value):
@@ -232,6 +242,7 @@ def compact(item):
             "tags",
             "groups",
             "user_comment",
+            "feedback",
             "agent",
             "created",
             "metadata_status",

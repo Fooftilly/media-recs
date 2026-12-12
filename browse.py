@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from catalog import Filters, criteria, rules
 from library import WATCH_PREFIX, tag_name
+from taste import REASONS, profile_state
 
 META = "json_patch(metadata,corrections)"
 CHANNEL = f"coalesce(json_extract({META},'$.channel'),channel_hint,'')"
@@ -60,7 +61,8 @@ def conditions(params):
         # Preserve literal substring and URL search, including punctuation.
         tests.append(
             f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
-            OR instr(fold(user_comment),:term) OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
+            OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
+            OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
             OR instr(fold({CHANNEL}),:term)
             OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term))
             OR EXISTS(SELECT 1 FROM json_each({META}) WHERE key IN ('title','author','description')
@@ -117,6 +119,8 @@ def dashboard(db, group_id):
         scope=group_id,
         counts=counts,
         stats=stats,
+        taste=profile_state(db),
+        feedback_options=REASONS,
         rules=rules(db),
         groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
         tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],

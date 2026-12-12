@@ -9,6 +9,7 @@ import access
 import management
 from browse import Browse, browse, queue
 from catalog import Rule
+from insights import Report, recommendation_stats
 from library import Group, tag_name, upsert_rule
 from management import (
     Bulk,
@@ -23,6 +24,7 @@ from management import (
     retry,
     settings,
 )
+from taste import ProfileEdit, Reasons
 from thumbnails import ThumbnailUnavailable
 
 Rating = Literal["like", "neutral", "dislike"]
@@ -39,6 +41,7 @@ class ImportLinks(BaseModel):
 class Comment(BaseModel):
     edit_version: int | None = None
     user_comment: str = Field(max_length=2000)
+    feedback: Reasons | None = None
 
 
 class Tags(BaseModel):
@@ -75,6 +78,10 @@ def routes(app, db, thumbnails):
     def merge_route(body: Rename):
         return merge(db, body)
 
+    @app.put("/taste")
+    def update_taste(body: ProfileEdit):
+        management.save_profile(db, body)
+
     @app.post("/rules")
     def save_rule(body: Rule):
         with db.transaction() as conn:
@@ -108,6 +115,11 @@ def routes(app, db, thumbnails):
     def page(params: Annotated[Browse, Query()]):
         return browse(db, params, overview=False)
 
+    @app.get("/insights")
+    def insights(params: Annotated[Report, Query()]):
+        with db.transaction(write=False) as conn:
+            return recommendation_stats(conn, params)
+
     @app.get("/queue")
     def status():
         with db.transaction(write=False) as conn:
@@ -136,7 +148,7 @@ def routes(app, db, thumbnails):
 
     @app.put("/items/{item_id}/comment")
     def set_comment(item_id: int, body: Comment):
-        management.set_comment(db, item_id, body.user_comment, body.edit_version)
+        management.set_comment(db, item_id, body.user_comment, body.edit_version, body.feedback)
 
     @app.post("/items/{item_id}/tags")
     def add_tags(item_id: int, body: Tags):
