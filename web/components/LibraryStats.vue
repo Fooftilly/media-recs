@@ -64,7 +64,7 @@ watch(
 <template>
   <h2>Recommendation insights</h2>
   <p>
-    Saved agent videos · {{ ui.topic?.name || 'All topics' }} · Based on date added. Library search
+    Saved agent videos · {{ ui.topicLabel || 'All topics' }} · Based on date added. Library search
     and other filters do not apply.
   </p>
   <ChoiceButtons

@@ -138,6 +138,14 @@ def add_membership(db, item_id, group_id):
     )
 
 
+def group_scope(group_id: catalog.GroupScope):
+    if group_id is None:
+        return [], []
+    if group_id == "ungrouped":
+        return ["NOT EXISTS (SELECT 1 FROM memberships WHERE item_id=items.id)"], []
+    return ["id IN (SELECT item_id FROM memberships WHERE group_id=?)"], [group_id]
+
+
 def ensure_group(db, name):
     db.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT DO NOTHING", (name,))
     return dict(db.execute("SELECT * FROM topics WHERE name=?", (name,)).fetchone())
@@ -520,9 +528,9 @@ class Library:
         if item_id is not None:
             conditions.append("id=?")
             args.append(item_id)
-        if group_id is not None:
-            conditions.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
-            args.append(group_id)
+        scope, values = group_scope(group_id)
+        conditions.extend(scope)
+        args.extend(values)
         if tag is not None:
             conditions.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
             args.append(tag_name(tag).casefold())

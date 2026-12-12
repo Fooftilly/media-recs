@@ -89,6 +89,9 @@ links again after signing in. Keep this key private.
 - Use **New group** to create a topic and **Groups** on a link to manage
   its topics. Deleting a group keeps its links. Deleting a link removes
   its rating, comment, tags and all memberships. Both actions require confirmation.
+- Select **Ungrouped** under **Topics** for videos and web links with no group.
+  Adding a link to any group removes it from this view. Removing its last
+  membership brings it back. Tags do not affect group membership.
 - Open library tabs check periodically for agent changes, including while idle.
   Click **Refresh** to see new picks immediately.
 
@@ -142,6 +145,8 @@ web search and MCP search include the selected labels.
   Assistants can read the same counts with `get_recommendation_stats`.
   Its optional `filters` include `channel`, `group_id`, `tag`, `days`,
   `breakdown` (channel, tag or month) and `limit` (1–30 rows).
+  Read tools accept `"ungrouped"` as the `group_id` for links in no group.
+  To add links to a group, use a numeric group ID.
 - Tick a thumbnail to start selecting. Click other thumbnails to toggle
   selection. Titles still open links. **Select loaded** toggles the links in the
   displayed range, including cards outside the viewport. **Select page**

@@ -132,7 +132,11 @@ export function useRequests(ui, api, getQuery, broadcast) {
           data = await read('/library' + query)
           if (stale()) return
         }
-        if (data.groups && ui.group && !data.groups.some((g) => g.id === ui.group)) {
+        if (
+          data.groups &&
+          typeof ui.group === 'number' &&
+          !data.groups.some((g) => g.id === ui.group)
+        ) {
           ui.group = null
           // Changing the group schedules a fresh browse outside a write.
           if (!ui.writing) return

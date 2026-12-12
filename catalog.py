@@ -7,6 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# Only read queries accept the virtual Ungrouped section.
+GroupScope = int | Literal["ungrouped"] | None
+
 
 class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -18,7 +21,7 @@ class Filters(BaseModel):
     since: date | None = None
     until: date | None = None
     date_field: Literal["added", "published"] = "added"
-    group_id: int | None = None
+    group_id: GroupScope = None
     tag: str | None = None
     min_minutes: int | None = Field(default=None, ge=1, le=1440)
     max_minutes: int | None = Field(default=None, ge=1, le=1440)

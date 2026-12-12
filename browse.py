@@ -6,7 +6,7 @@ from pydantic import Field, model_validator
 
 import access
 from catalog import Filters, criteria, rules
-from library import WATCH_PREFIX, tag_name
+from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
 
 META = "json_patch(metadata,corrections)"
@@ -37,14 +37,8 @@ class Browse(Filters):
         return self
 
 
-def scope(group_id):
-    if group_id is None:
-        return [], []
-    return ["id IN (SELECT item_id FROM memberships WHERE group_id=?)"], [group_id]
-
-
 def conditions(params):
-    tests, args = scope(params.group_id)
+    tests, args = group_scope(params.group_id)
     extra, values = criteria(params.model_copy(update={"channel": None}), None)
     tests.extend(extra)
     args.extend(values)
@@ -98,7 +92,7 @@ def queue(db):
 
 
 def dashboard(db, group_id):
-    tests, args = scope(group_id)
+    tests, args = group_scope(group_id)
     counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0}
     counts.update(
         db.execute(

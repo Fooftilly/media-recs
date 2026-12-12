@@ -8,6 +8,7 @@ import {
   ThumbsDown,
   Meh,
   Folder,
+  FolderOpen,
   Folders,
   Plus,
   SlidersHorizontal,
@@ -57,13 +58,16 @@ function navigate(key, value) {
       <button :aria-pressed="ui.group === null" @click="navigate('group', null)">
         <Folders />All topics
       </button>
+      <button :aria-pressed="ui.group === 'ungrouped'" @click="navigate('group', 'ungrouped')">
+        <FolderOpen />Ungrouped
+      </button>
       <button
         v-for="g in ui.info.groups"
         :key="g.id"
         :aria-pressed="ui.group === g.id"
         @click="navigate('group', g.id)"
       >
-        <Folder />{{ g.name }}
+        <Folder />{{ g.name }}{{ g.name.toLowerCase() === 'ungrouped' ? ' (group)' : '' }}
       </button>
       <button @click="ui.show('topic')"><Plus />New group</button>
     </nav>
