@@ -3,3 +3,7 @@ __pycache__/
 node_modules/
 *.sqlite*
 .env
+
+dist/
+test-results/
+playwright-report/

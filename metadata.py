@@ -71,7 +71,10 @@ def failure(exc):
         return "Network · check connectivity and DNS."
     if "403" in message or "sign in" in message:
         return "Access denied · the source may require sign-in."
-    if "module" in message or "javascript" in message:
+    if any(
+        term in message
+        for term in ("modulenotfounderror", "no module named", "javascript runtime", "js runtime")
+    ):
         return "Dependency · run python manage.py doctor."
     return "Extraction failed · check the source or correct the metadata manually."
 
@@ -201,6 +204,33 @@ def public_connection(parts):
     return connection
 
 
+def thumbnail(library, item_id):
+    # Even an idle tab must check the current setting before a new lookup.
+    with library.connect() as db:
+        row = db.execute(
+            """SELECT youtube_id FROM items WHERE id=? AND kind='video'
+               AND (SELECT automatic FROM settings WHERE id=1)""",
+            (item_id,),
+        ).fetchone()
+    if not row or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0]):
+        return None
+
+    client = http.client.HTTPSConnection("i.ytimg.com", timeout=5)
+    try:
+        client.request("GET", f"/vi/{row[0]}/mqdefault.jpg")
+        response = client.getresponse()
+        if response.status == 200 and response.getheader("Content-Type") == "image/jpeg":
+            limit = 512 * 1024
+            data = response.read(limit + 1)
+            if 0 < len(data) <= limit:
+                return data
+    except (OSError, http.client.HTTPException):
+        return None
+    finally:
+        client.close()
+    return None
+
+
 def page_metadata(url):
     for _ in range(4):
         url, kind = normalize(url)
@@ -248,10 +278,15 @@ def fetch(item):
     return json.loads(result.stdout)
 
 
-def process_one(library):
-    with library.connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+def process_one(library, stop=None):
+    with library.transaction() as db:
         settings = db.execute("SELECT * FROM settings").fetchone()
+        # A crashed worker loses its claim after the bounded fetch window.
+        db.execute(
+            "UPDATE runtime SET active=NULL,epoch=epoch+1 WHERE active IS NOT NULL AND claim_until<=unixepoch()"
+        )
+        if db.execute("SELECT active FROM runtime").fetchone()[0] is not None:
+            return False
         item = db.execute(
             """SELECT id,youtube_id,url,revision FROM items
             WHERE next_refresh<=unixepoch() AND (? OR next_refresh=-1)
@@ -260,8 +295,11 @@ def process_one(library):
         ).fetchone()
         if item is None:
             return False
-        epoch = db.execute("SELECT epoch FROM runtime").fetchone()[0]
-        db.execute("UPDATE runtime SET active=?", (item["id"],))
+        epoch = db.execute(
+            """UPDATE runtime SET active=?,claim_until=unixepoch()+90,
+            epoch=epoch+1 RETURNING epoch""",
+            (item["id"],),
+        ).fetchone()[0]
     payload = error = None
     status = "ready"
     try:
@@ -280,8 +318,23 @@ def process_one(library):
         error = failure(exc)
         status = "unavailable" if isinstance(exc, Unavailable) else "failed"
     finished = int(time.time())
-    with library.connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+    # Retry only persistence. Never repeat the external call on contention.
+    for attempt in range(3):
+        try:
+            complete(library, item, epoch, finished, status, payload, error)
+            return True
+        except sqlite3.OperationalError as exc:
+            if attempt == 2 or getattr(exc, "sqlite_errorcode", None) not in (
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_LOCKED,
+            ):
+                raise
+            if stop is not None and stop.wait(0.25):
+                return False
+
+
+def complete(library, item, epoch, finished, status, payload, error):
+    with library.transaction() as db:
         settings = db.execute("SELECT * FROM settings").fetchone()
         delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
         db.execute(
@@ -302,15 +355,12 @@ def process_one(library):
             ),
         )
         db.execute("UPDATE runtime SET active=NULL WHERE epoch=?", (epoch,))
-    return True
 
 
 def worker(library, stop):
-    with library.connect() as db:
-        db.execute("UPDATE runtime SET active=NULL")
     while not stop.is_set():
         try:
-            worked = process_one(library)
+            worked = process_one(library, stop)
         except sqlite3.Error:
             logging.getLogger(__name__).exception("Metadata queue unavailable")
             worked = False

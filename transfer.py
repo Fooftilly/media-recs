@@ -12,18 +12,28 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from catalog import Rule
-from library import WATCH_PREFIX, Group, normalize, tag_name, upsert_rule
+from catalog import Rule, validate_corrections
+from library import (
+    WATCH_PREFIX,
+    Group,
+    add_membership,
+    ensure_group,
+    insert_tags,
+    normalize,
+    upsert_rule,
+)
 from metadata import failure, run_bounded
 
 VERSION = "yt-recs/1"
 HEADERS = ["record", "url", "title", "rating", "status", "data"]
-csv.field_size_limit(16 * 1024 * 1024)
+WEB_LIMIT = 50_000_000
+FILE_LIMIT = 128 * 1024 * 1024
+csv.field_size_limit(FILE_LIMIT)
 
 
 class Transfer(BaseModel):
     format: Literal["csv", "json"]
-    text: str = Field(max_length=50_000_000)
+    text: str = Field(max_length=WEB_LIMIT)
     mode: Literal["merge", "restore", "likes"] = "merge"
 
 
@@ -58,8 +68,7 @@ class Record(BaseModel):
 
 
 def snapshot(library):
-    with library.connect() as db:
-        db.execute("BEGIN")
+    with library.transaction(write=False) as db:
         groups = {r["id"]: r["name"] for r in db.execute("SELECT * FROM topics")}
         result = {
             "version": VERSION,
@@ -71,6 +80,7 @@ def snapshot(library):
             item = dict(row)
             key = item.pop("id")
             item.pop("revision")
+            item.pop("edit_version")
             item.pop("kind")
             video = item.pop("youtube_id")
             if video:
@@ -106,9 +116,9 @@ def csv_archive(data):
     return output.getvalue()
 
 
-def parse(body):
-    text = body.text.lstrip("\ufeff")
-    if body.format == "json":
+def parse(text, fmt, mode):
+    text = text.lstrip("\ufeff")
+    if fmt == "json":
         data = json.loads(text)
         if isinstance(data, dict) and data.get("version") == VERSION:
             return data
@@ -126,7 +136,7 @@ def parse(body):
             data = json.loads(rows[0]["data"])
             data["items"] = [json.loads(r["data"]) for r in rows[1:]]
             return data
-    if body.mode == "restore":
+    if mode == "restore":
         raise ValueError("Restoration requires an intact yt-recs archive.")
     items = []
     for row in rows:
@@ -171,48 +181,62 @@ def validate_fields(data):
 
 
 def apply_archive(library, body):
-    data = parse(body)
+    return apply_records(library, parse(body.text, body.format, body.mode), body.mode)
+
+
+def restore_file(library, path):
+    """Allow larger trusted portable archives without increasing the HTTP limit."""
+    fmt = path.suffix.lower().lstrip(".")
+    if fmt not in ("csv", "json"):
+        raise ValueError("Select a JSON or CSV archive.")
+    with path.open("rb") as stream:
+        raw = stream.read(FILE_LIMIT + 1)
+    if len(raw) > FILE_LIMIT:
+        raise ValueError("Use a SQLite backup for data larger than 128 MiB.")
+    data = parse(raw.decode("utf-8"), fmt, "restore")
+    return apply_records(library, data, "restore")
+
+
+def apply_records(library, data, mode):
     if (
         not isinstance(data, dict)
         or data["version"] != VERSION
         or not isinstance(data["items"], list)
     ):
         raise ValueError("Invalid archive.")
-    if body.mode == "restore" and data.get("count") != len(data["items"]):
+    if mode == "restore" and data.get("count") != len(data["items"]):
         raise ValueError("Incomplete archive. The record count does not match.")
     if not isinstance(data["groups"], list) or not isinstance(data["rules"], list):
         raise TypeError("Invalid archive groups or rules.")
-    if not data["items"] and body.mode != "restore":
+    if not data["items"] and mode != "restore":
         raise ValueError("No links found.")
     added = 0
-    with library.connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        if body.mode == "restore":
+    with library.transaction() as db:
+        if mode == "restore":
             db.execute("UPDATE runtime SET epoch=epoch+1,active=NULL")
             for table in ("items", "topics", "rules"):
                 db.execute(f"DELETE FROM {table}")
 
         def group_id(name):
             name = Group(name=name).name
-            db.execute("INSERT OR IGNORE INTO topics(name) VALUES(?)", (name,))
-            return db.execute("SELECT id FROM topics WHERE name=?", (name,)).fetchone()[0]
+            return ensure_group(db, name)["id"]
 
         for name in data["groups"]:
             group_id(name)
-        for value in data["rules"] if body.mode == "restore" else []:
+        for value in data["rules"] if mode == "restore" else []:
             upsert_rule(db, Rule.model_validate(value))
         for entry in data["items"]:
             record = Record.model_validate(entry)
             key, kind = normalize(record.url)
-            if body.mode == "likes" and kind != "video":
+            if mode == "likes" and kind != "video":
                 raise ValueError("A liked-video file must contain only YouTube links.")
             validate_fields(record.metadata)
-            validate_fields(record.corrections)
+            validate_corrections(record.corrections)
             # Only an explicit restore can resume manual external requests.
             if record.next_refresh == -1:
                 if record.metadata_status != "queued":
                     raise ValueError("A manual refresh must be queued.")
-                if body.mode != "restore":
+                if mode != "restore":
                     record.next_refresh = 0
             if record.created is not None:
                 stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
@@ -230,29 +254,23 @@ def apply_archive(library, body):
                 args[name] = json.dumps(args[name], allow_nan=False)
             if not args["created"]:
                 args.pop("created")
-            if body.mode == "likes":
+            if mode == "likes":
                 args["rating"] = "like"
             cursor = db.execute(
                 f"INSERT INTO items({','.join(args)}) VALUES({','.join('?' for _ in args)}) ON CONFLICT DO NOTHING",
                 tuple(args.values()),
             )
             if not cursor.rowcount:
-                if body.mode == "restore":
+                if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")
-                if body.mode == "likes":
+                if mode == "likes":
                     db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue
             added += 1
             for name in record.groups:
-                db.execute(
-                    "INSERT INTO memberships VALUES(?,?)", (cursor.lastrowid, group_id(name))
-                )
+                add_membership(db, cursor.lastrowid, group_id(name))
             for tag in record.tags:
-                name = tag_name(tag)
-                db.execute(
-                    "INSERT OR IGNORE INTO item_tags VALUES(?,?,?,?)",
-                    (cursor.lastrowid, name.casefold(), name, record.tag_sources.get(tag, "owner")),
-                )
+                insert_tags(db, cursor.lastrowid, [tag], record.tag_sources.get(tag, "owner"))
     return {"added": added, "existing": len(data["items"]) - added}
 
 
@@ -297,6 +315,26 @@ def playlist_entries(url):
     return entries
 
 
+def save_transcript(library, item_id, language):
+    if not re.fullmatch("[A-Za-z-]{2,20}", language):
+        raise ValueError("Enter a language code.")
+    with library.connect() as db:
+        row = db.execute(
+            "SELECT youtube_id,edit_version FROM items WHERE id=?", (item_id,)
+        ).fetchone()
+    if not row or not row[0]:
+        raise ValueError("Select a video.")
+    result = run_bounded([sys.executable, __file__, row[0], language], timeout=40)
+    if result.returncode or not result.stdout.strip():
+        raise ValueError(
+            "Transcript unavailable. Check the selected language and caption availability."
+        )
+    library.owner_change(
+        "UPDATE items SET transcript=? WHERE id=? AND youtube_id=? AND edit_version=?",
+        (result.stdout.strip(), item_id, row[0], row[1]),
+    )
+
+
 def routes(app, library):
     @app.get("/export/{fmt}")
     def export(fmt: Literal["json", "csv"]):
@@ -317,21 +355,7 @@ def routes(app, library):
 
     @app.post("/items/{item_id}/transcript")
     def transcript(item_id: int, language: str = "en"):
-        if not re.fullmatch("[A-Za-z-]{2,20}", language):
-            raise ValueError("Enter a language code.")
-        with library.connect() as db:
-            row = db.execute("SELECT youtube_id FROM items WHERE id=?", (item_id,)).fetchone()
-        if not row or not row[0]:
-            raise ValueError("Select a video.")
-        result = run_bounded([sys.executable, __file__, row[0], language], timeout=40)
-        if result.returncode or not result.stdout.strip():
-            raise ValueError(
-                "Transcript unavailable. Check the selected language and caption availability."
-            )
-        library.owner_change(
-            "UPDATE items SET transcript=? WHERE id=? AND youtube_id=?",
-            (result.stdout.strip(), item_id, row[0]),
-        )
+        save_transcript(library, item_id, language)
 
     @app.get("/items/{item_id}/transcript")
     def read(item_id: int):

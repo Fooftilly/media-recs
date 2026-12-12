@@ -15,6 +15,7 @@ PORTS = (OWNER_PORT, MCP_PORT, REMOTE_PORT)
 if len(set(PORTS)) != 3 or any(p == 8791 or not 1 <= p <= 65535 for p in PORTS):
     raise ValueError("Choose distinct ports between 1 and 65535. Port 8791 is reserved.")
 
+credential = ContextVar("credential", default=None)
 identity = ContextVar("agent", default="stdio")
 
 
@@ -64,21 +65,28 @@ def audited(library, *, mutation=False):
         @wraps(fn)
         def call(*args, **kwargs):
             try:
-                if mutation:
-                    with library.transaction() as db:
-                        result = fn(*args, **kwargs)
+                with library.transaction(write=mutation) as db:
+                    if (
+                        credential.get()
+                        and not db.execute(
+                            "SELECT 1 FROM credentials WHERE digest=? AND name=?",
+                            (credential.get(), identity.get()),
+                        ).fetchone()
+                    ):
+                        raise ValueError("Agent access revoked.")
+                    result = fn(*args, **kwargs)
+                    if mutation:
                         outcome = "ok"
                         if operation == "recommend_videos":
                             added = sum(r["inserted"] for r in result)
                             blocked = sum("blocked" in r for r in result)
                             outcome = f"{added} added, {blocked} blocked"
                         record(db, operation, outcome)
-                    return result
-                result = fn(*args, **kwargs)
             except Exception:
                 record_best_effort(library, operation, "failed")
                 raise
-            record_best_effort(library, operation, "ok")
+            if not mutation:
+                record_best_effort(library, operation, "ok")
             return result
 
         return call

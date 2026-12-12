@@ -7,13 +7,14 @@ ratings or delete entries.
 
 ## Start the web app
 
-Use Python 3.12, Node.js 22 or newer and npm. From a checkout on Linux or macOS, run:
+Use Python 3.12, Node.js 24 and npm. From a checkout on Linux or macOS, run:
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 npm ci --ignore-scripts
+npm run build
 python manage.py doctor
 python app.py
 ```
@@ -46,7 +47,7 @@ Keep this key private.
 
 - **Filters** combines rating, topic, tag, source, content type, channel,
   metadata state, added dates and review status. Sort by date added,
-  publication, channel or title. Pagination is in the browser.
+  publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
 - Use **pending**, **watched** and **dismissed** independently of the
   rating. Dismissing a video keeps its record for duplicate detection.
   **Statistics** counts accepted picks as liked agent videos divided by
@@ -90,8 +91,15 @@ do not change the archive.
   transaction after confirmation. It resumes manually queued lookups even
   if automatic requests are paused. Ordinary imports do not resume them.
   Back up first. Internal item and group
-  IDs may change. File imports accept up to 50 million text characters.
-  Use the SQLite commands for larger libraries.
+  IDs may change. The web form accepts up to 50 million text characters.
+
+For larger portable exports, stop all listeners and stdio clients. Use
+`python manage.py restore-archive ~/yt-recs.json --replace` with a trusted
+JSON or CSV export up to 128 MiB. This saves a timestamped backup before
+replacing items, groups and rules. It keeps settings, keys and history.
+Manually queued lookups resume on startup even if automatic retrieval is off.
+The archive is processed in memory. For larger datasets, make a SQLite
+backup before moving or replacing the database.
 
 For a full SQLite backup, use a new file name. Stop all listeners and
 stdio clients before restoring a trusted backup made with this version.
@@ -101,7 +109,7 @@ python manage.py backup ~/yt-recs-backup.sqlite3
 python manage.py restore ~/yt-recs-backup.sqlite3 --replace
 ```
 
-Restore saves a timestamped copy of the current database first. It removes
+SQLite restore saves a timestamped copy of the current database first. It removes
 named credentials from a temporary copy and validates that copy before
 replacing the live database. Issue new keys after restoring. Keep backups outside the checkout.
 
@@ -282,8 +290,11 @@ creates a fresh database at an unused path. It does not migrate older
 schemas. If your database is incompatible, keep the original and set
 `YT_RECS_DB` to a new path. Run all processes from the same checkout.
 
-The web app uses FastAPI and local Vue 3 assets. Edit the files in `web/`
-and reload. No frontend build or Node server is needed.
+Vite builds the Vue 3 components in `web/` into `dist/`. FastAPI serves
+that directory and the owner API on one origin. Run `npm run build` after
+frontend changes. No Node server runs in deployment. Keep Node available
+for YouTube metadata extraction. See [Development](DEVELOPMENT.md) for
+architecture, schema, workflow and recovery conventions.
 
 The MCP interface supports reads and inserts only. A duplicate agent
 submission cannot change titles, ratings or memberships. Only the owner
@@ -293,7 +304,9 @@ owner browser or owner key is outside this permission boundary.
 
 Run `python -m unittest` in the virtual environment. Tests use temporary
 databases and exercise the owner API, metadata worker and MCP over HTTP.
-Run `node --test test_ui.cjs` for browser state, sorting and selection tests.
+Run `npm test` for Vue components and request state. Install Chromium with
+`npx playwright install --with-deps --only-shell chromium` and run
+`npm run browser` to test the built interface against FastAPI.
 Use `python manage.py doctor` to check SQLite, FTS5, pinned dependencies,
 Vue and the Node runtime. yt-dlp uses the local Node runtime with pinned
 EJS scripts. Diagnostics do not send requests to YouTube.

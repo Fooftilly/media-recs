@@ -106,6 +106,20 @@ def tag_name(value):
     return name
 
 
+def add_membership(db, item_id, group_id):
+    return bool(
+        db.execute(
+            "INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
+            (item_id, group_id),
+        ).rowcount
+    )
+
+
+def ensure_group(db, name):
+    db.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT DO NOTHING", (name,))
+    return dict(db.execute("SELECT * FROM topics WHERE name=?", (name,)).fetchone())
+
+
 def insert_tags(db, item_id, tags, source):
     if not 1 <= len(tags) <= 25:
         raise ValueError("Send 1–25 tags at a time.")
@@ -127,7 +141,7 @@ def check_schema(db):
     try:
         db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
                       items.status, items.corrections, items.transcript, items.agent,
-                      rules.rule_key, runtime.epoch, credentials.digest, library_fts.content
+                      items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.epoch, credentials.digest, library_fts.content
                       FROM items, rules, runtime, credentials, library_fts LIMIT 0""")
     except sqlite3.OperationalError as exc:
         raise ValueError(
@@ -162,7 +176,7 @@ def initialize(db):
         corrections TEXT NOT NULL DEFAULT '{}',
         transcript TEXT,
         failure TEXT,
-        revision INTEGER NOT NULL DEFAULT 0,
+        edit_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
         created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         metadata TEXT NOT NULL DEFAULT '{}',
         metadata_status TEXT NOT NULL DEFAULT 'queued',
@@ -185,6 +199,12 @@ def initialize(db):
         source TEXT NOT NULL CHECK(source IN ('owner','agent')),
         PRIMARY KEY(item_id,tag_key)
     )""")
+    db.execute("CREATE INDEX by_group ON memberships(group_id,item_id)")
+    db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
+    db.execute("CREATE INDEX by_date ON items(created,id)")
+    db.execute("CREATE INDEX queue_state ON items(metadata_status)")
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,user_comment,corrections,transcript
+        ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     catalog.install(db)
 
 
@@ -197,9 +217,11 @@ class Library:
             initialize(db)
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, write=True):
         """Keep nested library operations on one connection until the caller exits."""
         with self.connect() as db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             token = self._transaction.set(db)
             try:
                 yield db
@@ -214,6 +236,13 @@ class Library:
             return
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
+        db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
+        db.create_function(
+            "channel_key",
+            1,
+            lambda value: catalog.rule_key("channel", value or ""),
+            deterministic=True,
+        )
         try:
             db.execute("PRAGMA foreign_keys=ON")
             with db:
@@ -227,19 +256,14 @@ class Library:
 
     def create_group(self, group: Group):
         with self.connect() as db:
-            db.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT DO NOTHING", (group.name,))
-            return dict(db.execute("SELECT * FROM topics WHERE name=?", (group.name,)).fetchone())
+            return ensure_group(db, group.name)
 
     def attach(self, item_id, group_id):
         with self.connect() as db:
             try:
-                result = db.execute(
-                    "INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
-                    (item_id, group_id),
-                )
+                return {"added": add_membership(db, item_id, group_id)}
             except sqlite3.IntegrityError:
                 raise ValueError("Unknown item or group.") from None
-            return {"added": bool(result.rowcount)}
 
     def add_tags(self, item_id, tags, *, source):
         with self.connect() as db:
@@ -262,8 +286,7 @@ class Library:
     ):
         """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
         results = []
-        with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+        with self.transaction() as db:
             if (
                 group_id is not None
                 and not db.execute("SELECT 1 FROM topics WHERE id=?", (group_id,)).fetchone()
@@ -321,10 +344,7 @@ class Library:
                 if not added and source == "owner":
                     db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
                 if group_id is not None and (added or source == "owner"):
-                    db.execute(
-                        "INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
-                        (item_id, group_id),
-                    )
+                    add_membership(db, item_id, group_id)
                 if tags and (added or source == "owner"):
                     insert_tags(db, item_id, tags, source)
                 results.append({"id": item_id, "url": link(key, kind), "inserted": added})
@@ -343,11 +363,15 @@ class Library:
         offset=0,
         item_id=None,
         full=True,
+        ids=None,
     ):
         filters = filters or catalog.Filters()
         group_id = group_id if group_id is not None else filters.group_id
         tag = tag or filters.tag
         conditions, args = catalog.criteria(filters, query_text)
+        if ids is not None:
+            conditions.append("id IN (SELECT value FROM json_each(?))")
+            args.append(json.dumps(ids))
         if item_id is not None:
             conditions.append("id=?")
             args.append(item_id)
@@ -367,7 +391,7 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,youtube_id,url,kind,title,reason,source,rating,created,
+            else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
             metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
             channel_id_hint,corrections,failure,transcript IS NOT NULL AS has_transcript"""
         )
@@ -384,11 +408,28 @@ class Library:
         elif limit is not None:
             query += " LIMIT ? OFFSET ?"
             args.extend([limit, offset])
-        with self.connect() as db:
-            db.execute("BEGIN")
+        with self.transaction(write=False) as db:
             policy = catalog.rules(db)
-            groups = {g["id"]: g["name"] for g in db.execute("SELECT * FROM topics")}
             rows = [dict(row) for row in db.execute(query, args)]
+            by_id = {row["id"]: row for row in rows}
+            selected = (json.dumps(list(by_id)),)
+            for row in rows:
+                row.update(tags=[], groups=[])
+            for item, name in db.execute(
+                """SELECT item_id,name FROM item_tags
+                    WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY tag_key""",
+                selected,
+            ):
+                by_id[item]["tags"].append(name)
+            groups = {}
+            for item, group, name in db.execute(
+                """SELECT item_id,group_id,name FROM memberships
+                    JOIN topics ON topics.id=group_id WHERE item_id IN (SELECT value FROM json_each(?))
+                    ORDER BY group_id""",
+                selected,
+            ):
+                groups[group] = name
+                by_id[item]["groups"].append(group)
             for row in rows:
                 row.pop("ordinal", None)
                 row.pop("sampled_id", None)
@@ -403,18 +444,6 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
-                row["tags"] = [
-                    r[0]
-                    for r in db.execute(
-                        "SELECT name FROM item_tags WHERE item_id=? ORDER BY tag_key", (row["id"],)
-                    )
-                ]
-                row["groups"] = [
-                    r[0]
-                    for r in db.execute(
-                        "SELECT group_id FROM memberships WHERE item_id=?", (row["id"],)
-                    )
-                ]
                 row["excluded"] = catalog.excluded(
                     policy,
                     row["youtube_id"],

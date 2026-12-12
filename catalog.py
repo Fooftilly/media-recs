@@ -43,9 +43,11 @@ def install(db):
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
     db.execute(
-        "CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, epoch INTEGER DEFAULT 0)"
+        "CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0, metadata_version INTEGER DEFAULT 0, epoch INTEGER DEFAULT 0)"
     )
     db.execute("INSERT INTO runtime(id) VALUES(1)")
+    db.execute("""CREATE TRIGGER metadata_changed AFTER UPDATE OF metadata,metadata_status ON items
+        BEGIN UPDATE runtime SET metadata_version=metadata_version+1; END""")
     db.execute(
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )
@@ -75,6 +77,21 @@ def install(db):
                 INSERT INTO library_fts(rowid,content) SELECT id,content FROM documents WHERE id={ref}; END""")
 
 
+def search_words(query):
+    """Keep trailing combining marks with the base letter. Underscores split tokens."""
+    words = []
+    word = []
+    for ch in unicodedata.normalize("NFC", query):
+        if ch.isalnum() or (word and unicodedata.category(ch) == "Mn"):
+            word.append(ch)
+        elif word:
+            words.append("".join(word))
+            word = []
+    if word:
+        words.append("".join(word))
+    return words
+
+
 def criteria(filters, query):
     tests, args = [], []
     for key in ("kind", "status", "rating"):
@@ -86,16 +103,16 @@ def criteria(filters, query):
             args.append(value)
     meta = "json_patch(metadata,corrections)"
     if filters.channel:
-        tests.append(f"""(? COLLATE NOCASE IN (coalesce(json_extract({meta},'$.channel'),channel_hint),
-                       coalesce(json_extract({meta},'$.channel_id'),channel_id_hint)))""")
-        args.append(filters.channel)
+        tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
+                       OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
+        args.extend([filters.channel, filters.channel.strip()])
     field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
     for op, day in [(">=", filters.since), ("<=", filters.until)]:
         if day:
             tests.append(f"date({field}){op}?")
             args.append(day.isoformat())
     if query is not None:
-        words = re.findall(r"[^\W_]+", query)
+        words = search_words(query)
         if not 1 <= len(words) <= 32 or len(query) > 500:
             raise ValueError("Search with 1–32 words.")
         tests.append("id IN (SELECT rowid FROM library_fts WHERE library_fts MATCH ?)")
@@ -186,3 +203,24 @@ def compact(item):
     data["tags"] = data["tags"][:16]
     data["groups"] = data["groups"][:16]
     return data
+
+
+def validate_corrections(corrections):
+    allowed = {
+        "title",
+        "description",
+        "channel",
+        "channel_id",
+        "author",
+        "language",
+        "published",
+        "duration_seconds",
+    }
+    for key, value in corrections.items():
+        if key not in allowed or len(str(value)) > 5000:
+            raise ValueError("Invalid correction field or length.")
+        if key == "duration_seconds":
+            if type(value) is not int or value < 0:
+                raise ValueError("Duration must be a nonnegative integer.")
+        elif not isinstance(value, str):
+            raise ValueError("Use text for metadata fields.")

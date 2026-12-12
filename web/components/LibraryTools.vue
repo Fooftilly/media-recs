@@ -1,0 +1,85 @@
+<script setup>
+import { useLibrary } from '../useLibrary'
+import { ref, toRefs } from 'vue'
+const ui = useLibrary()
+const { topic } = toRefs(ui)
+const playlist = ref(''),
+  importMode = ref('merge'),
+  oldTag = ref(''),
+  newTag = ref(''),
+  upload = ref(null)
+function mergeTags() {
+  if (confirm('Rename or merge this tag across the entire library?'))
+    ui.change('/tags/merge', 'POST', { old: oldTag.value, new: newTag.value })
+}
+async function download(fmt) {
+  try {
+    const result = await ui.api('/export/' + fmt, 'GET', undefined, { binary: true })
+
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(result)
+    a.download = 'yt-recs-' + new Date().toISOString().slice(0, 10) + '.' + fmt
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  } catch (error) {
+    ui.error = error.message
+  }
+}
+function importFile() {
+  const file = upload.value.files[0]
+  const mode = importMode.value
+  if (
+    !file ||
+    (mode === 'restore' &&
+      !confirm(
+        'Replace ALL links, groups and rules? Manual lookups in the archive will resume even if automatic requests are paused. Export your current library first.',
+      ))
+  )
+    return
+  ui.run(async () => {
+    const result = await ui.api('/import', 'POST', {
+      mode,
+      format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json',
+      text: await file.text(),
+    })
+    ui.notice = result.added + ' added · ' + result.existing + ' existing'
+    importMode.value = 'merge'
+    ui.clearSelection()
+    ui.group = null
+    upload.value.value = ''
+  })
+}
+function importPlaylist() {
+  ui.run(async () => {
+    ui.notice = 'Reading playlist…'
+    const result = await ui.api('/playlist', 'POST', { url: playlist.value, group_id: ui.group })
+    ui.notice = result.filter((i) => i.inserted).length + ' added from playlist'
+    playlist.value = ''
+  })
+}
+</script>
+<template>
+  <h2>Import and export</h2>
+  <div class="actions">
+    <button @click="download('json')">Export JSON</button
+    ><button @click="download('csv')">Export CSV</button>
+  </div>
+  <form class="actions" @submit.prevent="importFile">
+    <input type="file" required accept=".csv,.json" ref="upload" aria-label="Choose archive" />
+    <select v-model="importMode" aria-label="Import mode">
+      <option value="merge">Add missing links</option>
+      <option value="likes">Import liked videos</option>
+      <option value="restore">Replace from archive</option></select
+    ><button>Import file</button>
+  </form>
+  <p>Liked-video files set matching ratings to Like. Restore replaces links, groups and rules.</p>
+  <form class="actions" @submit.prevent="importPlaylist">
+    <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
+    <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>
+  </form>
+  <h3>Rename or merge tags</h3>
+  <form class="actions" @submit.prevent="mergeTags">
+    <input required list="saved-tags" v-model="oldTag" placeholder="Existing tag" />
+    <input required v-model="newTag" placeholder="Target tag" /><button>Rename or merge</button>
+  </form>
+</template>

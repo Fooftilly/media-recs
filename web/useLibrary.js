@@ -1,0 +1,114 @@
+import { useRequests } from './useRequests'
+import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
+import { request } from './api'
+
+export const libraryKey = Symbol('library')
+export const useLibrary = () => inject(libraryKey)
+
+export const ratings = [
+  { id: 'like', name: 'Liked', label: 'Like' },
+  { id: 'neutral', name: 'Neutral', label: 'Neutral' },
+  { id: 'dislike', name: 'Disliked', label: 'Dislike' },
+]
+export const options = {
+  kind: ['video', 'page'],
+  status: ['pending', 'watched', 'dismissed'],
+  source: ['owner', 'agent'],
+  metadata_status: ['queued', 'ready', 'failed', 'unavailable'],
+}
+
+export function pageQuery(ui) {
+  const params = new URLSearchParams({ page: ui.page, size: ui.size, sort: ui.sort })
+  if (ui.filter !== 'all') params.set('rating', ui.filter === 'pending' ? 'unrated' : ui.filter)
+  for (const [k, v] of Object.entries({
+    ...ui.filters,
+    group_id: ui.group,
+    query: ui.query.trim(),
+  }))
+    if (v) params.set(k, v)
+  return '?' + params
+}
+
+export function createLibrary() {
+  const ui = reactive({
+    ownerKey: sessionStorage.getItem('owner') || '',
+    open: false,
+    writing: false,
+    error: '',
+    notice: '',
+    info: { items: [], groups: [], total: 0 },
+    settings: {},
+    panel: '',
+    checked: [],
+    versions: {},
+    filters: {},
+    query: '',
+    filter: 'all',
+    group: null,
+    page: 1,
+    size: 25,
+    sort: 'Newest',
+    topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
+    pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.size))),
+    show: null,
+  })
+  let channel
+  const api = (...args) => request(ui.ownerKey, ...args)
+  const { run, stop, cancel, sync } = useRequests(
+    ui,
+    api,
+    () => pageQuery(ui),
+    () => channel?.postMessage('changed'),
+  )
+  const refresh = () => run()
+  const change = (path, method, body) =>
+    run(async () => {
+      await api(path, method, body)
+      ui.notice = 'Changes saved'
+    })
+  function lock() {
+    stop()
+    sessionStorage.removeItem('owner')
+    location.reload()
+  }
+  function toggle(item, on) {
+    if (on) {
+      ui.versions[item.id] = item.edit_version
+    } else delete ui.versions[item.id]
+    ui.checked = Object.keys(ui.versions).map(Number)
+  }
+  function clearSelection() {
+    ui.checked = []
+    ui.versions = {}
+  }
+  Object.assign(ui, { api, run, refresh, change, lock, toggle, clearSelection })
+  let debounce
+  function reload() {
+    if (!ui.open || ui.writing) return
+    cancel()
+    clearTimeout(debounce)
+    debounce = setTimeout(() => {
+      if (ui.open && !ui.writing) run(null, 'browse')
+    }, 180)
+  }
+  watch(
+    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort],
+    () => {
+      ui.page = 1
+      reload()
+    },
+    { deep: true, flush: 'sync' },
+  )
+  watch(() => ui.page, reload, { flush: 'sync' })
+  onMounted(() => {
+    channel = new BroadcastChannel('yt-recs')
+    channel.onmessage = sync
+    if (ui.ownerKey) refresh()
+  })
+  onBeforeUnmount(() => {
+    stop()
+    clearTimeout(debounce)
+    channel?.close()
+  })
+  return ui
+}

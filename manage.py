@@ -2,15 +2,19 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import closing
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+
+from packaging.version import Version
 
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
 from library import DEFAULT_DB, Library, check_schema
@@ -29,34 +33,39 @@ def diagnostics(library):
         name, want = line.split("==")
         try:
             installed = version(name)
-            checks[name] = installed if installed == want else f"Expected {want}, found {installed}"
+            checks[name] = (
+                installed
+                if Version(installed) == Version(want)
+                else f"Expected {want}, found {installed}"
+            )
         except PackageNotFoundError:
             checks[name] = "Missing · install requirements.txt"
     checks["Vue"] = (
         "Installed"
-        if Path(__file__)
-        .with_name("node_modules")
-        .joinpath("vue/dist/vue.global.prod.js")
-        .is_file()
-        else "Missing · run npm ci --ignore-scripts"
+        if Path(__file__).with_name("dist").joinpath("index.html").is_file()
+        else "Missing · run npm ci --ignore-scripts && npm run build"
     )
     checks["Node"] = "Missing · install Node 22+"
     if shutil.which("node"):
-        node = subprocess.check_output(["node", "--version"], text=True, timeout=5).strip()
-        checks["Node"] = node if int(node.lstrip("v").split(".")[0]) >= 22 else "Expected Node 22+"
+        try:
+            node = subprocess.check_output(
+                ["node", "--version"], text=True, timeout=5, stderr=subprocess.PIPE
+            ).strip()
+            checks["Node"] = node if Version(node).major >= 22 else "Expected Node 22+"
+        except (OSError, subprocess.SubprocessError, ValueError):
+            checks["Node"] = "Expected a working Node 22+ executable. Check node --version."
     checks["Ports"] = f"Owner {OWNER_PORT}, MCP {MCP_PORT}, remote origin {REMOTE_PORT}"
     return checks
 
 
 def backup(library, target):
-    with target.open("xb"):
-        target.chmod(0o600)
-    with library.connect() as source:
-        dest = sqlite3.connect(target)
-        try:
+    # Publish only a complete copy. A hard link fails atomically if target exists.
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        staged = Path(folder) / "snapshot"
+        staged.touch(mode=0o600)
+        with library.connect() as source, closing(sqlite3.connect(staged)) as dest:
             source.backup(dest)
-        finally:
-            dest.close()
+        os.link(staged, target)
 
 
 def restore(library, path):
@@ -108,9 +117,10 @@ if __name__ == "__main__":
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor")
     commands.add_parser("backup").add_argument("file", type=Path)
-    restore_cmd = commands.add_parser("restore")
-    restore_cmd.add_argument("file", type=Path)
-    restore_cmd.add_argument("--replace", required=True, action="store_true")
+    for command in ("restore", "restore-archive"):
+        restore_cmd = commands.add_parser(command)
+        restore_cmd.add_argument("file", type=Path)
+        restore_cmd.add_argument("--replace", required=True, action="store_true")
     remote = commands.add_parser("tunnel")
     remote.add_argument("host")
     remote.add_argument("uuid")
@@ -132,4 +142,9 @@ if __name__ == "__main__":
     else:
         if DEFAULT_DB.exists():
             backup(Library(), Path(str(DEFAULT_DB) + f".before-restore-{time.time_ns()}.sqlite3"))
-        restore(Library(), args.file)
+        if args.command == "restore-archive":
+            from transfer import restore_file
+
+            print(json.dumps(restore_file(Library(), args.file)))
+        else:
+            restore(Library(), args.file)
