@@ -110,10 +110,8 @@ function drop(e) {
         <button
           v-for="(label, d) in ['Up', 'Down']"
           :key="label"
-          :disabled="!info.items[info.items.indexOf(item) + (d ? 1 : -1)]"
-          @click="
-            later(d ? 'after' : 'before', info.items[info.items.indexOf(item) + (d ? 1 : -1)].id)
-          "
+          :disabled="!ui.pageReady || ui.writing || !(d ? item.later_next : item.later_previous)"
+          @click="later(d ? 'down' : 'up')"
         >
           {{ label }}
         </button>

@@ -152,12 +152,14 @@ def criteria(filters, query):
             args.append(value)
     meta = "json_patch(metadata,corrections)"
     for mode in ("tags_all", "tags_any", "tags_none"):
+        from library import tag_name
+
         values = sorted(
-            {normalize_phrase(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
+            {tag_name(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
         )
         if not values:
             continue
-        if len(values) > 25 or any(len(t) > 60 for t in values):
+        if len(values) > 25:
             raise ValueError("Use up to 25 tags per filter.")
         match = (
             "SELECT count(*) FROM item_tags WHERE item_id=items.id AND tag_key IN ("

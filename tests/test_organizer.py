@@ -136,3 +136,52 @@ class OrganizerTests(LibraryCase):
             )
         self.assertEqual(self.call("get_channel_profile", creator="  lab ")["history"][0]["id"], 1)
         self.assertEqual(self.call("get_channel_profile", creator="Lab")["history"][0]["id"], 1)
+
+    def test_tag_merge_updates_saved_views_and_undo(self):
+        specs = [
+            {"tag": "Art"},
+            {"tags_all": "Art,Demo"},
+            {"tags_any": "Art,Arts"},
+            {"tags_none": "Art"},
+        ]
+        for i, spec in enumerate(specs, 1):
+            self.owner.post(
+                "/views", json={"name": f"View {i}", "kind": "smart", "spec": spec}
+            ).raise_for_status()
+        self.owner.post("/tags/merge", json={"old": "Art", "new": "Arts"}).raise_for_status()
+        expected = [
+            {"tag": "Arts"},
+            {"tags_all": "Arts,Demo"},
+            {"tags_any": "Arts"},
+            {"tags_none": "Arts"},
+        ]
+        for i, spec in enumerate(expected, 1):
+            self.assertEqual(self.owner.get(f"/views/{i}").json(), spec)
+        self.assertEqual(self.owner.get("/page?tag=Arts").json()["total"], 2)
+        self.revert().raise_for_status()
+        self.assertEqual(self.owner.get("/views/1").json(), {"tag": "Art"})
+        self.assertEqual(self.owner.get("/views/3").json(), {"tags_any": "Art,Arts"})
+        self.assertEqual(self.owner.get("/page?tag=Art").json()["total"], 2)
+
+    def test_queue_keyboard_move_across_pages(self):
+        self.owner.post(
+            "/items", json={"urls": [PAGE + str(i) for i in range(9)]}
+        ).raise_for_status()
+        for i in range(1, 12):
+            self.owner.post(f"/later/{i}", json={"action": "add"}).raise_for_status()
+        last = self.owner.get("/page?later=true&size=10").json()["items"][-1]
+        self.assertEqual(last["id"], 10)
+        self.assertTrue(last["later_next"])
+        self.owner.post("/later/10", json={"action": "down"}).raise_for_status()
+        first = self.owner.get("/page?later=true&size=10&page=2").json()["items"][0]
+        self.assertEqual(first["id"], 10)
+        self.assertTrue(first["later_previous"])
+        self.owner.post("/later/10", json={"action": "up"}).raise_for_status()
+        self.assertEqual(self.owner.get("/page?later=true&size=10").json()["items"][-1]["id"], 10)
+
+    def test_tag_combination_accepts_expanding_casefold(self):
+        tag = "Straße " + "x" * 53
+        self.owner.post("/items", json={"urls": [PAGE + "/fold"], "tags": [tag]}).raise_for_status()
+        for field in ("tags_all", "tags_any"):
+            self.assertEqual(self.owner.get("/page", params={field: tag}).json()["total"], 1)
+        self.assertEqual(self.owner.get("/page", params={"tags_none": tag}).json()["total"], 2)
