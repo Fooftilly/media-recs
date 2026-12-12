@@ -241,8 +241,9 @@ new links wait until the web server starts. Imports and ratings work offline.
   or change refresh and retry intervals. Disable automatic requests here
   to stop future scheduled lookups and browser thumbnails. A running
   request may finish. Explicit refreshes, playlist imports and transcript
-  requests still contact their sources. Thumbnails load from i.ytimg.com
-  in the browser when automatic retrieval is enabled.
+  requests still contact their sources. The owner server checks the saved setting
+  before each thumbnail request to i.ytimg.com, including requests from
+  idle tabs. It does not store the images.
 - Open **Metadata → Edit title and metadata** for persistent overrides.
   Remove a correction to resume using the fetched value. Use **Transcript**
   on a video to explicitly request available captions for a language code.
