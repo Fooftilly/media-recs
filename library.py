@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -76,6 +77,24 @@ def normalize(raw: str) -> tuple[str, str]:
 WATCH_PREFIX = "https://www.youtube.com/watch?v="
 
 
+def upsert_rule(db, rule: catalog.Rule):
+    value = rule.value
+    if rule.kind != "channel" and rule.preference != "exclude":
+        raise ValueError("Only channels support prefer and avoid.")
+    if rule.kind == "video" and not re.fullmatch(r"[a-zA-Z0-9_-]{11}", value):
+        value, kind = normalize(value)
+        if kind != "video":
+            raise ValueError("Enter a video link or ID.")
+    if rule.kind == "topic":
+        value = catalog.normalize_phrase(value)
+    db.execute(
+        """INSERT INTO rules(kind,rule_key,value,preference) VALUES(?,?,?,?)
+           ON CONFLICT(kind,rule_key) DO UPDATE SET
+           value=excluded.value, preference=excluded.preference""",
+        (rule.kind, catalog.rule_key(rule.kind, value), value, rule.preference),
+    )
+
+
 def link(key, kind):
     return WATCH_PREFIX + key if kind == "video" else key
 
@@ -108,8 +127,8 @@ def check_schema(db):
     try:
         db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
                       items.status, items.corrections, items.transcript, items.agent,
-                      runtime.epoch, credentials.digest, library_fts.content
-                      FROM items, runtime, credentials, library_fts LIMIT 0""")
+                      rules.rule_key, runtime.epoch, credentials.digest, library_fts.content
+                      FROM items, rules, runtime, credentials, library_fts LIMIT 0""")
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -171,13 +190,28 @@ def initialize(db):
 
 class Library:
     def __init__(self, path=DEFAULT_DB):
+        self._transaction = ContextVar("library_transaction", default=None)
         self.path = Path(path)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.connect() as db:
             initialize(db)
 
     @contextmanager
+    def transaction(self):
+        """Keep nested library operations on one connection until the caller exits."""
+        with self.connect() as db:
+            token = self._transaction.set(db)
+            try:
+                yield db
+            finally:
+                self._transaction.reset(token)
+
+    @contextmanager
     def connect(self):
+        current = self._transaction.get()
+        if current is not None:
+            yield current
+            return
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         try:
