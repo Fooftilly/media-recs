@@ -2,7 +2,7 @@
 
 from difflib import SequenceMatcher
 
-from fastapi import Query
+from fastapi import HTTPException, Query
 
 from browse import HEALTH, Browse, conditions
 from catalog import CHANNEL_IDENTITY, channel_field, compact
@@ -183,10 +183,13 @@ def routes(app, library):
     @app.get("/organize")
     def report(
         kind: str,
-        q: str = Query("", max_length=250),
+        q: str = "",
         offset: int = Query(0, ge=0, le=10000000),
         rare: bool = False,
     ):
+        # Free-text searches are bounded separately from exact keys returned by channels().
+        if kind != "creator" and len(q) > 250:
+            raise HTTPException(422, "Search at most 250 characters.")
         with library.transaction(write=False) as db:
             if kind == "tags":
                 return tags(db, q, offset, rare)

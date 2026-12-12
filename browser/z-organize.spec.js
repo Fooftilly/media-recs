@@ -261,3 +261,64 @@ test('portable replacement warns before sending the archive and respects cancell
   await submit(true)
   await expect.poll(() => requests).toBe(1)
 })
+
+test('Watch later cancels a drag during a write and restores controls afterwards', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const added = await request.post('/items', {
+    headers,
+    data: {
+      urls: ['https://example.org/busy-queue/1', 'https://example.org/busy-queue/2'],
+      rating: 'neutral',
+    },
+  })
+  const items = await added.json()
+  for (const { id } of items)
+    expect(
+      (await request.post('/later/' + id, { headers, data: { action: 'add' } })).ok(),
+    ).toBeTruthy()
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.getByRole('navigation', { name: 'Shortcuts' }).getByText('Watch later').click()
+  await page.getByLabel('Search', { exact: true }).fill('busy-queue')
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(2)
+  const first = cards.first(),
+    second = cards.last()
+  const toggle = first.locator('button[aria-label="Remove from watch later"]')
+  await expect(first).toHaveAttribute('draggable', 'true')
+  const drag = await page.evaluateHandle(() => new DataTransfer())
+  const gate = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  await page.route('**/items/*', async (route) => {
+    started.resolve()
+    await gate.promise
+    await route.continue()
+  })
+  const writes = []
+  page.on('request', (r) => {
+    if (r.url().includes('/later/')) writes.push(r.postDataJSON().action)
+  })
+  await first.dispatchEvent('dragstart', { dataTransfer: drag })
+  await first.getByRole('button', { name: 'Like', exact: true }).click()
+  await started.promise
+  try {
+    await expect(toggle).toBeDisabled()
+    await expect(first).toHaveAttribute('draggable', 'false')
+    await second.dispatchEvent('drop', { dataTransfer: drag })
+  } finally {
+    gate.resolve()
+  }
+  await expect(toggle).toBeEnabled()
+  await expect(first).toHaveAttribute('draggable', 'true')
+  await expect(page.getByRole('alert')).toContainText('Queue move cancelled')
+  expect(writes).toEqual([])
+  await second.dragTo(first)
+  await expect(first.locator('a.title')).toHaveAttribute('href', 'https://example.org/busy-queue/2')
+  await toggle.click()
+  await expect(cards).toHaveCount(1)
+  expect(writes).toEqual(['before', 'remove'])
+})

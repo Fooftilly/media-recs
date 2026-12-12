@@ -306,3 +306,29 @@ class OrganizerTests(LibraryCase):
                 self.assertEqual(after["total"], before["total"])
                 self.assertEqual((after["views"], after["later"]), ([], 0))
                 self.assertEqual(self.owner.get("/recycle").json(), [])
+
+    def test_long_creator_keys_round_trip_through_profiles_browse_and_views(self):
+        for field, value, expected in [
+            ("channel", "A" * 246, "name:" + "a" * 246),
+            ("channel", "ﬃ" * 5000, "name:" + "ffi" * 5000),
+            ("channel_id", "Q" * 5000, "id:" + "Q" * 5000),
+        ]:
+            with self.subTest(field=field, size=len(value)):
+                self.owner.put(
+                    "/items/1/details", json={"title": "Lab", "corrections": {field: value}}
+                ).raise_for_status()
+                [row] = self.owner.get("/organize?kind=channels").json()
+                key = row["creator"]
+                self.assertEqual(key, expected)
+                for path in ("/library", "/page"):
+                    page = self.owner.get(path, params={"creator": key})
+                    self.assertEqual(page.status_code, 200)
+                    self.assertEqual([i["id"] for i in page.json()["items"]], [1])
+                profile = self.owner.get("/organize", params={"kind": "creator", "q": key})
+                self.assertEqual(profile.status_code, 200)
+                self.assertEqual(profile.json(), self.call("get_channel_profile", creator=key))
+                self.assertEqual([i["id"] for i in profile.json()["history"]], [1])
+                self.owner.post(
+                    "/views",
+                    json={"kind": "smart", "name": str(len(key)), "spec": {"creator": key}},
+                ).raise_for_status()

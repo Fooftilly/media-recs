@@ -232,7 +232,7 @@ def build_mcp(library: Library):
     @server.tool()
     @audited(library)
     def get_channel_profile(
-        creator: Annotated[str, Field(min_length=1, max_length=250)],
+        creator: Annotated[str, Field(min_length=1)],
     ) -> dict[str, object]:
         """Channel history by exact channel name, ID or creator key."""
         with library.connect() as db:
