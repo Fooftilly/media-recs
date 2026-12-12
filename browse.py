@@ -67,11 +67,9 @@ def conditions(params, *, exact_channel=False):
     if params.health:
         tests.append(HEALTH[params.health])
     if params.creator:
-        from catalog import channel_field
+        from catalog import CHANNEL_IDENTITY
 
-        tests.append(
-            f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))=?"
-        )
+        tests.append(f"{CHANNEL_IDENTITY}=?")
         args.append(params.creator)
     if params.tag:
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")

@@ -5,11 +5,11 @@ from difflib import SequenceMatcher
 from fastapi import Query
 
 from browse import HEALTH, Browse, conditions
-from catalog import channel_field, compact
+from catalog import CHANNEL_IDENTITY, channel_field, compact
 from organizer import rows
 
 NAME = channel_field("channel")
-KEY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({NAME}))"
+KEY = CHANNEL_IDENTITY
 LABEL = "coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections),'$.title'),url,youtube_id)"
 
 
@@ -69,7 +69,7 @@ def channels(db, query="", offset=0, limit=30, *, exact=False):
         f"""SELECT {KEY} AS creator,coalesce(min({NAME}),{KEY}) AS name,
         count(*) links,count(rating) rated,count(*) FILTER(WHERE rating='like') liked,
         count(*) FILTER(WHERE source='agent') recommended
-        FROM items WHERE kind='video' AND ({NAME} IS NOT NULL OR {channel_field("channel_id")} IS NOT NULL)
+        FROM items WHERE {KEY}!='name:'
         GROUP BY {KEY} HAVING {match}
         ORDER BY links DESC, creator LIMIT ? OFFSET ?""",
         (*args, limit, offset),

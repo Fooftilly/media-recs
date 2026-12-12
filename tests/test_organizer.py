@@ -127,6 +127,27 @@ class OrganizerTests(LibraryCase):
         self.revert().raise_for_status()
         self.assertEqual(self.db.items(item_id=1)[0]["groups"], [1])
 
+    def test_channel_counts_profile_and_browse_include_attributed_pages(self):
+        self.owner.patch("/items/1", json={"rating": "dislike"}).raise_for_status()
+        self.owner.put(
+            "/items/2/details", json={"title": "Article", "corrections": {"channel": "Lab"}}
+        ).raise_for_status()
+
+        def check_channel(ids, ratings):
+            [row] = self.owner.get("/organize?kind=channels").json()
+            self.assertEqual(row["creator"], "name:lab")
+            self.assertEqual((row["links"], row["rated"], row["liked"]), (len(ids), len(ids), 1))
+            profile = self.call("get_channel_profile", creator="lab")
+            self.assertEqual(profile["ratings"], ratings)
+            self.assertEqual([item["id"] for item in profile["history"]], ids)
+            self.assertEqual(self.call("get_channel_profile", creator=row["creator"]), profile)
+            page = self.owner.get("/page", params={"creator": row["creator"]}).json()
+            self.assertEqual([item["id"] for item in page["items"]], ids)
+
+        check_channel([2, 1], {"like": 1, "dislike": 1})
+        self.owner.delete("/items/1").raise_for_status()
+        check_channel([2], {"like": 1})
+
     def test_exact_profile_is_not_lost_in_substring_results(self):
         with self.db.connect() as db:
             db.executemany(

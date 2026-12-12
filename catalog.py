@@ -237,6 +237,9 @@ def channel_field(field: Literal["channel", "channel_id"]):
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
 
 
+CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
+
+
 def rule_key(kind, value):
     value = value.strip()
     if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):

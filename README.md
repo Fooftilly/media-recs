@@ -623,7 +623,8 @@ regular group changes membership directly. Use the clock on a card to queue it.
 In Watch later, drag a card before another or use Up and Down.
 
 Open Organize for health checks, tag cleanup, channel histories and the recycle
-bin. Similar names and duplicate titles are suggestions. Review them first.
+bin. Channel counts and histories include both videos and pages with a
+channel ID or name. Similar names and duplicate titles are suggestions. Review them first.
 Undo retains up to 50 recent operations, including deleted links and groups,
 bulk changes and global tag changes. Undo conflicting changes newest first.
 Forget permanently removes an undo record. Full SQLite backups include this

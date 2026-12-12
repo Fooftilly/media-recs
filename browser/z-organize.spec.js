@@ -1,5 +1,35 @@
 import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
+
+test('browse a channel shared by a video and a page', async ({ page, request }) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  for (const [url, title, rating] of [
+    ['https://youtu.be/0mixedlab01', 'Lab video', 'like'],
+    ['https://example.org/mixed-lab', 'Lab article', 'dislike'],
+  ]) {
+    const added = await request.post('/items', { headers, data: { urls: [url], title, rating } })
+    expect(added.ok()).toBeTruthy()
+    const [{ id }] = await added.json()
+    const edited = await request.put('/items/' + id + '/details', {
+      headers,
+      data: { title, corrections: { channel: 'Mixed Lab' } },
+    })
+    expect(edited.ok()).toBeTruthy()
+  }
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Organize').click()
+  await button('Channels').click()
+  await expect(page.getByText('name:mixed lab · 2 links · 1 liked of 2 rated')).toBeVisible()
+  await button('Mixed Lab').click()
+  await expect(page.getByText('Lab article · dislike')).toBeVisible()
+  await expect(page.getByText('Lab video · like')).toBeVisible()
+  await button('Browse channel').click()
+  await expect(page.locator('article a.title')).toHaveText(['Lab article', 'Lab video'])
+})
+
 test('save a dynamic group and recover a queued link', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer test-owner' }
   const add = async (id) =>
