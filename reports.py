@@ -2,7 +2,7 @@
 
 from difflib import SequenceMatcher
 
-from fastapi import Query
+from fastapi import HTTPException, Query
 
 from browse import HEALTH, Browse, conditions
 from catalog import CHANNEL_IDENTITY, channel_field, compact
@@ -62,14 +62,15 @@ def channels(db, query="", offset=0, limit=30, *, exact=False):
         match = f"max(channel_key({NAME})=channel_key(?)) OR {KEY}='id:'||?"
         args = (query.strip(), query.strip())
     else:
-        match = f"instr(fold(coalesce(min({NAME}),'')),?) OR instr(fold({KEY}),?)"
+        # Match any recorded name in the group without filtering links out of its totals.
+        match = f"max(instr(fold({NAME}),?)) OR instr(fold({KEY}),?)"
         args = (query.casefold(), query.casefold())
     return rows(
         db,
         f"""SELECT {KEY} AS creator,coalesce(min({NAME}),{KEY}) AS name,
         count(*) links,count(rating) rated,count(*) FILTER(WHERE rating='like') liked,
         count(*) FILTER(WHERE source='agent') recommended
-        FROM items WHERE kind='video' AND ({NAME} IS NOT NULL OR {channel_field("channel_id")} IS NOT NULL)
+        FROM items WHERE {KEY}!='name:'
         GROUP BY {KEY} HAVING {match}
         ORDER BY links DESC, creator LIMIT ? OFFSET ?""",
         (*args, limit, offset),
@@ -182,10 +183,13 @@ def routes(app, library):
     @app.get("/organize")
     def report(
         kind: str,
-        q: str = Query("", max_length=250),
+        q: str = "",
         offset: int = Query(0, ge=0, le=10000000),
         rare: bool = False,
     ):
+        # Free-text searches are bounded separately from exact keys returned by channels().
+        if kind != "creator" and len(q) > 250:
+            raise HTTPException(422, "Search at most 250 characters.")
         with library.transaction(write=False) as db:
             if kind == "tags":
                 return tags(db, q, offset, rare)
