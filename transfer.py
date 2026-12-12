@@ -5,6 +5,7 @@ import io
 import json
 import re
 import sys
+from datetime import datetime
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -51,7 +52,7 @@ class Record(BaseModel):
     refreshed_at: int | None = None
     last_attempt: int | None = None
     metadata_status: Literal["queued", "failed", "ready", "unavailable"] = "queued"
-    next_refresh: int = 0
+    next_refresh: int = Field(default=0, ge=-1)
     failure: str | None = None
     tag_sources: dict[str, Literal["agent", "owner"]] = {}
 
@@ -211,7 +212,18 @@ def apply_archive(library, body):
                 raise ValueError("A liked-video file must contain only YouTube links.")
             validate_fields(record.metadata)
             validate_fields(record.corrections)
-            record.next_refresh = max(0, record.next_refresh)
+            # Only an explicit restore can resume manual external requests.
+            if record.next_refresh == -1:
+                if record.metadata_status != "queued":
+                    raise ValueError("A manual refresh must be queued.")
+                if body.mode != "restore":
+                    record.next_refresh = 0
+            if record.created is not None:
+                stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
+                if stamp.isoformat(sep=" ") != record.created:
+                    raise ValueError(
+                        "Expected a UTC creation timestamp in YYYY-MM-DD HH:MM:SS format."
+                    )
             args = record.model_dump(exclude={"url", "tags", "groups", "tag_sources"})
             args.update(
                 kind=kind,
