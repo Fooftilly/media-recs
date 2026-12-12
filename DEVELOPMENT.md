@@ -58,7 +58,12 @@ playback and return it on resume and every successful write. Every
 position, including zero, must match the autoincrement item ID and current
 revision inside the write transaction. Resume registers an initial zero
 position if absent. Recycle undo advances the restored playback revision.
-Portable replacement allocates new item IDs. Bind result card labels to the
+Portable replacement allocates new item IDs. Automatic completion must use
+the original item ID and playback revision, including the revision returned
+by a successful reset. Stop on a stale reset. The watched grant allows
+watch_target to register a baseline and return only that ID and revision.
+Validate both inside the complete transaction. Reserve the direct watched
+action for the manual button. Bind result card labels to the
 current pairing without exposing the key in the document.
 Keep automatic opt-ins and the offline queue ID together under a fresh
 pairing ID. Recheck the pairing and settings revision after confirmation.
