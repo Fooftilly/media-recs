@@ -1,4 +1,5 @@
 """One local library. All writes use short SQLite transactions."""
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -34,23 +35,89 @@ def normalize(raw: str) -> tuple[str, str]:
     if parsed.username or parsed.password:
         raise ValueError("Remove login information from the URL.")
     host = parsed.host.rstrip(".")
-    parts = urlsplit(str(parsed))
-    path = parts.path.strip("/").split("/")
-    if host in {"youtu.be", "www.youtu.be"}:
-        video = path[0]
-    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
-                  "www.youtube-nocookie.com", "youtube-nocookie.com"}:
-        if path[0] == "watch":
-            video = parse_qs(parts.query).get("v", [""])[0]
-        elif len(path) == 2 and path[0] in {"shorts", "embed", "live", "v"}:
-            video = path[1]
-        else:
-            raise ValueError("Use a direct YouTube video link.")
-    else:
+    short = host in {"youtu.be", "www.youtu.be"}
+    if not short and host not in {
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+        "www.youtube-nocookie.com", "youtube-nocookie.com",
+    }:
         return str(parsed), "page"
+    # Check the original path before URL normalization can collapse segments.
+    parts = urlsplit(raw)
+    if not parts.netloc or parsed.port != (443 if parsed.scheme == "https" else 80):
+        raise ValueError("Use the standard YouTube port.")
+    path = parts.path.removesuffix("/")
+    if short:
+        video = path.removeprefix("/")
+    elif path == "/watch":
+        ids = parse_qs(parts.query, keep_blank_values=True).get("v", [])
+        video = ids[0] if len(ids) == 1 else ""
+    elif match := re.fullmatch(r"/(?:shorts|embed|live|v)/([^/]+)", path):
+        video = match[1]
+    else:
+        raise ValueError("Use a direct YouTube video link.")
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
         raise ValueError("Invalid YouTube video ID.")
-    return "https://www.youtube.com/watch?v=" + video, "video"
+    return video, "video"
+
+
+WATCH_PREFIX = "https://www.youtube.com/watch?v="
+
+
+def link(key, kind):
+    return WATCH_PREFIX + key if kind == "video" else key
+
+
+def initialize(db):
+    # Rebuild the original URL-only table atomically, retaining membership IDs.
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("BEGIN IMMEDIATE")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
+    if "youtube_id" in columns:
+        return
+    db.execute("""CREATE TABLE IF NOT EXISTS topics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE COLLATE NOCASE NOT NULL
+    )""")
+    db.execute("""CREATE TABLE new_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        youtube_id TEXT UNIQUE,
+        url TEXT UNIQUE,
+        kind TEXT NOT NULL CHECK(kind IN ('video','page')),
+        title TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
+        rating TEXT CHECK(rating IN ('like','neutral','dislike')),
+        created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        metadata TEXT NOT NULL DEFAULT '{}',
+        metadata_status TEXT NOT NULL DEFAULT 'queued',
+        last_attempt INTEGER,
+        refreshed_at INTEGER,
+        next_refresh INTEGER NOT NULL DEFAULT 0,
+        CHECK((kind='video' AND youtube_id IS NOT NULL AND length(youtube_id)=11 AND url IS NULL)
+           OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL))
+    )""")
+    if columns:
+        for row in db.execute("SELECT * FROM items"):
+            key, kind = normalize(row["url"])
+            if kind != row["kind"]:
+                raise ValueError("Could not migrate link type.")
+            db.execute("""INSERT INTO new_items
+                (id,youtube_id,url,kind,title,reason,source,rating,created)
+                VALUES (?,?,?,?,?,?,?,?,?)""",
+                (row["id"], key if kind == "video" else None, key if kind == "page" else None,
+                 kind, row["title"], row["reason"], row["source"], row["rating"], row["created"]))
+        db.execute("""UPDATE sqlite_sequence SET seq=MAX(seq,
+            (SELECT seq FROM sqlite_sequence WHERE name='items')) WHERE name='new_items'""")
+        db.execute("DROP TABLE items")
+    db.execute("ALTER TABLE new_items RENAME TO items")
+    db.execute("CREATE INDEX refresh_order ON items(next_refresh)")
+    db.execute("""CREATE TABLE IF NOT EXISTS memberships (
+        item_id INTEGER REFERENCES items ON DELETE CASCADE,
+        group_id INTEGER REFERENCES topics ON DELETE CASCADE,
+        PRIMARY KEY(item_id,group_id)
+    )""")
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("Migration found invalid topic memberships.")
 
 
 class Library:
@@ -58,27 +125,7 @@ class Library:
         self.path = Path(path)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS topics (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT UNIQUE COLLATE NOCASE NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS items (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    url TEXT UNIQUE NOT NULL,
-                    kind TEXT NOT NULL CHECK(kind IN ('video','page')),
-                    title TEXT NOT NULL,
-                    reason TEXT NOT NULL,
-                    source TEXT NOT NULL CHECK(source IN ('owner','agent')),
-                    rating TEXT CHECK(rating IN ('like','neutral','dislike')),
-                    created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                CREATE TABLE IF NOT EXISTS memberships (
-                    item_id INTEGER REFERENCES items ON DELETE CASCADE,
-                    group_id INTEGER REFERENCES topics ON DELETE CASCADE,
-                    PRIMARY KEY(item_id,group_id)
-                );
-            """)
+            initialize(db)
 
     @contextmanager
     def connect(self):
@@ -120,23 +167,24 @@ class Library:
                 raise ValueError("Unknown group.")
             for index, (raw, title, reason) in enumerate(entries, 1):
                 try:
-                    url, kind = normalize(raw)
+                    key, kind = normalize(raw)
                 except ValueError as exc:
                     raise ValueError(f"Link {index}: {exc}") from None
                 if source == "agent" and (kind != "video" or rating is not None):
                     raise ValueError("Agents can only recommend unrated YouTube videos.")
-                result = db.execute("""
-                    INSERT INTO items(url,kind,title,reason,source,rating)
-                    VALUES (?,?,?,?,?,?) ON CONFLICT(url) DO NOTHING
-                """, (url, kind, title, reason, source, rating))
+                column = "youtube_id" if kind == "video" else "url"
+                result = db.execute(f"""
+                    INSERT INTO items({column},kind,title,reason,source,rating)
+                    VALUES (?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                """, (key, kind, title, reason, source, rating))
                 added = bool(result.rowcount)
-                item_id = db.execute("SELECT id FROM items WHERE url=?", (url,)).fetchone()[0]
+                item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
                 if not added and source == "owner":
                     db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
                 if group_id is not None and (added or source == "owner"):
                     db.execute("INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
                                (item_id, group_id))
-                results.append({"id": item_id, "url": url, "inserted": added})
+                results.append({"id": item_id, "url": link(key, kind), "inserted": added})
         return results
 
     def items(self, *, sample=None, group_id=None, url=None):
@@ -145,8 +193,9 @@ class Library:
             conditions.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
             args.append(group_id)
         if url is not None:
-            conditions.append("url=?")
-            args.append(normalize(url)[0])
+            key, kind = normalize(url)
+            conditions.append("youtube_id=?" if kind == "video" else "url=?")
+            args.append(key)
         if sample is not None:
             conditions.append("rating IS NOT NULL")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
@@ -163,6 +212,10 @@ class Library:
             rows = [dict(row) for row in db.execute(query, args)]
             for row in rows:
                 row.pop("ordinal", None)
+                row.pop("next_refresh")
+                row["metadata"] = json.loads(row["metadata"])
+                if row["youtube_id"]:
+                    row["url"] = link(row["youtube_id"], "video")
                 row["groups"] = [r[0] for r in db.execute(
                     "SELECT group_id FROM memberships WHERE item_id=?", (row["id"],))]
             return rows
