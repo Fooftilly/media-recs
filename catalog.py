@@ -47,7 +47,9 @@ class Rule(BaseModel):
 
 
 def ensure_history_index(db):
-    db.execute("CREATE INDEX IF NOT EXISTS mcp_history ON history(id) WHERE operation != 'save_video'")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS mcp_history ON history(id) WHERE operation != 'save_video'"
+    )
 
 
 def install(db):

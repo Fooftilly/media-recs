@@ -222,6 +222,29 @@ class GuardTests(unittest.TestCase):
                 finally:
                     moved.rename(path)
 
+    def test_directory_loss_before_and_after_preflight_stops_update(self):
+        incoming = Path("schema.version").read_text()
+        for after in (False, True):
+            with self.subTest(after=after), patch.dict(os.environ):
+                path = self.folder / str(after) / "library.sqlite3"
+                Library(path)
+                args = Namespace(
+                    database=path, remember=True, chatgpt=False, offline=False, keep_backups=None
+                )
+                selection, _, _ = guard.preferences(args)
+                self.assertTrue(selection.must_exist)
+                preflight = [sys.executable, "launch_guard.py", "1", incoming]
+                if after:
+                    subprocess.run(preflight, check=True, capture_output=True, timeout=15)
+                path.parent.rename(self.folder / f"detached-{after}")
+                command = [sys.executable, "manage.py", "doctor"] if after else preflight
+                result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Saved library missing", result.stderr)
+                with self.assertRaisesRegex(SystemExit, "missing"):
+                    guard.preferences(args)
+                self.assertFalse(path.parent.exists())
+
     def test_existing_library_receives_history_index(self):
         with Library(self.path).connect() as db:
             db.execute("DROP INDEX mcp_history")
@@ -235,9 +258,13 @@ class GuardTests(unittest.TestCase):
             )
         for _ in range(2):
             with Library(self.path).connect() as db:
-                query = "SELECT * FROM history WHERE operation != 'save_video' ORDER BY id DESC LIMIT 1"
+                query = (
+                    "SELECT * FROM history WHERE operation != 'save_video' ORDER BY id DESC LIMIT 1"
+                )
                 self.assertEqual(db.execute(query).fetchone()["operation"], "lookup")
-                self.assertIn("mcp_history", db.execute("EXPLAIN QUERY PLAN " + query).fetchone()[3])
+                self.assertIn(
+                    "mcp_history", db.execute("EXPLAIN QUERY PLAN " + query).fetchone()[3]
+                )
                 self.assertEqual(db.execute("SELECT count(*) FROM history").fetchone()[0], 4)
 
     def test_loss_between_selection_and_file_preparation(self):

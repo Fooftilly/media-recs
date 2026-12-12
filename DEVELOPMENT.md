@@ -79,7 +79,7 @@ worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
 After the first shutdown signal, ignore repeated interrupts during cleanup.
 The tunnel uses explicit flags in the checkout root and starts only
-`agents.py`. Pass the selected path to every child. Use `YT_RECS_DB` for an
+`agents.py`. Pass the selected path to every child. Use `YT_RECS_DB` for a
 new explicit or default path during setup. Use `_YT_RECS_SAVED_DB` for a remembered
 or already existing path and for every path after diagnostics. These paths must already exist,
 including on launcher restart and tunnel retry. Never recreate their directories
@@ -119,8 +119,8 @@ schema, SQLite integrity and foreign keys in a consistent private snapshot.
 Checkouts that share a library lock its backup directory from snapshot
 creation through verification, publication and pruning. Keep this lock
 separate from the checkout lock and from the preferences directory lock.
-The compatible history index is ensured during initialization of both new and
-existing current-format libraries; the read-only schema check does not create it.
+Initialize the history index on new and existing current-format libraries.
+Keep the schema check read-only.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
 keys. Development databases have no migration path. Keep existing files
