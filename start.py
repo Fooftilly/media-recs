@@ -343,6 +343,7 @@ def main():
 
         def preflight(target, git):
             if selection.must_exist or database.exists() or database.is_symlink():
+                require_existing(database)
                 if not Path(PYTHON).is_file():
                     prepare_python(lock)
                 run(

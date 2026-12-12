@@ -130,7 +130,7 @@ class GuardTests(unittest.TestCase):
             database=self.path, remember=True, chatgpt=False, offline=False, keep_backups=None
         )
         guard.preferences(args)[2]()
-        os.environ.pop("YT_RECS_DB")
+        os.environ.pop("_YT_RECS_SAVED_DB")
 
     def test_retention_save_preserves_another_launchers_newer_selection(self):
         self.remember_library()
@@ -195,6 +195,50 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Saved library missing"):
             Library()
         self.assertFalse(new.parent.exists())
+
+    def test_existing_explicit_and_default_paths_survive_reexec(self):
+        for explicit in (True, False):
+            with self.subTest(explicit=explicit), patch.dict(os.environ):
+                path = self.path if explicit else self.folder / ".yt-recs/library.sqlite3"
+                Library(path)
+                args = Namespace(
+                    database=path if explicit else None,
+                    remember=False,
+                    chatgpt=False,
+                    offline=False,
+                    keep_backups=None,
+                )
+                selection, _, _ = guard.preferences(args)
+                self.assertTrue(selection.must_exist)
+                self.assertEqual(os.environ["_YT_RECS_SAVED_DB"], str(path))
+                moved = path.with_suffix(".moved")
+                path.rename(moved)
+                try:
+                    with self.assertRaisesRegex(SystemExit, "missing"):
+                        guard.preferences(args)
+                    with self.assertRaisesRegex(SystemExit, "missing"):
+                        Library()
+                    self.assertFalse(path.exists())
+                finally:
+                    moved.rename(path)
+
+    def test_existing_library_receives_history_index(self):
+        with Library(self.path).connect() as db:
+            db.execute("DROP INDEX mcp_history")
+            db.executemany(
+                "INSERT INTO history(operation) VALUES(?)",
+                [("list_groups",), ("save_video",), ("lookup",), ("save_video",)],
+            )
+            library.check_schema(db)
+            self.assertIsNone(
+                db.execute("SELECT 1 FROM sqlite_schema WHERE name='mcp_history'").fetchone()
+            )
+        for _ in range(2):
+            with Library(self.path).connect() as db:
+                query = "SELECT * FROM history WHERE operation != 'save_video' ORDER BY id DESC LIMIT 1"
+                self.assertEqual(db.execute(query).fetchone()["operation"], "lookup")
+                self.assertIn("mcp_history", db.execute("EXPLAIN QUERY PLAN " + query).fetchone()[3])
+                self.assertEqual(db.execute("SELECT count(*) FROM history").fetchone()[0], 4)
 
     def test_loss_between_selection_and_file_preparation(self):
         self.remember_library()
@@ -274,6 +318,7 @@ class GuardTests(unittest.TestCase):
         guard.preferences(args)[2]()
         for missing in (False, True):
             os.environ.pop("YT_RECS_DB", None)
+            os.environ.pop("_YT_RECS_SAVED_DB", None)
             args.database = args.chatgpt = args.keep_backups = None
             if missing:
                 self.path.unlink()

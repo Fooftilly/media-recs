@@ -44,24 +44,36 @@ def read_preferences(config):
 
 
 def selected_database(database=None, saved=None) -> DatabaseSelection:
+    pinned = os.getenv("_YT_RECS_SAVED_DB")
     override = database or os.getenv("YT_RECS_DB")
     if override:
-        return DatabaseSelection(Path(override).expanduser().absolute(), False)
+        path = Path(override).expanduser().absolute()
+        # An explicit argument survives self-reexec. It must not override
+        # the existing-file requirement for the same selected path.
+        if pinned and path == Path(pinned):
+            return existing_selection(path)
+        return DatabaseSelection(path, path.exists() or path.is_symlink())
     # Pin the launcher's selection across re-exec and tunnel retries, even if
     # another launcher changes the preferences while this one is running.
-    remembered = os.getenv("_YT_RECS_SAVED_DB")
+    remembered = pinned
     if not remembered:
         if saved is None:
             config = Path.home() / ".config/yt-recs/launcher.json"
             saved = read_preferences(config)
         remembered = saved.get("database")
     path = Path(remembered or "~/.yt-recs/library.sqlite3").expanduser().absolute()
-    if remembered and not path.is_file():
+    if remembered:
+        return existing_selection(path)
+    return DatabaseSelection(path, path.exists() or path.is_symlink())
+
+
+def existing_selection(path):
+    if not path.is_file():
         raise SystemExit(
             f"Saved library missing at {path}. Check the mount, set YT_RECS_DB "
             "or use ./start.py --database PATH."
         )
-    return DatabaseSelection(path, bool(remembered))
+    return DatabaseSelection(path, True)
 
 
 def require_existing(path):

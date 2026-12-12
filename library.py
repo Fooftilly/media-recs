@@ -183,6 +183,7 @@ def initialize(db):
     db.execute("BEGIN IMMEDIATE")
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
         check_schema(db)
+        catalog.ensure_history_index(db)
         return
     db.execute("""CREATE TABLE topics (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
