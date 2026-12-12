@@ -45,7 +45,7 @@ export function useEditor(ui, dialog) {
     }
     if (mode === 'rename') form.name = item.name
     form.rating = 'like'
-    form.target = ui.group
+    form.target = ui.topic?.id ?? null
     nextTick(() => {
       if (!dialog.value) return
       dialog.value.showModal()
@@ -95,7 +95,7 @@ export function useEditor(ui, dialog) {
         const added = result.filter((r) => r.inserted).length
         ui.notice = added + ' added · ' + (result.length - added) + ' already saved'
         ui.page = 1
-        ui.group = form.target
+        if (form.target !== null || ui.group !== 'ungrouped') ui.group = form.target
         ui.filter = 'all'
         ui.query = ''
       } else if (form.mode === 'comment') {

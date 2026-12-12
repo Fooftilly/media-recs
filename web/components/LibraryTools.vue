@@ -61,7 +61,10 @@ function importFile() {
 function importPlaylist() {
   ui.run(async () => {
     ui.notice = 'Reading playlist…'
-    const result = await ui.api('/playlist', 'POST', { url: playlist.value, group_id: ui.group })
+    const result = await ui.api('/playlist', 'POST', {
+      url: playlist.value,
+      group_id: ui.topic?.id ?? null,
+    })
     ui.notice = result.filter((i) => i.inserted).length + ' added from playlist'
     playlist.value = ''
   })

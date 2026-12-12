@@ -71,6 +71,7 @@ export function createLibrary() {
     ownerKey: sessionStorage.getItem('owner') || '',
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
+    topicLabel: computed(() => (ui.group === 'ungrouped' ? 'Ungrouped' : ui.topic?.name)),
     batchSize: computed(() => (ui.browsing === 'scroll' ? 24 : ui.size)),
     pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.batchSize))),
     show: null,

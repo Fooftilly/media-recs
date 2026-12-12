@@ -100,7 +100,7 @@ function deleteGroup() {
       <div class="heading">
         <h1>
           {{ libraryTabs.find((t) => t.id === filter).name
-          }}<span v-if="topic"> / {{ topic.name }}</span>
+          }}<span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
         </h1>
         <button
           class="filters"

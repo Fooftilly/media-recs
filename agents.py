@@ -7,7 +7,7 @@ from pydantic import Field
 
 import insights
 from access import audited, identity
-from catalog import Filters, compact, rules
+from catalog import Filters, GroupScope, compact, rules
 from library import Group, Library, Recommendation, link, normalize
 from taste import profile_state
 
@@ -46,7 +46,7 @@ def build_mcp(library: Library):
     @audited(library)
     def get_recommendation_context(
         query: Annotated[str, Field(max_length=500)] = "",
-        group_id: int | None = None,
+        group_id: GroupScope = None,
         tag: str | None = None,
         limit: Annotated[int, Field(ge=1, le=25)] = 12,
     ) -> dict[str, object]:
@@ -145,7 +145,7 @@ def build_mcp(library: Library):
     @audited(library)
     def sample_preferences(
         limit: Annotated[int, Field(ge=1, le=50)] = 12,
-        group_id: int | None = None,
+        group_id: GroupScope = None,
         tag: str | None = None,
         filters: Filters | None = None,
     ) -> list[dict]:

@@ -4,12 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from catalog import Filters, channel_field, criteria
-from library import tag_name
+from catalog import Filters, GroupScope, channel_field, criteria
+from library import group_scope, tag_name
 
 
 class Report(BaseModel):
-    group_id: int | None = None
+    group_id: GroupScope = None
     channel: str | None = Field(default=None, max_length=200)
     tag: str | None = Field(default=None, max_length=60)
     days: int | None = Field(default=None, ge=1, le=3650)
@@ -44,9 +44,9 @@ def outcomes(row):
 def recommendation_stats(db, report):
     tests, args = criteria(Filters(channel=report.channel), None)
     tests.extend(["items.source='agent'", "kind='video'"])
-    if report.group_id is not None:
-        tests.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
-        args.append(report.group_id)
+    scope, values = group_scope(report.group_id)
+    tests.extend(scope)
+    args.extend(values)
     if report.tag is not None:
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
         args.append(tag_name(report.tag).casefold())
