@@ -46,6 +46,12 @@ class Rule(BaseModel):
     preference: Literal["exclude", "prefer", "avoid"] = "exclude"
 
 
+def ensure_history_index(db):
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS mcp_history ON history(id) WHERE operation != 'save_video'"
+    )
+
+
 def install(db):
     db.execute("""CREATE TABLE taste(
         id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, revision INTEGER NOT NULL)""")
@@ -63,6 +69,7 @@ def install(db):
     db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    ensure_history_index(db)
     db.execute("""CREATE TABLE runtime(
         id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
         metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,

@@ -37,7 +37,7 @@ def checkout_lock():
 
 
 @contextmanager
-def process(lock, *args, capture=False, env=None):
+def process(lock, *args, capture=False, env=None, cleanup_group=False):
     # Keep the lock even if the supervisor dies. Isolate each command so a
     # cancelled npm build also stops the shell and Vite processes it started.
     with subprocess.Popen(
@@ -50,16 +50,22 @@ def process(lock, *args, capture=False, env=None):
     ) as child:
         try:
             yield child
+            if cleanup_group or child.poll() is None:
+                stop_process(child)
         except BaseException:
-            with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGTERM)
-            with suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=2)
-            # A wrapper may have exited while its children are still running.
-            with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
+            stop_process(child)
             raise
+
+
+def stop_process(child):
+    with suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGTERM)
+    with suppress(subprocess.TimeoutExpired):
+        child.wait(timeout=2)
+    # A wrapper may have exited while its children are still running.
+    with suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGKILL)
+    child.wait()
 
 
 def run(lock, *args, capture=False, timeout=None, env=None):
@@ -71,7 +77,7 @@ def run(lock, *args, capture=False, timeout=None, env=None):
             return output.strip()
 
 
-def check_source(lock, update):
+def check_source(lock, update, preflight=None):
     def git(*args):
         return run(lock, "git", *args, capture=True)
 
@@ -112,6 +118,8 @@ def check_source(lock, update):
     elif ahead:
         sys.exit("Local commits found. Resolve the differences with origin/main before updating.")
     else:
+        if preflight:
+            preflight(target, git)
         launcher = Path("start.py").read_bytes()
         run(lock, "git", "merge", "--ff-only", target)
         if Path("start.py").read_bytes() != launcher:
@@ -185,35 +193,104 @@ def owner_service(lock):
                 owner.wait()
 
 
-def chatgpt(lock, prepare):
+def chatgpt(lock, prepare, change=False):
     import chatgpt_setup
 
-    cmd, env = chatgpt_setup.configure(lock, run, prepare)
+    cmd, env = chatgpt_setup.configure(lock, run, prepare, change)
     if prepare:
         return
     print("Starting the owner UI and private tunnel. Waiting for the first OpenAI poll…")
+    from launch_guard import write_json
+
     with tempfile.TemporaryDirectory() as folder:
         url = Path(folder) / "health.url"
-        with (
-            owner_service(lock) as owner,
-            process(lock, *cmd, "--health.url-file", url, env=env) as tunnel,
-        ):
-            verified = False
-            report_at = time.monotonic() + 60
-            while True:
-                for name, child in (("Owner UI", owner), ("Tunnel", tunnel)):
-                    if child.poll() is not None:
-                        sys.exit(f"{name} exited with status {child.returncode}. Stopping both.")
-                if not verified:
-                    if chatgpt_setup.connected(url):
-                        chatgpt_setup.instructions()
-                        verified = True
-                    elif time.monotonic() >= report_at:
+        monitor = Path(folder) / "status.json"
+        os.environ["YT_RECS_STATUS"] = str(monitor)
+        state = {"attempts": 0}
+        publication_failed = False
+
+        def report(label, error=None):
+            nonlocal publication_failed
+            if error:
+                state["error"] = error
+                state["error_at"] = int(time.time())
+                print(error, flush=True)
+            state.update(state=label, checked=int(time.time()))
+            # The optional dashboard must never decide either child's lifetime.
+            try:
+                write_json(monitor, state)
+            except OSError as exc:
+                if not publication_failed:
+                    with suppress(OSError):
                         print(
-                            "No successful poll yet. Check the tunnel ID, key, access and network."
+                            f"Cannot write tunnel status ({exc.strerror}). Retrying.",
+                            file=sys.stderr,
                         )
-                        report_at = time.monotonic() + 60
-                time.sleep(0.5)
+                publication_failed = True
+            else:
+                publication_failed = False
+
+        def wait(owner, seconds, tunnel=None):
+            until = time.monotonic() + seconds
+            while True:
+                if owner.poll() is not None:
+                    sys.exit(f"Owner UI exited with status {owner.returncode}. Stopping tunnel.")
+                # Notice a dead tunnel on the same cadence as owner exit.
+                # Only live clients need to wait for the next health probe.
+                if tunnel is not None and tunnel.poll() is not None:
+                    return
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return
+                time.sleep(min(0.4, remaining))
+
+        report("Starting")
+        with owner_service(lock) as owner:
+            delay = 1
+            announced = False
+            while True:
+                url.unlink(missing_ok=True)
+                state["attempts"] += 1
+                report("Connecting")
+                try:
+                    with process(
+                        lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
+                    ) as tunnel:
+                        watchdog = chatgpt_setup.PollWatchdog()
+                        while tunnel.poll() is None:
+                            try:
+                                health = chatgpt_setup.poll_health(url)
+                            except chatgpt_setup.Rejected as exc:
+                                report("Access rejected", str(exc))
+                                break
+                            if watchdog.update(health):
+                                if not announced:
+                                    chatgpt_setup.instructions()
+                                    announced = True
+                                state["last_success"] = int(health.last_success)
+                                report("Connected")
+                                delay = 1
+                            else:
+                                if time.monotonic() >= watchdog.restart_at:
+                                    report(
+                                        "Retrying", "OpenAI polling stalled. Restarting the tunnel."
+                                    )
+                                    break
+                                if state["state"] == "Connected":
+                                    report("Interrupted", "Tunnel health check failed.")
+                                else:
+                                    report(state["state"])
+                            wait(owner, 2, tunnel)
+                        else:
+                            report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
+                except OSError as exc:
+                    report("Retrying", f"Tunnel could not start ({exc.strerror}).")
+                if state["state"] == "Access rejected":
+                    while True:
+                        report("Access rejected")
+                        wait(owner, 10)
+                wait(owner, delay)
+                delay = min(delay * 2, 16)
 
 
 def interrupted(signum, _frame):
@@ -224,7 +301,7 @@ def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--update", action="store_true", help="fast-forward a clean main first")
@@ -234,18 +311,111 @@ def main():
     parser.add_argument(
         "--prepare", action="store_true", help="finish setup without starting the server"
     )
-    parser.add_argument(
-        "--chatgpt", action="store_true", help="guide private tunnel setup and launch with the UI"
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--chatgpt", action="store_true", default=None, help="launch the private tunnel with the UI"
     )
+    mode.add_argument(
+        "--local", dest="chatgpt", action="store_false", help="launch only the owner UI"
+    )
+    parser.add_argument("--database", type=Path, help="choose a library file")
+    parser.add_argument(
+        "--remember", action="store_true", help="remember this database and launch mode"
+    )
+    parser.add_argument(
+        "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
+    )
+    mode.add_argument(
+        "--configure-chatgpt",
+        action="store_true",
+        help="change the tunnel ID or runtime key, check setup and exit",
+    )
+    mode.add_argument(
+        "--forget-chatgpt-key",
+        action="store_true",
+        help="remove the selected tunnel's key from the desktop keyring and exit",
+    )
+    return parser
+
+
+def launch_options(argv):
+    # An update can re-exec with no remaining flags. Continue that selection.
+    if argv or "_YT_RECS_LOCK_FD" in os.environ:
+        return argv
+    from launch_guard import read_preferences
+
+    saved = read_preferences(Path.home() / ".config/yt-recs/launcher.json")
+    default = "2" if saved.get("chatgpt") else "1"
+    actions = [
+        ("Start the local library", ["--local"]),
+        ("Start with ChatGPT", ["--chatgpt"]),
+        ("Update and start locally", ["--update", "--local"]),
+        ("Update and start with ChatGPT", ["--update", "--chatgpt"]),
+        ("Start locally with cached packages", ["--offline"]),
+        ("Prepare the local library and exit", ["--prepare", "--local"]),
+        ("Check ChatGPT setup and exit", ["--prepare", "--chatgpt"]),
+        ("Change the ChatGPT tunnel or key", ["--configure-chatgpt"]),
+        ("Forget the saved ChatGPT key", ["--forget-chatgpt-key"]),
+    ]
+    while True:
+        print("\nLibrary launcher\n")
+        for number, (name, flags) in enumerate(actions, 1):
+            print(f"  {number}  {name:<40} {' '.join(flags)}")
+        print("  H  Show all options, including --database, --remember and --keep-backups")
+        print("  Q  Quit")
+        try:
+            choice = input(f"Choose an option [Enter for {default}] > ").strip().lower() or default
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise SystemExit(0) from None
+        if choice in ("0", "q", "quit"):
+            raise SystemExit(0)
+        if choice in ("h", "?", "help"):
+            argument_parser().print_help()
+        elif choice in {str(i) for i in range(1, len(actions) + 1)}:
+            return actions[int(choice) - 1][1]
+        else:
+            print("Choose a listed number, H or Q.")
+
+
+def main():
+    parser = argument_parser()
+    # Preserve both the menu selection and resolved database for self-update.
+    sys.argv[1:] = launch_options(sys.argv[1:])
     args = parser.parse_args()
+    if args.forget_chatgpt_key:
+        if len(sys.argv) != 2:
+            parser.error("Use --forget-chatgpt-key on its own.")
+        from chatgpt_setup import forget_key
+
+        try:
+            forget_key()
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("Cancelled.")
+        return
+    if args.configure_chatgpt:
+        args.chatgpt = args.prepare = True
+    from launch_guard import preferences, require_existing
+
+    os.environ.pop("YT_RECS_STATUS", None)
+    selection, keep, remember = preferences(args)
+    database = selection.path
+    # Argparse uses the last occurrence. Preserve that selection across
+    # re-exec from the checkout, even when a wrapper supplied a default.
+    if args.database is not None:
+        for i, value in enumerate(sys.argv[1:], start=1):
+            if value == "--database":
+                sys.argv[i + 1] = str(database)
+            elif value.startswith("--database="):
+                sys.argv[i] = "--database=" + str(database)
+    os.chdir(ROOT)
+    lock = checkout_lock()
     if args.chatgpt:
         if args.offline:
             parser.error("--chatgpt needs network access. Omit --offline.")
         if not sys.stdin.isatty():
             parser.error("--chatgpt requires an interactive terminal.")
         os.environ.pop("CONTROL_PLANE_API_KEY", None)
-    os.chdir(ROOT)
-    lock = checkout_lock()
     for signum in SHUTDOWN_SIGNALS:
         signal.signal(signum, interrupted)
     for command in ("uv", "node", "npm"):
@@ -254,12 +424,28 @@ def main():
     if args.offline:
         os.environ.update(UV_OFFLINE="1", npm_config_offline="true")
     else:
-        check_source(lock, args.update)
+
+        def preflight(target, git):
+            if selection.must_exist or database.exists() or database.is_symlink():
+                require_existing(database)
+                if not Path(PYTHON).is_file():
+                    prepare_python(lock)
+                run(
+                    lock,
+                    PYTHON,
+                    "launch_guard.py",
+                    str(keep),
+                    git("show", target + ":schema.version"),
+                )
+
+        check_source(lock, args.update, preflight)
     prepare_python(lock)
     prepare_ui(lock)
     run(lock, PYTHON, "manage.py", "doctor")
+    require_existing(database)
+    remember()
     if args.chatgpt:
-        chatgpt(lock, args.prepare)
+        chatgpt(lock, args.prepare, args.configure_chatgpt)
     elif not args.prepare:
         os.execv(PYTHON, [PYTHON, "app.py"])
 

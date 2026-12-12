@@ -17,7 +17,8 @@ from pathlib import Path
 from packaging.version import Version
 
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
-from library import DEFAULT_DB, Library, check_schema
+from launch_guard import selected_database
+from library import Library, check_schema
 
 
 def diagnostics(library):
@@ -129,7 +130,12 @@ if __name__ == "__main__":
     if args.command == "tunnel":
         print(json.dumps(tunnel(args.host, args.uuid, args.credentials), indent=2))
     elif args.command == "doctor":
-        report = diagnostics(Library())
+        try:
+            report = diagnostics(Library())
+        except ValueError as exc:
+            sys.exit(
+                f"{exc} Keep the original file. Use the matching build to export JSON, then choose --database with an unused path and Replace from archive in Library tools."
+            )
         print(json.dumps(report, indent=2))
         sys.exit(
             int(
@@ -140,11 +146,14 @@ if __name__ == "__main__":
     elif args.command == "backup":
         backup(Library(), args.file)
     else:
-        if DEFAULT_DB.exists():
-            backup(Library(), Path(str(DEFAULT_DB) + f".before-restore-{time.time_ns()}.sqlite3"))
+        path, must_exist = selected_database()
+        existing = path.exists()
+        library = Library(path, must_exist=must_exist or existing)
+        if existing:
+            backup(library, Path(str(path) + f".before-restore-{time.time_ns()}.sqlite3"))
         if args.command == "restore-archive":
             from transfer import restore_file
 
-            print(json.dumps(restore_file(Library(), args.file)))
+            print(json.dumps(restore_file(library, args.file)))
         else:
-            restore(Library(), args.file)
+            restore(library, args.file)

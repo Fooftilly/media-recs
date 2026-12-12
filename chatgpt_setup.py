@@ -10,11 +10,17 @@ import platform
 import re
 import sys
 import tempfile
+import time
 import warnings
 import zipfile
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
 
+import tunnel_keys
+
+TUNNEL_ID = re.compile(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}")
 REPO = "openai/tunnel-client"
 MANAGED = Path(".venv/bin/tunnel-client")
 SETTINGS = "https://platform.openai.com/settings/organization/tunnels"
@@ -109,9 +115,34 @@ def tunnel_id(previous):
     while True:
         default = f" [Enter to reuse {previous}]" if previous else ""
         value = input(f"Tunnel ID{default}: ").strip() or previous
-        if re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", value):
+        if TUNNEL_ID.fullmatch(value):
             return value
         print("Copy the complete ID starting with tunnel_ from OpenAI.")
+
+
+def saved_tunnel():
+    path = Path.home() / ".config/yt-recs/tunnel-id"
+    value = path.read_text().strip() if path.is_file() else ""
+    return path, value if TUNNEL_ID.fullmatch(value) else ""
+
+
+def forget_key():
+    _, selected = saved_tunnel()
+    if not selected:
+        sys.exit("No tunnel selected. Use --configure-chatgpt first.")
+    if not confirm(f"Remove the saved runtime key for {selected} from the desktop keyring?"):
+        return
+    if not tunnel_keys.forget(selected):
+        sys.exit(
+            "No saved key found or the desktop keyring could not remove it. Unlock the keyring and check for duplicate entries."
+        )
+    print("Removed the saved key. The tunnel ID is still selected.")
+
+
+def valid_key(key):
+    return bool(
+        key and key.startswith("sk-") and key.isascii() and key.isprintable() and " " not in key
+    )
 
 
 def runtime_key():
@@ -120,25 +151,32 @@ def runtime_key():
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            key = getpass.getpass("Runtime API key (hidden, never saved): ").strip()
+            key = getpass.getpass("Runtime API key (hidden): ").strip()
         except getpass.GetPassWarning:
             sys.exit("Cannot hide key input. Run setup in an interactive terminal.")
-    if not key.startswith("sk-") or not key.isascii() or not key.isprintable() or " " in key:
+    if not valid_key(key):
         sys.exit("Expected an OpenAI runtime key starting with sk- and no spaces.")
     return key
 
 
-def configure(lock, run, prepare):
+def configure(lock, run, prepare, change=False):
     print("\nChatGPT setup • Ctrl+C to cancel")
     try:
-        client = choose_client(prepare)
-        path = Path.home() / ".config/yt-recs/tunnel-id"
-        previous = path.read_text().strip() if path.is_file() else ""
-        selected = tunnel_id(previous)
+        client = choose_client(prepare and not change)
+        path, previous = saved_tunnel()
+        selected = tunnel_id(previous) if change or not previous else previous
+        saved_key = None if change else tunnel_keys.lookup(selected)
+        reuse = valid_key(saved_key)
+        if reuse:
+            print("Using the saved tunnel key. Use --configure-chatgpt to change it.")
+        elif not tunnel_keys.available():
+            print("Key storage unavailable. Install secret-tool and busctl to save a key.")
+        elif not change:
+            print("No usable key found. Check that your desktop keyring is unlocked.")
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
-        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", *TRANSPORT)
+        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", "_YT_RECS_SAVED_DB", *TRANSPORT)
         env = {k: os.environ[k] for k in allowed if k in os.environ}
-        env[KEY] = runtime_key()
+        env[KEY] = saved_key if reuse else runtime_key()
     except EOFError:
         sys.exit("Setup cancelled. Run ./start.py --chatgpt in a terminal.")
     except (ValueError, zipfile.BadZipFile, http.client.HTTPException) as error:
@@ -155,42 +193,129 @@ def configure(lock, run, prepare):
     if previous != selected:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         replace_file(path, (selected + "\n").encode(), 0o600)
+    if not reuse and tunnel_keys.available():
+        try:
+            store = confirm("Save or replace this tunnel's runtime key in your desktop keyring?")
+        except EOFError:
+            store = False
+        if store:
+            if tunnel_keys.save(selected, env[KEY]):
+                print("Runtime key saved in the desktop keyring.")
+            else:
+                print(
+                    "Could not confirm keyring storage. Check for duplicates or an entry outside the default keyring."
+                )
+        elif change:
+            print("Any existing keyring entry is unchanged.")
     print("Local configuration checked. A live ChatGPT tool call still needs testing.")
     if prepare:
         print("Run ./start.py --chatgpt to start both processes.")
     return [client, "run", *options], env
 
 
-def connected(url_file):
+class Rejected(SystemExit):
+    """The control plane rejected this connection."""
+
+
+@dataclass(frozen=True)
+class PollHealth:
+    last_success: float | None = None
+    activity: tuple[str, float, float] | None = None
+
+    @property
+    def connected(self):
+        return self.last_success is not None
+
+
+class PollWatchdog:
+    """Convert a client event to a monotonic deadline once per tunnel process."""
+
+    def __init__(self):
+        self.activity = None
+        self.restart_at = self.active_until = time.monotonic() + 60
+
+    def update(self, health):
+        now = time.monotonic()
+        # Keep the previous event across missing probes. A clock adjustment
+        # must not buy more time for the same frozen response.
+        if health.activity is not None and health.activity != self.activity:
+            self.activity = health.activity
+            _, stamp, window = self.activity
+            self.active_until = now + (stamp + window - time.time())
+            self.restart_at = max(self.restart_at, self.active_until)
+        return health.connected and now < self.active_until
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+        return when.timestamp() if when.tzinfo is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def observation(status, details):
+    # Only client activity advances the watchdog. The HTTP response's
+    # snapshot time changes even if the polling loop has stopped.
+    state = status.get("state")
+    now = time.time()
+    success = timestamp(details.get("last_success"))
+    if (
+        state == "backoff"
+        or details.get("consecutive_failures") != 0
+        or (success is not None and success > now)
+    ):
+        success = None
+    if state in ("idle", "backpressured"):
+        # observed_at is optional. Only a successful client poll can stand
+        # in for it, never the time the HTTP response was received.
+        stamp = timestamp(status["observed_at"]) if "observed_at" in status else success
+        window = 60
+    elif state in ("backoff", "polling"):
+        stamp = timestamp(details.get("next_retry" if state == "backoff" else "last_attempt"))
+        # tunnel-client allows a one-minute Retry-After and ten-minute polls.
+        deadline = details.get("deadline_seconds", 35)
+        if type(deadline) not in (int, float) or not 0 < deadline <= 600:
+            return PollHealth()
+        window = deadline + 5  # Allow one more probe after the poll finishes.
+    else:
+        return PollHealth()
+
+    if stamp is None or stamp > now + (60 if state == "backoff" else 0) or stamp + window <= now:
+        return PollHealth()
+    return PollHealth(success, (state, stamp, window))
+
+
+def poll_health(url_file):
     # The client can report readiness before the first successful OpenAI poll.
     try:
         url = url_file.read_text().strip()
     except FileNotFoundError:
-        return False
+        return PollHealth()
     match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", url)
     if not match or not 1 <= int(match[1]) <= 65535:
-        return False
+        return PollHealth()
     for path in ("/readyz", "/health/control-plane"):
         connection = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=1)
         try:
             connection.request("GET", path)
             response = connection.getresponse()
             if response.status != 200:
-                return False
+                return PollHealth()
             if path == "/health/control-plane":
                 status = json.load(response)
                 details = status.get("details") if isinstance(status, dict) else None
                 if not isinstance(details, dict):
-                    return False
+                    return PollHealth()
                 if details.get("http_status") in (401, 403, 404):
-                    sys.exit(
-                        "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
+                    raise Rejected(
+                        "OpenAI rejected this tunnel. Check permissions or run ./start.py --configure-chatgpt."
                     )
-                return (
-                    bool(details.get("last_success")) and details.get("consecutive_failures") == 0
-                )
+                return observation(status, details)
         except (OSError, http.client.HTTPException, ValueError):
-            return False
+            return PollHealth()
         finally:
             connection.close()
 

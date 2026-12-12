@@ -6,6 +6,7 @@ from fastapi import Query, Response
 from pydantic import BaseModel, Field
 
 import access
+import launch_guard
 import management
 from browse import Browse, browse, queue
 from catalog import Rule
@@ -127,6 +128,14 @@ def routes(app, db, thumbnails):
     def insights(params: Annotated[Report, Query()]):
         with db.transaction(write=False) as conn:
             return recommendation_stats(conn, params)
+
+    @app.get("/connection")
+    def connection():
+        with db.transaction(write=False) as conn:
+            last = conn.execute(
+                "SELECT * FROM history WHERE operation != 'save_video' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        return {**launch_guard.status(), "last_operation": dict(last) if last else None}
 
     @app.get("/queue")
     def status():
