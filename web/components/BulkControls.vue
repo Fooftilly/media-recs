@@ -8,9 +8,11 @@ const operation = ref('rate'),
 const current = computed(() => ui.info.page)
 const groups = computed(() => ui.info.groups)
 function togglePage(on) {
+  if (!ui.pageReady) return
   for (const item of ui.info.items) ui.toggle(item, on)
 }
 function bulk() {
+  if (!ui.pageReady) return
   const action = operation.value
   if (
     action === 'delete' &&
@@ -40,7 +42,10 @@ function bulk() {
     <label
       ><input
         type="checkbox"
-        :checked="info.items.length > 0 && info.items.every((i) => checked.includes(i.id))"
+        :disabled="!ui.pageReady"
+        :checked="
+          ui.pageReady && info.items.length > 0 && info.items.every((i) => checked.includes(i.id))
+        "
         @change="togglePage($event.target.checked)"
       />
       Select page</label
@@ -56,9 +61,9 @@ function bulk() {
     <select v-model.number="size" aria-label="Page size">
       <option v-for="n in [10, 25, 50, 100]" :key="n">{{ n }}</option>
     </select>
-    <button :disabled="current <= 1" @click="page = current - 1">Previous</button>
-    <span>{{ current }} / {{ pages }} · {{ info.total }} results</span>
-    <button :disabled="current >= pages" @click="page = current + 1">Next</button>
+    <button :disabled="!ui.pageReady || current <= 1" @click="page = current - 1">Previous</button>
+    <span v-if="ui.pageReady">{{ current }} / {{ pages }} · {{ info.total }} results</span>
+    <button :disabled="!ui.pageReady || current >= pages" @click="page = current + 1">Next</button>
   </div>
   <form class="toolbar panel" v-if="checked.length" @submit.prevent="bulk">
     <select aria-label="Bulk action" v-model="operation" @change="bulkValue = ''">
@@ -82,7 +87,7 @@ function bulk() {
     <select v-if="operation === 'group'" required v-model="bulkValue" aria-label="Bulk group">
       <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
     </select>
-    <button :class="operation === 'delete' ? 'danger' : 'primary'">
+    <button :disabled="!ui.pageReady" :class="operation === 'delete' ? 'danger' : 'primary'">
       Apply to {{ checked.length }}
     </button>
   </form>

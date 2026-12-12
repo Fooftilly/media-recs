@@ -112,7 +112,8 @@ function deleteGroup() {
       <p v-if="error" role="alert">{{ error }}</p>
       <p role="status" v-if="notice">{{ notice }}</p>
       <BulkControls />
-      <LibraryList />
+      <LibraryList v-if="ui.pageReady" />
+      <p v-else-if="ui.loadingPage" role="status">Loading links…</p>
     </main>
     <EditorDialog ref="editor" />
   </div>

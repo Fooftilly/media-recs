@@ -34,6 +34,9 @@ export function createLibrary() {
     ownerKey: sessionStorage.getItem('owner') || '',
     open: false,
     writing: false,
+    loadingPage: false,
+    loadedQuery: null,
+    pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     error: '',
     notice: '',
     info: { items: [], groups: [], total: 0 },
@@ -73,6 +76,7 @@ export function createLibrary() {
   }
   function toggle(item, on) {
     if (on) {
+      if (!ui.pageReady) return
       ui.versions[item.id] = item.edit_version
     } else delete ui.versions[item.id]
     ui.checked = Object.keys(ui.versions).map(Number)
@@ -86,6 +90,7 @@ export function createLibrary() {
   function reload() {
     if (!ui.open || ui.writing) return
     cancel()
+    ui.loadingPage = true
     clearTimeout(debounce)
     debounce = setTimeout(() => {
       if (ui.open && !ui.writing) run(null, 'browse')

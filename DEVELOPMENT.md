@@ -84,12 +84,17 @@ archive can resume manual work. Ordinary imports clear that marker.
   use unique keys. Explicit imports follow the replacement rules in README.
 - GET /library returns a page and overview. GET /page returns the filtered
   window without history or management lists. Both clamp page numbers and
-  cap size at 100. Selection uses item IDs across pages. Literal owner search
+  cap size at 100. Selection uses item IDs across pages. Hide old rows and
+  block page selection and bulk actions until the response matches the
+  requested group, filters, page, size and sort order. Literal owner search
   preserves substring and URL matching. MCP search uses FTS5 prefix matching.
 - While work is active or due, GET /queue returns status without links.
   A changed metadata counter triggers a page read. Transient failures back
   off to 60 seconds. Retry reads only. A BroadcastChannel signals other open
-  owner tabs to refresh after changes. Keys stay in per-tab session storage.
+  owner tabs to refresh after changes. Keep the overview marked stale until
+  a current GET /library succeeds, even across cancelled reads or rejected
+  edits. A page or queue response cannot refresh the overview. Keys stay in
+  per-tab session storage.
 
 ## Extending and verifying
 

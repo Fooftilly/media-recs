@@ -27,6 +27,7 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
   await expect(row.getByText('Too theoretical')).toBeVisible()
   await page.getByText('Filters', { exact: true }).click()
   await page.getByLabel('Tag', { exact: true }).fill('missing')
+  await expect(page.getByText('No matching links')).toBeVisible()
   await expect(row).toHaveCount(0)
   await page.getByLabel('Tag', { exact: true }).fill('routers')
   await expect(row).toHaveCount(1)
@@ -114,4 +115,56 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await expect(page.locator('.panel code')).toHaveCount(0)
   await item.getByText('Delete', { exact: true }).click()
   await expect(item).toHaveCount(0)
+})
+
+test('a delayed group switch cannot select or change the previous group', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const create = async (name) => {
+    const group = await request.post('/groups', { headers, data: { name } })
+    const { id } = await group.json()
+    const result = await request.post('/items', {
+      headers,
+      data: { urls: ['https://example.org/' + name], title: name, group_id: id, rating: 'like' },
+    })
+    const [item] = await result.json()
+    return { group: id, item: item.id }
+  }
+  const old = await create('Previous')
+  const next = await create('Target')
+  await login(page)
+  await page.locator('aside').getByText('Previous', { exact: true }).click()
+  await expect(page.locator('article')).toHaveCount(1)
+  await expect(page.locator('article a')).toContainText('Previous')
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/library?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('group_id') === String(next.group)) {
+      started.resolve()
+      await release.promise
+    }
+    await route.continue()
+  })
+  const select = page.getByLabel('Select page')
+  await page.locator('aside').getByText('Target', { exact: true }).click()
+  try {
+    await started.promise
+    await expect(select).toBeDisabled()
+    await select.evaluate((box) => box.click())
+    await expect(page.locator('article')).toHaveCount(0)
+    await expect(page.getByLabel('Bulk action')).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+  await expect(page.locator('article a')).toContainText('Target')
+  await select.check()
+  await page.getByLabel('Bulk rating').selectOption('dislike')
+  const sent = page.waitForRequest('**/bulk')
+  await page.getByText('Apply to 1', { exact: true }).click()
+  expect((await sent).postDataJSON().ids).toEqual([next.item])
+  await expect(page.getByText('Selection updated')).toBeVisible()
+  const previous = await request.get('/library?group_id=' + old.group, { headers })
+  expect((await previous.json()).items[0].rating).toBe('like')
 })

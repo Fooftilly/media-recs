@@ -1,10 +1,11 @@
 import { expect, test, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { reactive, nextTick } from 'vue'
+import { reactive, nextTick, provide, h } from 'vue'
 import EditorDialog from './components/EditorDialog.vue'
 import MetadataQueue from './components/MetadataQueue.vue'
 import RatingControls from './components/RatingControls.vue'
-import { libraryKey } from './useLibrary'
+import BulkControls from './components/BulkControls.vue'
+import { createLibrary, libraryKey } from './useLibrary'
 import { thumbnail } from './thumbnail'
 
 function render(component, ui, props = {}) {
@@ -87,4 +88,63 @@ test('idle tab lazy-loads through the authenticated owner endpoint after a pause
   expect(el.hidden).toBe(true)
   expect(el.src).toBe('')
   thumbnail.unmounted(el)
+})
+
+test('old rows cannot be selected during debounce, a delayed read, or a failed replacement', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  const snapshot = {
+    scope: null,
+    stats: { total: 2 },
+    total: 1,
+    counts: { all: 2 },
+    groups: [],
+    items: [{ id: 10, edit_version: 0 }],
+    settings: { automatic: false },
+    page: 1,
+  }
+  const pending = Promise.withResolvers()
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ ...snapshot, items: [{ id: 20, edit_version: 0 }] })),
+  )
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      provide(libraryKey, ui)
+      return () => (ui.open ? h(BulkControls) : null)
+    },
+  })
+  try {
+    await ui.refresh()
+    await nextTick()
+    const select = () => wrapper.get('input[type=checkbox]')
+    ui.query = 'new'
+    await nextTick()
+    expect(select().element.disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(180)
+    await select().trigger('change')
+    expect(ui.checked).toEqual([])
+    expect(select().element.disabled).toBe(true)
+    pending.reject(Error('offline'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ui.error).toBe('offline')
+    expect(select().element.disabled).toBe(true)
+    await ui.refresh()
+    await select().setValue(true)
+    expect(ui.checked).toEqual([20])
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
 })

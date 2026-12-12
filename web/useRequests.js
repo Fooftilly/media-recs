@@ -11,9 +11,12 @@ export function applySnapshot(ui, data) {
 
 // Only reads can supersede reads. A write owns the UI until its refresh ends.
 export function useRequests(ui, api, getQuery, broadcast) {
+  // Cancellation ends an attempt, not the obligation to refresh the overview.
+  let overviewDirty = false
   let syncNeeded = false
   function sync() {
     if (!ui.open) return
+    overviewDirty = true
     if (ui.writing) syncNeeded = true
     else run(null, 'sync')
   }
@@ -21,8 +24,7 @@ export function useRequests(ui, api, getQuery, broadcast) {
     timer,
     controller,
     failures = 0,
-    pollError = '',
-    pending = false
+    pollError = ''
   function cancel() {
     generation++
     clearTimeout(timer)
@@ -32,9 +34,16 @@ export function useRequests(ui, api, getQuery, broadcast) {
     cancel()
     ui.open = false
   }
+  function needsPage() {
+    return ui.loadedQuery !== getQuery()
+  }
   function schedule(version) {
     const { active, manual, due, settings } = ui.info
-    if (!ui.open || !(pending || active || manual || (due && settings?.automatic))) return
+    if (
+      !ui.open ||
+      !(overviewDirty || needsPage() || active || manual || (due && settings?.automatic))
+    )
+      return
     timer = setTimeout(
       () => {
         if (version === generation) return run(null, 'poll')
@@ -49,38 +58,44 @@ export function useRequests(ui, api, getQuery, broadcast) {
     controller = new AbortController()
     const read = (path) => api(path, 'GET', undefined, { signal: controller.signal })
     ui.writing = Boolean(action)
+    ui.loadingPage = needsPage()
     if (mode === 'user' || mode === 'browse') ui.error = ui.notice = pollError = ''
     let committed = false
     try {
       if (action) {
         await action()
         committed = true
+        overviewDirty = true
         broadcast()
       }
       if (version !== generation) return
+      let query = getQuery()
       let data
-      const query = getQuery()
-      if (mode === 'poll' && !pending) {
+      const overview = overviewDirty || ui.group !== ui.info.scope || mode === 'user'
+      let page = overview || mode !== 'poll' || needsPage()
+      if (!page) {
         data = await read('/queue')
         if (version !== generation) return
-        if (data.metadata_version !== ui.info.metadata_version) data = await read('/page' + query)
-      } else {
-        data = await read(
-          (mode === 'browse' && ui.group === ui.info.scope && !pending ? '/page' : '/library') +
-            query,
-        )
+        page = data.metadata_version !== ui.info.metadata_version
       }
-      if (version !== generation) return
-      if (data.groups && ui.group && !data.groups.some((g) => g.id === ui.group)) {
-        ui.group = null
-        if (!ui.writing) return
-        data = await read('/library' + getQuery())
+      if (page) {
+        if (overview) overviewDirty = true
+        data = await read((overview ? '/library' : '/page') + query)
         if (version !== generation) return
+        if (data.groups && ui.group && !data.groups.some((g) => g.id === ui.group)) {
+          ui.group = null
+          // Changing the group schedules a fresh browse outside a write.
+          if (!ui.writing) return
+          query = getQuery()
+          data = await read('/library' + query)
+          if (version !== generation) return
+        }
       }
       applySnapshot(ui, data)
       sessionStorage.setItem('owner', ui.ownerKey)
       ui.open = true
-      pending = false
+      if (page) ui.loadedQuery = query
+      if (overview) overviewDirty = false
       failures = 0
       if (ui.error === pollError) ui.error = ''
       pollError = ''
@@ -93,16 +108,15 @@ export function useRequests(ui, api, getQuery, broadcast) {
         ui.error = error.message
       } else if (mode === 'poll' || mode === 'sync') {
         failures = Math.min(4, failures + 1)
-        if (mode === 'sync') pending = true
         if (!ui.error || ui.error === pollError) ui.error = pollError = error.message
       } else {
-        pending = committed || mode === 'browse'
         ui.error = committed ? 'Saved, but refresh failed. ' + error.message : error.message
         if (!committed) ui.notice = ''
       }
     } finally {
       if (version === generation) {
         ui.writing = false
+        ui.loadingPage = false
         if (syncNeeded) {
           syncNeeded = false
           sync()

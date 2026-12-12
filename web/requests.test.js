@@ -127,3 +127,63 @@ test('pending settings changes survive cross-tab pause', () => {
   applySnapshot(ui, snapshot({ settings: { automatic: 0, days: 7, retry_hours: 24 } }))
   expect(ui.settings).toEqual({ automatic: false, days: 7, retry_hours: 8 })
 })
+
+test('a same-scope browse takes over a cancelled overview sync', async () => {
+  vi.useFakeTimers()
+  const ui = state()
+  let query = '?page=1'
+  const delayed = Promise.withResolvers()
+  const initial = snapshot({ groups: [{ id: 1, name: 'Old' }], rules: [], counts: { all: 1 } })
+  const updated = snapshot({
+    groups: [{ id: 1, name: 'New' }],
+    rules: [{ id: 1 }],
+    counts: { all: 2 },
+  })
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(delayed.promise)
+    .mockImplementation(async (path) => (path.startsWith('/library') ? updated : snapshot()))
+  const requests = useRequests(ui, api, () => query, vi.fn())
+  await requests.run()
+  requests.sync()
+  query = '?page=1&query=network'
+  requests.cancel()
+  await requests.run(null, 'browse')
+  delayed.resolve(initial)
+  await Promise.resolve()
+  expect(api.mock.calls[2][0]).toBe('/library' + query)
+  expect(ui.info.groups[0].name).toBe('New')
+  expect(ui.info.rules).toEqual([{ id: 1 }])
+  expect(ui.info.counts.all).toBe(2)
+  expect(vi.getTimerCount()).toBe(0)
+  await requests.run(null, 'browse')
+  expect(api.mock.calls[3][0]).toBe('/page' + query)
+})
+
+test('a rejected action cannot discard a committed write’s idle refresh retry', async () => {
+  vi.useFakeTimers()
+  const ui = state()
+  const api = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot({ items: [{ rating: 'like' }] }))
+    .mockRejectedValueOnce(Error('offline'))
+    .mockRejectedValueOnce(Error('still offline'))
+    .mockResolvedValue(snapshot({ items: [{ rating: 'dislike' }] }))
+  const { run } = setup(ui, api)
+  await run()
+  const write = vi.fn()
+  await run(write)
+  const rejected = vi.fn().mockRejectedValue(Error('Invalid group'))
+  await run(rejected)
+  expect(vi.getTimerCount()).toBe(1)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(api).toHaveBeenCalledTimes(3)
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(ui.info.items[0].rating).toBe('dislike')
+  expect(ui.error).toBe('Invalid group')
+  expect(api.mock.calls.map(([path]) => path)).toEqual(Array(4).fill('/library?page=1'))
+  expect(write).toHaveBeenCalledTimes(1)
+  expect(rejected).toHaveBeenCalledTimes(1)
+  expect(vi.getTimerCount()).toBe(0)
+})
