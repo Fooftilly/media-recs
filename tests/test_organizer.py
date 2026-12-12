@@ -74,3 +74,24 @@ class OrganizerTests(LibraryCase):
         ).raise_for_status()
         self.assertEqual(self.owner.get("/views/1").json(), spec)
         self.assertEqual(self.agent.get("/recycle").status_code, 404)
+
+    def test_exact_channel_id_and_refresh_history(self):
+        with self.db.connect() as db:
+            db.execute(
+                "UPDATE items SET channel_id_hint='UCabc',metadata_status='failed',failure='offline',next_refresh=83 WHERE id=1"
+            )
+        self.assertEqual(
+            [r["id"] for r in self.call("list_items", filters={"channel": "UCabc"})["items"]], [1]
+        )
+        for _ in range(2):
+            self.owner.post("/items/1/refresh").raise_for_status()
+        self.revert().raise_for_status()
+        with self.db.connect() as db:
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT metadata_status,failure,next_refresh FROM items WHERE id=1"
+                    ).fetchone()
+                ),
+                ("failed", "offline", 83),
+            )

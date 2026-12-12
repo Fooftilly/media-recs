@@ -51,9 +51,11 @@ HEALTH = {
 }
 
 
-def conditions(params):
+def conditions(params, *, exact_channel=False):
     tests, args = group_scope(params.group_id)
-    extra, values = criteria(params.model_copy(update={"channel": None}), None)
+    extra, values = criteria(
+        params if exact_channel else params.model_copy(update={"channel": None}), None
+    )
     tests.extend(extra)
     args.extend(values)
     for key in ("source", "metadata_status"):
@@ -74,7 +76,7 @@ def conditions(params):
     if params.tag:
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
         args.append(tag_name(params.tag).casefold())
-    if params.channel:
+    if params.channel and not exact_channel:
         tests.append(f"instr(fold({CHANNEL}),?)")
         args.append(params.channel.casefold())
     if text := params.query.strip():

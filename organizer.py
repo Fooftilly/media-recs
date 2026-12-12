@@ -106,7 +106,7 @@ def capture(db, action, ids):
     fields = {
         "rate": "rating",
         "status": "status",
-        "refresh": "metadata_status,next_refresh,revision,last_attempt,refreshed_at",
+        "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
     }[action]
     return rows(db, f"SELECT id,{fields} FROM items WHERE id" + keys + " ORDER BY id", args)
 
@@ -183,7 +183,7 @@ def undo(db, key):
             sql = {
                 "rate": "rating=:rating",
                 "status": "status=:status",
-                "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,revision=revision+1",
+                "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
             }[action]
             db.executemany(f"UPDATE items SET {sql} WHERE id=:id", data["before"])
     db.execute("DELETE FROM recycle WHERE id=?", (key,))

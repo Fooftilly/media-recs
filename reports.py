@@ -39,7 +39,9 @@ def health(db):
 
 def page(library, db, before, limit, filters):
     # Descending keyset. Additions cannot shift the next page.
-    clause, args = conditions(Browse.model_validate(filters.model_dump() if filters else {}))
+    clause, args = conditions(
+        Browse.model_validate(filters.model_dump() if filters else {}), exact_channel=True
+    )
     if before is not None:
         clause += (" AND " if clause else " WHERE ") + "id<?"
         args.append(before)
