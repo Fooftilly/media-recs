@@ -104,7 +104,7 @@ def confirm(question):
 
 def tunnel_id(previous):
     print(f"Open {SETTINGS}")
-    print("Create a dedicated yt-recs tunnel and associate your private ChatGPT workspace.")
+    print("Create a dedicated media-recs tunnel and associate your private ChatGPT workspace.")
     print("Anyone with access to this tunnel can read your library and add recommendations.")
     while True:
         default = f" [Enter to reuse {previous}]" if previous else ""
@@ -203,9 +203,9 @@ def instructions():
     print("""
 OpenAI polling confirmed. Keep this terminal running.
 1. Open https://chatgpt.com/plugins and choose + → Add custom MCP server.
-2. Name it yt-recs. Select Tunnel and choose your dedicated tunnel.
+2. Name it media-recs. Select Tunnel and choose your dedicated tunnel.
 3. Choose No authentication for stdio. Keep the plugin private, create it and install it.
-4. In ChatGPT, select @yt-recs and ask it to call list_groups without making changes.
+4. In ChatGPT, select @media-recs and ask it to call list_groups without making changes.
 5. Verify list_groups under Agents → Latest operations in the owner UI (actor stdio).
 Press Ctrl+C here to stop the tunnel and owner UI.
 """)

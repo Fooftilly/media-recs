@@ -1,5 +1,6 @@
 <script setup>
 import { ThumbsUp, Meh, ThumbsDown, Clock, CircleCheck, CircleMinus } from '@lucide/vue'
+import { completedLabel } from '../media'
 import { useLibrary, ratings } from '../useLibrary'
 const ui = useLibrary()
 defineProps({ item: { type: Object, required: true } })
@@ -46,12 +47,14 @@ function setStatus(item, value) {
       <button
         v-for="s in statuses"
         :key="s.value"
-        :title="s.label"
-        :aria-label="s.label"
+        :title="s.value === 'watched' ? completedLabel(item.media_type) : s.label"
+        :aria-label="s.value === 'watched' ? completedLabel(item.media_type) : s.label"
         :aria-pressed="item.status === s.value"
         @click="setStatus(item, s.value)"
       >
-        <component :is="s.icon" /><span v-if="item.status === s.value">{{ s.label }}</span>
+        <component :is="s.icon" /><span v-if="item.status === s.value">{{
+          s.value === 'watched' ? completedLabel(item.media_type) : s.label
+        }}</span>
       </button>
     </div>
   </div>

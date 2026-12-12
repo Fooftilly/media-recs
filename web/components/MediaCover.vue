@@ -1,7 +1,31 @@
 <script setup>
-import { FileText, Play, Check } from '@lucide/vue'
+import { mediaLabels } from '../media'
+import {
+  FileText,
+  Play,
+  Check,
+  BookOpen,
+  Music,
+  GraduationCap,
+  Film,
+  Tv,
+  Headphones,
+} from '@lucide/vue'
 import { useLibrary } from '../useLibrary'
 import { thumbnail as vThumbnail } from '../thumbnail'
+const icons = {
+  book: BookOpen,
+  paper: FileText,
+  article: FileText,
+  online_text: FileText,
+  music: Music,
+  course: GraduationCap,
+  film: Film,
+  documentary: Film,
+  tv_show: Tv,
+  podcast: Headphones,
+  video: Play,
+}
 const ui = useLibrary()
 const props = defineProps({ item: { type: Object, required: true } })
 function selectOrOpen(event) {
@@ -34,7 +58,9 @@ function domain(url) {
       <div class="art">
         <template v-if="item.youtube_id"><Play fill="currentColor" /></template>
         <template v-else
-          ><FileText /><span>{{ domain(item.url) }}</span></template
+          ><component :is="icons[item.media_type] || FileText" /><span>{{
+            item.url ? domain(item.url) : item.creator || item.title
+          }}</span></template
         >
       </div>
       <img
@@ -43,7 +69,9 @@ function domain(url) {
         alt=""
         v-thumbnail="{ id: item.id, api: ui.api }"
       />
-      <span class="stamp" v-if="!item.youtube_id">Article</span>
+      <span class="stamp" v-if="!item.youtube_id">{{
+        mediaLabels[item.media_type] || 'Web page'
+      }}</span>
       <span class="stamp" v-else-if="item.metadata.duration_seconds != null">{{
         duration(item.metadata.duration_seconds)
       }}</span>

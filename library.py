@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, Validat
 import access
 import catalog
 import discovery
+import media
 import organizer
 
 HTTP = TypeAdapter(HttpUrl)
@@ -29,7 +30,7 @@ class Group(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
-class Recommendation(BaseModel):
+class Recommendation(media.MediaFields):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     url: str = Field(max_length=2083)
     title: str = Field(min_length=1, max_length=250)
@@ -39,6 +40,10 @@ class Recommendation(BaseModel):
     preferences_used: list[str] = Field(default_factory=list, max_length=8)
     topics: list[str] = Field(default_factory=list, max_length=25)
     reason: str = Field(min_length=1, max_length=600)
+
+
+class MediaRecommendation(Recommendation):
+    media_type: media.MediaType
 
 
 def normalize(raw: str) -> tuple[str, str]:
@@ -103,6 +108,8 @@ def upsert_rule(db, rule: catalog.Rule):
 
 
 def link(key, kind):
+    if kind == "work":
+        return None
     return WATCH_PREFIX + key if kind == "video" else key
 
 
@@ -122,16 +129,32 @@ def group_name(db, group_id):
     return group[0]
 
 
-def candidate_details(policy, key, candidate, group):
+def candidate_details(db, policy, key, kind, candidate, group):
+    if kind != "video" and not isinstance(candidate, MediaRecommendation):
+        raise ValueError("Use direct YouTube video links.")
+    column = "youtube_id" if kind == "video" else "url"
+    existing = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
+    if not existing:
+        identity = media.work_key(
+            media.classify(candidate.media_type, kind),
+            candidate.title,
+            candidate.creator,
+            candidate.release_year,
+        )
+        existing = db.execute("SELECT id FROM items WHERE work_key=?", (identity,)).fetchone()
     topics = [tag_name(t) for t in candidate.topics]
     block = catalog.excluded(
         policy,
         key,
-        [candidate.channel, candidate.channel_id],
-        [candidate.title, candidate.reason, group, *topics],
+        [candidate.channel, candidate.channel_id]
+        if kind == "video"
+        else [candidate.creator or candidate.channel],
+        [candidate.title, candidate.reason, candidate.creator, group, *topics],
         require_channel=True,
     )
-    return topics, block
+    if not block and candidate.creator and kind == "video":
+        block = catalog.excluded(policy, None, [candidate.creator], [])
+    return topics, block, existing
 
 
 def add_membership(db, item_id, group_id):
@@ -175,7 +198,7 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
+        db.execute("""SELECT items.youtube_id, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
@@ -214,7 +237,11 @@ def initialize(db):
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         youtube_id TEXT UNIQUE,
         url TEXT UNIQUE,
-        kind TEXT NOT NULL CHECK(kind IN ('video','page')),
+        kind TEXT NOT NULL CHECK(kind IN ('video','page','work')),
+        media_type TEXT NOT NULL DEFAULT 'video',
+        creator TEXT NOT NULL DEFAULT '',
+        release_year INTEGER,
+        work_key TEXT UNIQUE,
         title TEXT NOT NULL,
         reason TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('owner','agent')),
@@ -224,7 +251,7 @@ def initialize(db):
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
         agent TEXT,
         session_id INTEGER REFERENCES recommendation_sessions(id)
-            CHECK(session_id IS NULL OR (source='agent' AND kind='video')),
+            CHECK(session_id IS NULL OR (source='agent' AND kind!='work')),
         channel_hint TEXT,
         channel_id_hint TEXT,
         corrections TEXT NOT NULL DEFAULT '{}',
@@ -238,8 +265,11 @@ def initialize(db):
         refreshed_at INTEGER,
         next_refresh INTEGER NOT NULL DEFAULT 0,
         CHECK((kind='video' AND youtube_id IS NOT NULL AND length(youtube_id)=11 AND url IS NULL)
-           OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL))
+           OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL)
+           OR (kind='work' AND youtube_id IS NULL AND url IS NULL AND source='owner' AND length(trim(title))>0)),
+        CHECK((kind='work')=(work_key IS NOT NULL))
     )""")
+    db.execute("CREATE INDEX by_media ON items(media_type,id)")
     db.execute("CREATE INDEX by_session ON items(session_id,id)")
     db.execute("""CREATE TRIGGER remove_empty_session AFTER DELETE ON items
         WHEN OLD.session_id IS NOT NULL BEGIN
@@ -263,7 +293,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
@@ -428,10 +458,7 @@ class Library:
             batch = discovery.Batch(db)
             for video in videos:
                 key, kind = normalize(video.url)
-                if kind != "video":
-                    raise ValueError("Use direct YouTube video links.")
-                topics, block = candidate_details(policy, key, video, group)
-                existing = db.execute("SELECT id FROM items WHERE youtube_id=?", (key,)).fetchone()
+                topics, block, existing = candidate_details(db, policy, key, kind, video, group)
                 if not block and not existing and key not in accepted:
                     block = batch.consider(video, topics)
                 status = (
@@ -465,6 +492,7 @@ class Library:
         tags=None,
         agent=None,
         candidates=None,
+        fields=None,
         skip_known=False,
         strategy="",
     ):
@@ -475,23 +503,37 @@ class Library:
             policy = catalog.rules(db)
             batch = discovery.Batch(db) if candidates else None
             for index, (raw, title, reason) in enumerate(entries, 1):
-                try:
-                    key, kind = normalize(raw)
-                except ValueError as exc:
-                    raise ValueError(f"Link {index}: {exc}") from None
-                if source == "agent" and (kind != "video" or rating is not None):
-                    raise ValueError("Agents can only recommend unrated YouTube videos.")
-                column = "youtube_id" if kind == "video" else "url"
                 candidate = candidates[index - 1] if candidates else None
+                details = candidate or fields or media.MediaFields()
+                if raw is None and source == "owner":
+                    kind = "work"
+                    key = media.work_key(
+                        media.classify(details.media_type, kind),
+                        title,
+                        details.creator,
+                        details.release_year,
+                    )
+                else:
+                    try:
+                        key, kind = normalize(raw)
+                    except ValueError as exc:
+                        raise ValueError(f"Link {index}: {exc}") from None
+                if source == "agent" and (
+                    rating is not None or (kind != "video" and not candidate)
+                ):
+                    raise ValueError("Agents can only add unrated recommendations.")
+                column = {"video": "youtube_id", "page": "url", "work": "work_key"}[kind]
                 topics = []
                 if candidate:
-                    topics, block = candidate_details(policy, key, candidate, group)
-                    if (
-                        not block
-                        and not db.execute(
-                            "SELECT 1 FROM items WHERE youtube_id=?", (key,)
-                        ).fetchone()
-                    ):
+                    topics, block, existing = candidate_details(
+                        db, policy, key, kind, candidate, group
+                    )
+                    if not block and existing:
+                        results.append(
+                            {"id": existing[0], "url": link(key, kind), "inserted": False}
+                        )
+                        continue
+                    if not block:
                         block = batch.consider(candidate, topics)
                     if block:
                         results.append(
@@ -500,8 +542,9 @@ class Library:
                         continue
                 result = db.execute(
                     f"""
-                    INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint)
-                    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                    INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
+                                      media_type,creator,release_year,metadata_status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
                 """,
                     (
                         key,
@@ -513,6 +556,12 @@ class Library:
                         agent,
                         candidate.channel if candidate else None,
                         candidate.channel_id if candidate else None,
+                        media.classify(details.media_type, kind),
+                        details.creator.strip(),
+                        details.release_year,
+                        "manual"
+                        if kind == "work" or (kind == "page" and source == "agent")
+                        else "queued",
                     ),
                 )
                 added = bool(result.rowcount)
@@ -524,7 +573,7 @@ class Library:
                 if not added and skip_known:
                     results.append({"id": item_id, "url": link(key, kind), "inserted": False})
                     continue
-                if not added and source == "owner":
+                if not added and source == "owner" and rating is not None:
                     db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
                 if group_id is not None and (added or source == "owner"):
                     add_membership(db, item_id, group_id)
@@ -575,17 +624,19 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,creator,release_year,title,reason,source,rating,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
         if sample is not None:
-            # Round-robin across ratings so sparse negative feedback stays visible.
+            # Round-robin across media types and ratings so sparse negative feedback stays visible.
             query = f"""
                 SELECT {projection} FROM items JOIN (
-                  SELECT id AS sampled_id, row_number() OVER (PARTITION BY rating ORDER BY random()) AS ordinal
-                  FROM items {where} ORDER BY ordinal, random() LIMIT ?
+                  SELECT id AS sampled_id, row_number() OVER (PARTITION BY rating ORDER BY within_type,random()) AS ordinal
+                  FROM (SELECT id,rating,row_number() OVER (PARTITION BY rating,media_type ORDER BY random()) AS within_type
+                        FROM items {where})
+                  ORDER BY ordinal, random() LIMIT ?
                 ) picked ON items.id=picked.sampled_id ORDER BY ordinal, random()
             """
             args.append(sample)
@@ -621,6 +672,7 @@ class Library:
                 row.pop("ordinal", None)
                 row.pop("sampled_id", None)
                 row.pop("next_refresh", None)
+                row.pop("work_key", None)
                 row["feedback"] = json.loads(row["feedback"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
@@ -641,6 +693,7 @@ class Library:
                     [
                         meta.get("channel"),
                         meta.get("channel_id"),
+                        row["creator"],
                         row["channel_hint"],
                         row["channel_id_hint"],
                     ],

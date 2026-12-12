@@ -21,6 +21,9 @@ def summary(db):
       count(*) FILTER(WHERE NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=items.id)) ungrouped,
       (SELECT count(*) FROM topics) groups,(SELECT count(DISTINCT tag_key) FROM item_tags) tags FROM items""").fetchone()
     ) | {
+        "media_types": dict(
+            db.execute("SELECT media_type,count(*) FROM items GROUP BY media_type")
+        ),
         "ratings": dict(
             db.execute("SELECT coalesce(rating,'unrated'),count(*) FROM items GROUP BY rating")
         ),
@@ -69,7 +72,7 @@ def channels(db, query="", offset=0, limit=30, *, exact=False):
         f"""SELECT {KEY} AS creator,coalesce(min({NAME}),{KEY}) AS name,
         count(*) links,count(rating) rated,count(*) FILTER(WHERE rating='like') liked,
         count(*) FILTER(WHERE source='agent') recommended
-        FROM items WHERE kind='video' AND ({NAME} IS NOT NULL OR {channel_field("channel_id")} IS NOT NULL)
+        FROM items WHERE ({NAME} IS NOT NULL OR {channel_field("channel_id")} IS NOT NULL)
         GROUP BY {KEY} HAVING {match}
         ORDER BY links DESC, creator LIMIT ? OFFSET ?""",
         (*args, limit, offset),
@@ -87,6 +90,12 @@ def profile(db, creator):
         creator = matches[0]["creator"]
     return {
         "creator": creator,
+        "media_types": dict(
+            db.execute(
+                f"SELECT media_type,count(*) FROM items WHERE {KEY}=? GROUP BY media_type",
+                (creator,),
+            )
+        ),
         "ratings": dict(
             db.execute(
                 f"SELECT coalesce(rating,'unrated'),count(*) FROM items WHERE {KEY}=? GROUP BY rating",
@@ -95,7 +104,7 @@ def profile(db, creator):
         ),
         "history": rows(
             db,
-            f"""SELECT id,{LABEL} title,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? ORDER BY id DESC LIMIT 30""",
+            f"""SELECT id,{LABEL} title,media_type,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? ORDER BY id DESC LIMIT 30""",
             (creator,),
         ),
     }

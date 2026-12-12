@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { mediaLabels } from '../media'
 import { useLibrary } from '../useLibrary'
 import ChoiceButtons from './ChoiceButtons.vue'
 
@@ -12,7 +13,7 @@ const retry = ref(0)
 const metrics = [
   ['Like rate', 'like_pct', 'liked', 'rated', 'liked among rated'],
   ['Rating coverage', 'rating_pct', 'rated', 'picks', 'rated'],
-  ['Watch rate', 'watch_pct', 'watched', 'picks', 'watched'],
+  ['Completion rate', 'watch_pct', 'watched', 'picks', 'completed'],
   ['Dismissal rate', 'dismissal_pct', 'dismissed', 'picks', 'dismissed'],
 ]
 const totals = computed(() => report.value?.totals)
@@ -64,7 +65,7 @@ watch(
 <template>
   <h2>Recommendation insights</h2>
   <p>
-    Saved agent videos · {{ ui.topicLabel || 'All topics' }} · Based on date added. Library search
+    Saved agent picks · {{ ui.topicLabel || 'All topics' }} · Based on date added. Library search
     and other filters do not apply.
   </p>
   <ChoiceButtons
@@ -81,11 +82,11 @@ watch(
     label="Compare"
     show-label
     v-model="breakdown"
-    :options="['channel', 'tag', 'month']"
+    :options="['channel', 'media', 'tag', 'month']"
   />
   <p v-if="error" role="alert">{{ error }} <button @click="retry++">Retry</button></p>
   <p v-else-if="!report" role="status">Loading report…</p>
-  <p v-else-if="!totals.picks">No saved agent videos in this period.</p>
+  <p v-else-if="!totals.picks">No saved agent picks in this period.</p>
   <template v-else>
     <div class="grid">
       <div v-for="[label, key, n, d, description] in metrics" :key="key" class="metric">
@@ -110,16 +111,19 @@ watch(
           ? 'Latest months · UTC'
           : breakdown === 'tag'
             ? 'Most recommended tags'
-            : 'Most recommended channels'
+            : breakdown === 'media'
+              ? 'Media types'
+              : 'Most recommended channels'
       }}
     </h3>
     <p v-if="breakdown === 'tag'">
-      A video can count toward several tags. Untagged videos only count in totals.
+      A pick can count toward several tags. Untagged picks only count in totals.
     </p>
     <p v-if="!report.rows.length">No matching tags.</p>
     <div class="comparison" v-for="row in report.rows" :key="row.bucket">
       <div>
-        <b>{{ row.label }}</b> · {{ row.picks }} {{ row.picks === 1 ? 'pick' : 'picks' }}
+        <b>{{ breakdown === 'media' ? mediaLabels[row.label] : row.label }}</b> · {{ row.picks }}
+        {{ row.picks === 1 ? 'pick' : 'picks' }}
         <span v-if="breakdown === 'channel' && row.channel_id !== row.label" class="channel-id">
           {{ row.channel_id || 'No channel ID' }}
         </span>
@@ -130,8 +134,8 @@ watch(
   </template>
   <h3>Entire library</h3>
   <p>
-    {{ ui.info.stats.total }} links · {{ ui.info.stats.rated }} rated ·
-    {{ ui.info.stats.watched }} watched · {{ ui.info.stats.dismissed }} dismissed
+    {{ ui.info.stats.total }} items · {{ ui.info.stats.rated }} rated ·
+    {{ ui.info.stats.watched }} completed · {{ ui.info.stats.dismissed }} dismissed
   </p>
 </template>
 <style scoped>

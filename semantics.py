@@ -17,7 +17,7 @@ def install(db):
     db.execute("""CREATE TABLE embeddings(
        item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, vector TEXT NOT NULL)""")
     for table, key, events in (
-        ("items", "id", ("INSERT", "DELETE", "UPDATE OF title,metadata,corrections")),
+        ("items", "id", ("INSERT", "DELETE", "UPDATE OF title,creator,metadata,corrections")),
         ("item_tags", "item_id", ("INSERT", "DELETE", "UPDATE")),
     ):
         for event in events:
@@ -72,7 +72,7 @@ def build(library):
         documents = {
             key: tokens(text)
             for key, text in db.execute("""SELECT id,
-            title||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
+            title||' '||creator||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
             ' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')||' '||
             substr(coalesce(json_extract(json_patch(metadata,corrections),'$.description'),''),1,1600)
             FROM items ORDER BY id""")

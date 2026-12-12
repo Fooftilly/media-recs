@@ -104,7 +104,7 @@ for (const [days, manual] of [
     expect(reads).toBe(2)
     await page.clock.fastForward(manual ? 11000 : 61000)
     if (manual) await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(page.getByText('No saved agent videos in this period.')).toBeVisible()
+    await expect(page.getByText('No saved agent picks in this period.')).toBeVisible()
     expect(reads).toBe(3)
     await page.getByRole('button', { name: 'Close panel' }).click()
     await page.clock.fastForward(120000)

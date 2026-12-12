@@ -50,9 +50,16 @@ function refreshMetadata(item) {
     </summary>
     <div class="actions">
       <button @click="show('edit', item)"><Pencil />Edit title and metadata</button>
-      <button @click="refreshMetadata(item)"><RefreshCw />Refresh metadata</button>
+      <button v-if="item.url" @click="refreshMetadata(item)"><RefreshCw />Refresh metadata</button>
       <button v-if="item.youtube_id" @click="readTranscript(item)"><Captions />Transcript</button>
     </div>
+    <p v-if="item.metadata_status === 'manual'">
+      {{
+        item.url
+          ? 'This recommendation only fetches metadata on request.'
+          : 'Saved without a link. Edit details to add information.'
+      }}
+    </p>
     <p v-if="item.failure" class="blocked">{{ item.failure }}</p>
     <p
       v-if="
@@ -77,7 +84,7 @@ function refreshMetadata(item) {
     </dl>
     <p class="description" v-if="item.metadata.description">{{ item.metadata.description }}</p>
     <p>
-      {{ item.source === 'agent' ? item.agent || 'Agent pick' : 'Your link' }} ·
+      {{ item.source === 'agent' ? item.agent || 'Agent pick' : 'Your entry' }} ·
       {{ item.created }} UTC
     </p>
     <p v-if="item.refreshed_at">

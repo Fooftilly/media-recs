@@ -32,13 +32,14 @@ function edit(key, input) {
     >Library title
     <input
       v-model="title"
+      :required="!item.url"
       maxlength="250"
       :placeholder="fixes.title || source.title || 'Optional display name'"
     />
-    <span>Leave blank to use the {{ video ? 'video' : 'page' }} title.</span>
+    <span v-if="item.url">Leave blank to use the {{ video ? 'video' : 'page' }} title.</span>
   </label>
   <div class="source-head">
-    <h3>{{ video ? 'YouTube metadata' : 'Page metadata' }}</h3>
+    <h3>{{ video ? 'YouTube metadata' : item.url ? 'Page metadata' : 'Work details' }}</h3>
     <span class="state" :class="item.metadata_status">{{ item.metadata_status }}</span>
   </div>
   <p v-if="item.failure" class="blocked">{{ item.failure }}</p>
@@ -51,7 +52,7 @@ function edit(key, input) {
           : 'Automatic lookups are off. Use Refresh metadata to fetch details.'
     }}
   </p>
-  <p>Edit a field to override it. Reset or clear it to use the source again.</p>
+  <p v-if="item.url">Edit a field to override it. Reset or clear it to use the source again.</p>
   <div class="metadata-fields">
     <div
       v-for="[key, label] of fields"

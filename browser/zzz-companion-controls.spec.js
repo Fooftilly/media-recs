@@ -45,7 +45,8 @@ async function fixture(page, request, route, storage = {}, respond = () => ({ ok
   )
   await page.addScriptTag({ content: script })
 }
-const menu = (page, name) => page.evaluate((name) => window.commands['yt-recs · ' + name](), name)
+const menu = (page, name) =>
+  page.evaluate((name) => window.commands['media-recs · ' + name](), name)
 const sent = (page) => page.evaluate(() => window.sent.map((r) => r.action || 'save'))
 const pause = (page, time) =>
   page.locator('video').evaluate((node, t) => {
@@ -88,7 +89,7 @@ test('401 on a channel card reconnects on retry', async ({ page, request }) => {
   await expect(card).toContainText('Reconnect')
   page.once('dialog', (d) => d.accept(replacement))
   await card.click()
-  await expect(card).toHaveText('✓ Saved to yt-recs')
+  await expect(card).toHaveText('✓ Saved to media-recs')
   expect(await page.evaluate(() => window.store.browserKey)).toBe(replacement)
 })
 test('a new library must resolve its own position before automatic updates', async ({
@@ -123,7 +124,7 @@ test('restart waits for a pending automatic update before setting zero', async (
   await pause(page, 930)
   await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
   await page.evaluate(() => {
-    window.restart = window.commands['yt-recs · Restart playback']()
+    window.restart = window.commands['media-recs · Restart playback']()
   })
   const before = await sent(page)
   release()
@@ -184,7 +185,7 @@ test('drag, hide rated videos, edit tags and rate from the panel', async ({
   await navigate(page, first)
   await expect(host).toBeVisible()
   expect((await host.boundingBox()).x).toBeCloseTo(moved.x, 0)
-  await click(page, 'Save to yt-recs')
+  await click(page, 'Save to media-recs')
   await click(page, 'Rate ▴')
   await page.evaluate(() => window.panelRoot.querySelector('input').focus())
   await page.keyboard.type('pan')
@@ -237,5 +238,5 @@ test('failed rating stays visible and a delayed success cannot hide a different 
   await expect(host).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
-    .toBe('Save to yt-recs')
+    .toBe('Save to media-recs')
 })

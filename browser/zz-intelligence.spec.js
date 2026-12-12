@@ -5,7 +5,7 @@ test('review patterns, manage a local index and change batch limits', async ({ p
   await page.getByText('Open library').click()
   const button = (name) => page.getByRole('button', { name, exact: true })
   await button('Discovery').click()
-  await expect(page.getByText(/Feedback on \d+ links/)).toBeVisible()
+  await expect(page.getByText(/Feedback on \d+ items/)).toBeVisible()
   await button('Similarity').click()
   await button('Build local index').click()
   await button('Disable and erase index').click()

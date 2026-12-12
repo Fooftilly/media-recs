@@ -25,7 +25,7 @@ async function download(fmt) {
 
     const a = document.createElement('a')
     a.href = URL.createObjectURL(result)
-    a.download = 'yt-recs-' + new Date().toISOString().slice(0, 10) + '.' + fmt
+    a.download = 'media-recs-' + new Date().toISOString().slice(0, 10) + '.' + fmt
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   } catch (error) {

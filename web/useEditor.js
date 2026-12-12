@@ -8,6 +8,9 @@ export function useEditor(ui, dialog) {
     feedback: [],
     tagText: '',
     title: '',
+    mediaType: '',
+    creator: '',
+    year: '',
     name: '',
     raw: '',
     rating: 'like',
@@ -39,6 +42,10 @@ export function useEditor(ui, dialog) {
     form.tagText = ''
     form.mode = mode
     form.name = form.raw = form.title = ui.error = ''
+    form.mediaType = item?.media_type || ui.filters?.media_type || ''
+    if (form.mediaType === 'reading') form.mediaType = ''
+    form.creator = item?.creator || ''
+    form.year = item?.release_year || ''
     if (mode === 'edit') {
       form.title = item.title
       form.fixes = { ...item.corrections }
@@ -60,6 +67,11 @@ export function useEditor(ui, dialog) {
     }
     form.saving = true
     await ui.run(async () => {
+      const media = {
+        media_type: form.mediaType || null,
+        creator: form.creator,
+        release_year: form.year || null,
+      }
       if (form.mode === 'edit') {
         const corrections = Object.fromEntries(
           Object.entries(form.fixes).filter(([, v]) => v !== '' && v != null),
@@ -67,6 +79,7 @@ export function useEditor(ui, dialog) {
         await ui.api('/items/' + form.selected.id + '/details', 'PUT', {
           title: form.title,
           corrections,
+          ...media,
           edit_version: form.selected.edit_version,
         })
         ui.notice = 'Details saved'
@@ -87,6 +100,8 @@ export function useEditor(ui, dialog) {
       } else if (form.mode === 'links') {
         const result = await ui.api('/items', 'POST', {
           urls: urls.value,
+          ...media,
+          ...(urls.value.length > 1 ? { creator: '', release_year: null } : {}),
           title: form.title,
           tags: tags.value,
           rating: form.rating,

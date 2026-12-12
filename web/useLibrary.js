@@ -11,15 +11,15 @@ export const ratings = [
   { id: 'dislike', name: 'Disliked', label: 'Dislike' },
 ]
 export const libraryTabs = [
-  { id: 'all', name: 'All links' },
+  { id: 'all', name: 'All media' },
   { id: 'pending', name: 'Unrated' },
   ...ratings,
 ]
 export const options = {
-  kind: ['video', 'page'],
+  kind: ['video', 'page', 'work'],
   status: ['pending', 'watched', 'dismissed'],
   source: ['owner', 'agent'],
-  metadata_status: ['queued', 'ready', 'failed', 'unavailable'],
+  metadata_status: ['queued', 'ready', 'failed', 'unavailable', 'manual'],
 }
 
 export function pageQuery(ui, page = ui.page, span = ui.span) {
@@ -166,7 +166,7 @@ export function createLibrary() {
     reload()
   }
   onMounted(() => {
-    channel = new BroadcastChannel('yt-recs')
+    channel = new BroadcastChannel('media-recs')
     channel.onmessage = sync
     if (ui.ownerKey) refresh()
   })

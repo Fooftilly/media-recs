@@ -1,11 +1,14 @@
 """Catalog schema, full-text projection and explicit recommendation policy."""
 
+import json
 import re
 import unicodedata
 from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from media import READING, MediaFilter
 
 # Only read queries accept the virtual Ungrouped section.
 GroupScope = int | Literal["ungrouped"] | None
@@ -15,7 +18,8 @@ class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
-    kind: Literal["video", "page"] | None = None
+    kind: Literal["video", "page", "work"] | None = None
+    media_type: MediaFilter | None = None
     status: Literal["pending", "watched", "dismissed"] | None = None
     channel: str | None = None
     since: date | None = None
@@ -80,7 +84,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,status,title,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -96,7 +100,7 @@ def install(db):
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )
     db.execute("""CREATE VIEW documents AS
-        SELECT i.id, i.title||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
+        SELECT i.id, i.title||' '||i.media_type||' '||i.creator||' '||coalesce(i.release_year,'')||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
         coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
@@ -108,7 +112,7 @@ def install(db):
             "id",
             [
                 "INSERT",
-                "UPDATE OF title,user_comment,feedback,metadata,corrections,transcript,channel_hint",
+                "UPDATE OF title,media_type,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
                 "DELETE",
             ],
         ),
@@ -143,6 +147,12 @@ def transcript_or_none(text):
 
 def criteria(filters, query):
     tests, args = [], []
+    if filters.media_type == "reading":
+        tests.append("media_type IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(READING))
+    elif filters.media_type:
+        tests.append("media_type=?")
+        args.append(filters.media_type)
     for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
         if value == "unrated":
@@ -225,8 +235,11 @@ def normalize_phrase(value):
 
 def channel_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
-    return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
+    source = f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
+    if field == "channel":
+        return f"coalesce(CASE WHEN kind!='video' THEN nullif(creator,'') END,{source})"
+    return source
 
 
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
@@ -251,7 +264,11 @@ def excluded(policy, video, channels, topics, require_channel=False):
             return "Excluded video"
         if kind == "channel":
             if require_channel and not all(channels):
-                return "Supply channel and channel_id to check exclusions"
+                return (
+                    "Supply channel and channel_id to check exclusions"
+                    if len(channels) > 1
+                    else "Supply creator to check exclusions"
+                )
             if value in names:
                 return "Excluded channel"
         if kind == "topic" and any(
@@ -268,6 +285,9 @@ def compact(item):
             "id",
             "url",
             "kind",
+            "media_type",
+            "creator",
+            "release_year",
             "title",
             "rating",
             "status",

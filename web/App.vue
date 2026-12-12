@@ -1,4 +1,5 @@
 <script setup>
+import MediaSelect from './components/MediaSelect.vue'
 import { createLibrary, libraryKey, libraryTabs } from './useLibrary'
 import { computed, onUnmounted, provide, ref, toRefs } from 'vue'
 import {
@@ -63,15 +64,15 @@ function navigate() {
 const editor = ref(null)
 ui.show = (...args) => editor.value.show(...args)
 function deleteGroup() {
-  if (confirm('Delete group “' + ui.topic.name + '”? All links will stay in the library.'))
+  if (confirm('Delete group “' + ui.topic.name + '”? All media will stay in the library.'))
     ui.run(() => ui.api('/groups/' + ui.group, 'DELETE'))
 }
 </script>
 <template>
   <form v-if="!open" class="login" @submit.prevent="ui.refresh()">
-    <strong class="brand"><img src="/assets/mark.svg" alt="" />yt-recs</strong>
+    <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
     <h1>Open your library</h1>
-    <p>Enter the owner key shown in your terminal when you started yt-recs.</p>
+    <p>Enter the owner key shown in your terminal when you started media-recs.</p>
     <label
       >Owner key
       <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />
@@ -90,18 +91,18 @@ function deleteGroup() {
       >
         <Menu />
       </button>
-      <strong class="brand"><img src="/assets/mark.svg" alt="" />yt-recs</strong>
+      <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
       <label class="search"
         ><Search /><input
           type="search"
-          placeholder="Search links, comments and tags"
+          placeholder="Search titles, creators and tags"
           aria-label="Search"
           v-model="query"
       /></label>
       <button class="icon" aria-label="Refresh" title="Refresh" @click="ui.refresh()">
         <RefreshCw />
       </button>
-      <button class="primary" @click="ui.show('links')"><Plus />Add links</button>
+      <button class="primary" @click="ui.show('links')"><Plus />Add media</button>
       <button class="icon" aria-label="Lock library" title="Lock library" @click="ui.lock">
         <Lock />
       </button>
@@ -141,10 +142,11 @@ function deleteGroup() {
           </button>
         </div>
       </div>
+      <div class="media-filter"><MediaSelect v-model="ui.filters.media_type" filter /></div>
       <div v-if="ui.filters.later || ui.filters.creator || ui.filters.health" class="actions">
         <strong>{{
           ui.filters.later
-            ? 'Watch later · Drag a card before another to reorder'
+            ? 'Save for later · Drag a card before another to reorder'
             : ui.filters.creator || ui.filters.health
         }}</strong>
         <button @click="clearView">Clear view</button>

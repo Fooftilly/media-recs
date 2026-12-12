@@ -94,6 +94,22 @@ share `LibraryItem.vue`. Use `MediaCover.vue` and the authenticated thumbnail
 directive for images. Never send the browser directly to a thumbnail URL.
 Import only the Lucide icons each component needs.
 
+## Media and recommendations
+
+`media.py` defines the classification shared by owners, agents and archives.
+The UI groups types in `web/media.js`. Store `media_type`, `creator` and
+`release_year` on the item. `kind` selects the transport. For a title-only
+work store a unique normalized key from type, title, creator and year.
+Preserve the original wording for display. A known URL or a matching
+manual identity must never let an agent overwrite the owner's feedback.
+`watched` is the stored completion status across formats.
+
+Keep agent-submitted web pages out of automatic retrieval. Only an explicit
+owner refresh may request them. Title-only works have no metadata jobs.
+Mixed batches use the same transaction, policy, evidence and session logic
+as YouTube batches. Recommendation evidence and target type are independent.
+Topic counts come from liked entries and include items outside the sample.
+
 ## SQLite invariants
 
 `library.prepare_database` creates a private file exclusively before SQLite

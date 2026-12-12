@@ -50,7 +50,9 @@ class Batch:
 
     def consider(self, v, tags):
         c = self.config
-        channels = {catalog.rule_key("channel", key) for key in (v.channel_id, v.channel) if key}
+        channels = {
+            catalog.rule_key("channel", key) for key in (v.channel_id, v.channel, v.creator) if key
+        }
         topics = {tag.casefold() for tag in tags}
         if (c.channel_limit or c.channel_days) and not channels:
             return "Supply a channel for diversity checks"
@@ -65,7 +67,7 @@ class Batch:
             and self.db.execute(
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
-              AND (channel_key({catalog.channel_field("channel")}) IN names OR
+              AND (channel_key(creator) IN names OR channel_key({catalog.channel_field("channel")}) IN names OR
                    channel_key({catalog.channel_field("channel_id")}) IN names) LIMIT 1""",
                 (json.dumps(sorted(channels)), self.last, f"-{c.channel_days} days"),
             ).fetchone()
@@ -150,12 +152,14 @@ def analysis(db):
         rating,
         raw,
         kind,
+        media_type,
+        creator,
         title,
         channel,
         identity,
         meta,
         tags,
-    ) in db.execute(f"""SELECT rating,feedback,kind,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
+    ) in db.execute(f"""SELECT rating,feedback,kind,media_type,creator,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
       json_patch(metadata,corrections),(SELECT json_group_array(tag_key) FROM item_tags WHERE item_id=items.id)
       FROM items WHERE rating IS NOT NULL OR feedback!='[]' ORDER BY id DESC"""):
         total += 1
@@ -163,7 +167,14 @@ def analysis(db):
         reasons = json.loads(raw)
         feedback.update(reasons)
         complaints = set(REASONS["What missed"]).intersection(reasons)
-        fmt = content_format(kind, title or meta.get("title") or "", meta)
+        fmt = (
+            content_format(kind, title or meta.get("title") or "", meta)
+            if media_type in ("video", "web")
+            else media_type.replace("_", " ").title()
+        )
+        if creator:
+            channel = creator
+            identity = "name:" + catalog.rule_key("channel", creator)
         duration = meta.get("duration_seconds")
         length = None
         if isinstance(duration, (int, float)) and duration > 0:
@@ -189,6 +200,7 @@ def analysis(db):
             if channel:
                 creators.setdefault(identity, catalog.normalize_phrase(channel))
             observe("creators", identity, {"Dislike creator"})
+        observe("media", media_type, {"Poor presentation"})
         observe("formats", fmt, {"Poor presentation", "Clickbait", "Repetitive", "Too theoretical"})
         observe("lengths", length, {"Too long"})
         for tag in json.loads(tags):
@@ -243,7 +255,7 @@ def learning_path(library, db, topic):
     ids = [
         r[0]
         for r in db.execute(
-            """SELECT id FROM items WHERE kind='video' AND status!='dismissed'
+            """SELECT id FROM items WHERE status!='dismissed'
        AND metadata_status!='unavailable' AND coalesce(rating,'')!='dislike' AND
        (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),?)
        OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,?)))
@@ -275,6 +287,8 @@ def learning_path(library, db, topic):
         )
         stages[level].append(
             dict(
+                id=key,
+                media_type=row["media_type"],
                 title=title,
                 url=row["url"],
                 stage=["Introductory", "Practice", "Advanced"][level],

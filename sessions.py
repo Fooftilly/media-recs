@@ -101,7 +101,7 @@ class SessionImport:
         key = record.session_id
         if key is None:
             return
-        if key not in self.headers or kind != "video" or record.source != "agent":
+        if key not in self.headers or kind == "work" or record.source != "agent":
             raise ValueError("Invalid recommendation session link.")
         self.sizes[key] = self.sizes.get(key, 0) + 1
         if self.sizes[key] > 25 or self.agents.setdefault(key, record.agent) != record.agent:

@@ -222,7 +222,9 @@ def page_metadata(url):
             target = parts.path or "/"
             if parts.query:
                 target += "?" + parts.query
-            conn.request("GET", target, headers={"User-Agent": "yt-recs/1", "Accept": "text/html"})
+            conn.request(
+                "GET", target, headers={"User-Agent": "media-recs/1", "Accept": "text/html"}
+            )
             with conn.getresponse() as response:
                 if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
                     url = urljoin(url, response.getheader("Location"))
@@ -269,7 +271,8 @@ def process_one(library, stop=None):
             return False
         item = db.execute(
             """SELECT id,youtube_id,url,revision FROM items
-            WHERE next_refresh<=unixepoch() AND (? OR next_refresh=-1)
+            WHERE kind!='work' AND next_refresh<=unixepoch()
+            AND (next_refresh=-1 OR (? AND (source='owner' OR kind='video')))
             ORDER BY next_refresh,id LIMIT 1""",
             (settings["automatic"],),
         ).fetchone()

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { mediaLabels } from '../media'
 import { useLibrary } from '../useLibrary'
 import { useReport } from '../useReport'
 import ChoiceButtons from './ChoiceButtons.vue'
@@ -52,10 +53,11 @@ function save() {
   <p v-if="error" role="alert">{{ error }}</p>
   <p v-else-if="!data">Loading…</p>
   <template v-else-if="section === 'Learning path'">
-    <p>Suggested order from saved videos. Difficulty is estimated from titles and feedback.</p>
+    <p>Suggested order from saved media. Difficulty is estimated from titles and feedback.</p>
     <ol>
-      <li v-for="row in data" :key="row.url">
-        {{ row.stage }} · <a :href="row.url" target="_blank" rel="noreferrer">{{ row.title }}</a> ·
+      <li v-for="row in data" :key="row.id">
+        {{ row.stage }} · {{ mediaLabels[row.media_type] }} ·
+        <a :href="row.url" target="_blank" rel="noreferrer">{{ row.title }}</a> ·
         {{ row.status }}
       </li>
     </ol>
@@ -63,7 +65,7 @@ function save() {
   </template>
   <template v-else-if="section === 'Patterns'">
     <p>
-      Feedback on {{ data.analysis.reviewed }} links. These estimates guide assistants. Edit Taste
+      Feedback on {{ data.analysis.reviewed }} items. These estimates guide assistants. Edit Taste
       to set explicit preferences. Specific complaints count against the relevant dimension only.
     </p>
     <div class="actions">
@@ -72,7 +74,7 @@ function save() {
     <details v-for="(rows, name) in data.analysis.patterns" :key="name" :open="name === 'topics'">
       <summary>{{ name }}</summary>
       <p v-for="r in rows" :key="r.creator || r.label">
-        <strong>{{ r.label }}</strong>
+        <strong>{{ name === 'media' ? mediaLabels[r.label] : r.label }}</strong>
         <small v-if="r.creator?.startsWith('id:') && r.creator.slice(3) !== r.label">{{
           r.creator.slice(3)
         }}</small>
@@ -115,7 +117,8 @@ function save() {
       <p v-if="!rows.length">No recorded picks.</p>
       <p v-for="r in rows" :key="r.label">
         <strong>{{ r.label }}</strong> · {{ r.liked }} liked of {{ r.rated }} rated ·
-        {{ r.picks }} picks · {{ r.percent === null ? 'More feedback needed' : r.percent + '%' }}
+        {{ r.picks }} picks ·
+        {{ r.percent === null ? 'More feedback needed' : r.percent + '%' }}
       </p>
     </div>
   </template>

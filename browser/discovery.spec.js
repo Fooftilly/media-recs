@@ -38,7 +38,7 @@ test('filter saved video metadata and transcripts on mobile and reset', async ({
   await expect(page.locator('article a.title')).toHaveText('Router demo 1')
   await panel.getByText('Missing', { exact: true }).click()
   await expect(panel.getByLabel('Saved transcript contains')).toBeDisabled()
-  await expect(page.getByText('No matching links')).toBeVisible()
+  await expect(page.getByText('No matching items')).toBeVisible()
   await panel.getByText('Reset filters').click()
   await expect(page.locator('article a.title').filter({ hasText: 'Router demo' })).toHaveCount(2)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

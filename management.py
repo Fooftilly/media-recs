@@ -1,10 +1,12 @@
 """Owner-only edits. Each bulk request commits all changes together."""
 
 import json
+import sqlite3
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
+import media
 from catalog import validate_corrections
 from library import Group, add_membership, insert_tags, tag_name
 from organizer import record_edit
@@ -46,7 +48,7 @@ class Rename(BaseModel):
     new: str
 
 
-class Edit(BaseModel):
+class Edit(media.MediaFields):
     title: str = Field(max_length=250)
     corrections: dict
     edit_version: int | None = None
@@ -102,17 +104,30 @@ def bulk(library, body: Bulk):
                     raise ValueError("Choose a group.")
                 add_membership(db, item, body.group_id)
             else:
-                db.execute(f"UPDATE items SET {QUEUE} WHERE id=?", (item,))
+                db.execute(f"UPDATE items SET {QUEUE} WHERE id=? AND kind!='work'", (item,))
 
 
 def edit(library, item_id: int, body: Edit):
     validate_corrections(body.corrections)
     with library.transaction() as db:
         check_version(db, item_id, body.edit_version)
-        db.execute(
-            "UPDATE items SET title=?,corrections=? WHERE id=?",
-            (body.title.strip(), json.dumps(body.corrections), item_id),
-        )
+        row = db.execute(
+            "SELECT kind,media_type,creator,release_year FROM items WHERE id=?", (item_id,)
+        ).fetchone()
+        media_type = body.media_type or row["media_type"]
+        creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
+        year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
+        title = body.title.strip()
+        key = media.work_key(media_type, title, creator, year) if row["kind"] == "work" else None
+        try:
+            db.execute(
+                "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=? WHERE id=?",
+                (title, json.dumps(body.corrections), media_type, creator, year, key, item_id),
+            )
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+                raise ValueError("This work is already saved.") from error
+            raise
 
 
 def merge(library, body: Rename):

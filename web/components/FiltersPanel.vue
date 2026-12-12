@@ -4,7 +4,12 @@ import { toRefs, ref } from 'vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
-const names = { kind: 'Content', status: 'Status', source: 'Source', metadata_status: 'Metadata' }
+const names = {
+  kind: 'Content',
+  status: 'Status',
+  source: 'Source',
+  metadata_status: 'Metadata',
+}
 function setCaptions(value) {
   ui.filters.captions = value
   if (value === 'missing') ui.filters.transcript_text = ''
@@ -29,6 +34,7 @@ function reset() {
 </script>
 <template>
   <h2>Filter library</h2>
+
   <ChoiceButtons
     v-for="(values, key) in options"
     :key="key"

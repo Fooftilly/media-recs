@@ -12,7 +12,7 @@ from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
 
 META = "json_patch(metadata,corrections)"
-CHANNEL = f"coalesce(json_extract({META},'$.channel'),channel_hint,'')"
+CHANNEL = f"coalesce(CASE WHEN kind!='video' THEN nullif(creator,'') END,json_extract({META},'$.channel'),channel_hint,'')"
 ORDER = {
     "Newest": "created DESC,id DESC",
     "Oldest": "created,id",
@@ -29,7 +29,7 @@ class Browse(Filters):
     span: int = Field(default=1, ge=1, le=3)
     sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
     source: Literal["agent", "owner"] | None = None
-    metadata_status: Literal["ready", "failed", "queued", "unavailable"] | None = None
+    metadata_status: Literal["ready", "failed", "queued", "unavailable", "manual"] | None = None
     later: bool = False
     health: Literal["untagged", "missing", "duplicates", "unavailable"] | None = None
     creator: str | None = Field(default=None, max_length=250)
@@ -45,7 +45,7 @@ class Browse(Filters):
 TITLE = f"fold(trim(coalesce(nullif(title,''),json_extract({META},'$.title'),'')))"
 HEALTH = {
     "untagged": "NOT EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id)",
-    "missing": "metadata='{}'",
+    "missing": "kind!='work' AND metadata='{}'",
     "duplicates": f"{TITLE} IN (SELECT {TITLE} FROM items WHERE {TITLE}!='' GROUP BY {TITLE} HAVING count(*)>1)",
     "unavailable": "metadata_status='unavailable'",
 }
@@ -81,8 +81,9 @@ def conditions(params, *, exact_channel=False):
         # Preserve literal substring and URL search, including punctuation.
         tests.append(
             f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
+            OR instr(fold(creator),:term) OR instr(media_type,:term) OR instr(coalesce(release_year,''),:term)
             OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
-            OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
+            OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id,'')),:term)
             OR instr(fold({CHANNEL}),:term)
             OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term))
             OR EXISTS(SELECT 1 FROM json_each({META}) WHERE key IN ('title','author','description')
@@ -108,7 +109,7 @@ def queue(db):
     )
     state["manual"] = db.execute("SELECT count(*) FROM items WHERE next_refresh=-1").fetchone()[0]
     state["due"] = db.execute(
-        "SELECT count(*) FROM items WHERE next_refresh<=unixepoch()"
+        "SELECT count(*) FROM items WHERE kind!='work' AND next_refresh<=unixepoch() AND (source='owner' OR kind='video' OR next_refresh=-1)"
     ).fetchone()[0]
     state["settings"] = dict(
         db.execute("SELECT automatic,days,retry_hours FROM settings").fetchone()

@@ -190,7 +190,7 @@ test('each editor mode labels the dialog with its active heading', async () => {
   for (const [mode, label] of Object.entries({
     edit: 'Edit details',
     transcript: 'Saved transcript',
-    links: 'Add links',
+    links: 'Add media',
     comment: 'Your comment',
     tags: 'Add tags',
     rename: 'Rename group',
@@ -492,6 +492,9 @@ test('refreshes fill untouched fields and never promote publisher metadata to ow
     id: 4,
     youtube_id: 'abcdefghijk',
     edit_version: 3,
+    media_type: 'video',
+    creator: '',
+    release_year: null,
     title: '',
     metadata: {
       title: 'On steel',
@@ -528,6 +531,9 @@ test('refreshes fill untouched fields and never promote publisher metadata to ow
   await wrapper.get('form').trigger('submit')
   expect(ui.api).toHaveBeenCalledWith('/items/4/details', 'PUT', {
     edit_version: 3,
+    media_type: 'video',
+    creator: '',
+    release_year: null,
     title: '',
     corrections: { description: 'My draft', duration_seconds: 27 },
   })
