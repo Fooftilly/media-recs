@@ -178,9 +178,7 @@ def analysis(db):
                 else "60+ min"
             )
 
-        def observe(
-            group, value, negative, rating=rating, complaints=complaints, context=context
-        ):
+        def observe(group, value, negative, rating=rating, complaints=complaints, context=context):
             if value and rating:
                 # A targeted complaint is evidence for that dimension only.
                 signal = rating

@@ -131,7 +131,7 @@ if __name__ == "__main__":
         print(json.dumps(tunnel(args.host, args.uuid, args.credentials), indent=2))
     elif args.command == "doctor":
         try:
-            report = diagnostics(Library(selected_database()))
+            report = diagnostics(Library())
         except ValueError as exc:
             sys.exit(
                 f"{exc} Keep the original file. Use the matching build to export JSON, then choose --database with an unused path and Replace from archive in Library tools."
@@ -144,14 +144,16 @@ if __name__ == "__main__":
             )
         )
     elif args.command == "backup":
-        backup(Library(selected_database()), args.file)
+        backup(Library(), args.file)
     else:
-        path = selected_database()
-        if path.exists():
-            backup(Library(path), Path(str(path) + f".before-restore-{time.time_ns()}.sqlite3"))
+        path, must_exist = selected_database()
+        existing = path.exists()
+        library = Library(path, must_exist=must_exist or existing)
+        if existing:
+            backup(library, Path(str(path) + f".before-restore-{time.time_ns()}.sqlite3"))
         if args.command == "restore-archive":
             from transfer import restore_file
 
-            print(json.dumps(restore_file(Library(path), args.file)))
+            print(json.dumps(restore_file(library, args.file)))
         else:
-            restore(Library(path), args.file)
+            restore(library, args.file)

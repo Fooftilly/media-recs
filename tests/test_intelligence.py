@@ -93,6 +93,9 @@ class DiscoveryTests(LibraryCase):
         self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [3, 2])
         self.owner.post("/items/1/tags", json={"tags": ["new"]}).raise_for_status()
         self.assertFalse(self.call("find_similar", item_id=1)["items"])
+        other = self.call("find_similar", item_id=2)
+        self.assertTrue(other["index"]["stale"])
+        self.assertEqual(other["items"], [])
         self.owner.delete("/similarity").raise_for_status()
         self.assertFalse(self.owner.get("/discovery").json()["index"]["vectors"])
 
@@ -207,7 +210,9 @@ class DiscoveryTests(LibraryCase):
 
     def test_corpus_changes_invalidate_surviving_vectors(self):
         for i, title in enumerate(["automobile", "car", "automobile car"]):
-            self.owner.post("/items", json=dict(urls=[PAGE + str(i)], title=title)).raise_for_status()
+            self.owner.post(
+                "/items", json=dict(urls=[PAGE + str(i)], title=title, rating="neutral")
+            ).raise_for_status()
         self.owner.post("/similarity").raise_for_status()
         self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [3, 2])
         self.owner.delete("/items/3").raise_for_status()
