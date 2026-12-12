@@ -37,6 +37,7 @@ class AccessTests(LibraryCase):
                 "add_tags",
                 "search_library",
                 "preferences",
+                "get_recommendation_stats",
                 "get_item",
             },
         )

@@ -125,8 +125,8 @@ def criteria(filters, query):
             args.append(value)
     meta = "json_patch(metadata,corrections)"
     if filters.channel:
-        tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
-                       OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
+        tests.append(f"""(channel_key(?)=channel_key({channel_field("channel")})
+                       OR ?={channel_field("channel_id")})""")
         args.extend([filters.channel, filters.channel.strip()])
     field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
     for op, day in [(">=", filters.since), ("<=", filters.until)]:
@@ -150,6 +150,12 @@ def rules(db):
 
 def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
+def channel_field(field: Literal["channel", "channel_id"]):
+    """Apply a hint to missing metadata first. Owner corrections can clear either field."""
+    return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
+        nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
 
 
 def rule_key(kind, value):

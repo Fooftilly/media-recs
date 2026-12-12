@@ -30,6 +30,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
+| insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |

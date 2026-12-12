@@ -30,8 +30,9 @@ export function sessionApi(key, session, expire) {
       session.throwIfAborted()
       return result
     } catch (error) {
-      // Binary downloads run outside the page lifecycle and its 401 handler.
-      if (options.binary && error.status === 401 && !signal.aborted) expire(error)
+      // Panel reads and binary downloads run outside the page lifecycle and its 401 handler.
+      if ((options.binary || options.standalone) && error.status === 401 && !signal.aborted)
+        expire(error)
       throw error
     }
   }
