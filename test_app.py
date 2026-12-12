@@ -190,6 +190,8 @@ class LibraryTest(unittest.TestCase):
             run.return_value.stdout = json.dumps(info)
             self.assertTrue(metadata.process_one(self.db))
             self.assertIn("--skip-download", run.call_args.args[0])
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("--js-runtimes") + 1], "node")
             self.assertFalse(metadata.process_one(self.db))
         (summary,) = self.call("sample_preferences")["result"]
         self.assertNotIn("description", summary["metadata"])
@@ -249,37 +251,23 @@ class LibraryTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             metadata.page_metadata("http://127.0.0.1/article")
 
-    def test_migrate_original_database(self):
-        path = self.db.path.with_name("original.sqlite3")
-        with sqlite3.connect(path) as db:
-            db.executescript("""
-                CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT UNIQUE NOT NULL,
-                    kind TEXT, title TEXT, reason TEXT, source TEXT, rating TEXT, created TEXT);
-                CREATE TABLE topics(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE);
-                CREATE TABLE memberships(item_id INTEGER REFERENCES items ON DELETE CASCADE,
-                    group_id INTEGER REFERENCES topics ON DELETE CASCADE, PRIMARY KEY(item_id,group_id));
-                INSERT INTO topics VALUES(1,'Music');
-                INSERT INTO items VALUES(4,'https://www.youtube.com/watch?v=abcdefghijk',
-                    'video','Title','Why','agent','like','2026-01-01');
-                INSERT INTO items VALUES(6,'https://example.org/article',
-                    'page','Page','','owner','neutral','2026-01-01');
-                INSERT INTO memberships VALUES(4,1);
-                INSERT INTO items VALUES(7,'https://youtu.be/abcdefghijk',
-                    'video','','','owner',NULL,'2026-01-03');
-                INSERT INTO topics VALUES(2,'Lessons');
-                INSERT INTO memberships VALUES(7,1);
-                INSERT INTO memberships VALUES(7,2);
-            """)
+    def test_incompatible_database_is_untouched(self):
+        import manage
+
+        path = self.db.path.with_name("different.sqlite3")
+        db = sqlite3.connect(path)
+        with db:
+            db.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, url TEXT)")
+            db.execute("INSERT INTO items VALUES(1, ?)", (VIDEO,))
         db.close()
-        migrated = Library(path)
-        self.assertEqual(migrated.items(), Library(path).items())
-        page, video = migrated.items()
-        self.assertEqual(page["url"], PAGE)
-        self.assertEqual(video["groups"], [1, 2])
-        self.assertEqual(video["youtube_id"], "abcdefghijk")
-        self.assertEqual(video["rating"], "like")
-        self.assertEqual(video["reason"], "Why")
-        self.assertEqual(video["metadata_status"], "queued")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "YT_RECS_DB"):
+            Library(path)
+        self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()
+        with self.assertRaisesRegex(ValueError, "current schema"):
+            manage.restore(self.db, path)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.db.items()[0]["url"], PAGE)
 
     def test_owner_worker_processes_pending_mcp_insert(self):
         self.call("recommend_videos", videos=[PICK])
@@ -333,18 +321,12 @@ class LibraryTest(unittest.TestCase):
         self.owner.patch("/items/1", json={"rating": None}).raise_for_status()
         self.assertEqual(self.call("sample_preferences")["result"], [])
 
-    def test_comment_migration_and_scope(self):
+    def test_comment_defaults_and_scope(self):
         self.owner.post(
             "/items", json={"urls": [PAGE, VIDEO], "rating": "neutral"}
         ).raise_for_status()
-        with self.db.connect() as db:
-            for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
-                db.execute("DROP TRIGGER " + row[0])
-            db.execute("DROP VIEW documents")
-            db.execute("DROP TABLE library_fts")
-            db.execute("ALTER TABLE items DROP COLUMN user_comment")
-        migrated = Library(self.db.path)
-        self.assertEqual([item["user_comment"] for item in migrated.items()], ["", ""])
+        reopened = Library(self.db.path)
+        self.assertEqual([item["user_comment"] for item in reopened.items()], ["", ""])
         self.owner.put("/items/1/comment", json={"user_comment": "Page"}).raise_for_status()
         self.assertEqual(self.call("lookup", url=PAGE)["result"][0]["user_comment"], "Page")
         self.assertEqual(
