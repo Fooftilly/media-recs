@@ -2,10 +2,10 @@
 
 from typing import Annotated
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server import MCPServer
 from pydantic import Field
 
-from access import MCP_PORT, audited, identity
+from access import audited, identity
 from catalog import Filters, compact, rules
 from library import Group, Library, Recommendation
 
@@ -34,15 +34,8 @@ Never claim a duplicate or a failed save as a new saved recommendation.
 """
 
 
-def build_mcp(library: Library, port=MCP_PORT):
-    server = FastMCP(
-        "yt-recs",
-        instructions=INSTRUCTIONS,
-        host="127.0.0.1",
-        port=port,
-        stateless_http=True,
-        json_response=True,
-    )
+def build_mcp(library: Library):
+    server = MCPServer("yt-recs", instructions=INSTRUCTIONS)
 
     @server.tool()
     @audited(library)

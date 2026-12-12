@@ -8,6 +8,8 @@ import sqlite3
 from contextvars import ContextVar
 from functools import wraps
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 OWNER_PORT = int(os.getenv("YT_RECS_OWNER_PORT", "8793"))
 MCP_PORT = int(os.getenv("YT_RECS_MCP_PORT", "8792"))
 REMOTE_PORT = int(os.getenv("YT_RECS_REMOTE_PORT", "8794"))
@@ -82,8 +84,10 @@ def audited(library, *, mutation=False):
                             blocked = sum("blocked" in r for r in result)
                             outcome = f"{added} added, {blocked} blocked"
                         record(db, operation, outcome)
-            except Exception:
+            except Exception as exc:
                 record_best_effort(library, operation, "failed")
+                if isinstance(exc, ValueError):
+                    raise ToolError(str(exc)) from exc
                 raise
             if not mutation:
                 record_best_effort(library, operation, "ok")

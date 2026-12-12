@@ -129,7 +129,10 @@ def owner_app(db, key):
 
 def agent_app(db, key=None):
     port = REMOTE_PORT if key is None else MCP_PORT
-    return protect(build_mcp(db, port).streamable_http_app(), key, port, library=db)
+    app = build_mcp(db).streamable_http_app(
+        host="127.0.0.1", stateless_http=True, json_response=True
+    )
+    return protect(app, key, port, library=db)
 
 
 if __name__ == "__main__":
