@@ -48,14 +48,19 @@ class Batch:
         # Freeze the history boundary so today's batch doesn't cool itself down.
         self.last = db.execute("SELECT coalesce(max(id),0) FROM items").fetchone()[0]
 
-    def consider(self, v, tags):
+    def consider(self, v, tags, kind):
         c = self.config
         channels = {
             catalog.rule_key("channel", key) for key in (v.channel_id, v.channel, v.creator) if key
         }
         topics = {tag.casefold() for tag in tags}
-        if (c.channel_limit or c.channel_days) and not channels:
-            return "Supply a channel for diversity checks"
+        if c.channel_limit or c.channel_days:
+            if kind == "video" and (
+                not v.channel or not catalog.CHANNEL_ID.fullmatch(v.channel_id or "")
+            ):
+                return "Supply channel and a valid channel_id for diversity checks"
+            if kind == "page" and not (v.creator or v.channel):
+                return "Supply a creator or publisher for diversity checks"
         if (c.topic_limit or c.topic_days) and not topics:
             return "Supply topics for diversity checks"
         if c.channel_limit and any(self.channels[k] >= c.channel_limit for k in channels):

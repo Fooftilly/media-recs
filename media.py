@@ -2,9 +2,9 @@
 
 import json
 import unicodedata
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 MediaType = Literal[
     "video",
@@ -27,7 +27,7 @@ READING = ("book", "paper", "article", "online_text")
 
 class MediaFields(BaseModel):
     media_type: MediaType | None = None
-    creator: str = Field(default="", max_length=200)
+    creator: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
     release_year: int | None = Field(default=None, ge=1, le=9999)
 
 
