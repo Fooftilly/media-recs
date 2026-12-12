@@ -240,7 +240,7 @@ def chatgpt(lock, prepare):
                         while tunnel.poll() is None:
                             try:
                                 healthy = chatgpt_setup.connected(url)
-                            except SystemExit as exc:
+                            except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
                             if healthy:

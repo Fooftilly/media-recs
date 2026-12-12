@@ -161,6 +161,10 @@ def configure(lock, run, prepare):
     return [client, "run", *options], env
 
 
+class Rejected(SystemExit):
+    """The control plane rejected this connection."""
+
+
 def connected(url_file):
     # The client can report readiness before the first successful OpenAI poll.
     try:
@@ -183,7 +187,7 @@ def connected(url_file):
                 if not isinstance(details, dict):
                     return False
                 if details.get("http_status") in (401, 403, 404):
-                    sys.exit(
+                    raise Rejected(
                         "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
                     )
                 return (
