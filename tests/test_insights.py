@@ -91,3 +91,32 @@ class InsightTests(LibraryCase):
         for report in (self.owner.get("/insights").json(), self.call("get_recommendation_stats")):
             self.assertEqual(len(report["rows"]), 1)
             self.assertEqual(report["rows"][0]["like_pct"], 50.0)
+
+    def test_empty_channel_correction_overrides_hint(self):
+        self.call(
+            "recommend_videos", videos=[dict(PICK, channel="Hint", channel_id="UC" + "A" * 22)]
+        )
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Example", "corrections": {"channel": "Corrected", "channel_id": ""}},
+        ).raise_for_status()
+        (row,) = self.owner.get("/insights").json()["rows"]
+        self.assertEqual((row["bucket"], row["label"]), ("name:corrected", "Corrected"))
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Example", "corrections": {"channel": "", "channel_id": ""}},
+        ).raise_for_status()
+        (row,) = self.owner.get("/insights").json()["rows"]
+        self.assertEqual(row["label"], "Unknown channel")
+
+    def test_period_boundary_uses_one_timestamp(self):
+        from insights import Report, recommendation_stats
+
+        self.call("recommend_videos", videos=[PICK])
+        with self.db.transaction() as db:
+            db.execute("UPDATE items SET created='2026-01-01 00:00:00'")
+            clock = iter(["2026-01-01 00:00:00", "2026-01-01 00:00:01"])
+            db.create_function("datetime", 2, lambda now, delta: next(clock))
+            result = recommendation_stats(db, Report(days=30))
+        self.assertEqual(result["totals"]["picks"], 1)
+        self.assertEqual([r["picks"] for r in result["rows"]], [1])

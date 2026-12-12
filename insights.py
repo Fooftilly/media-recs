@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from catalog import Filters, criteria
+from catalog import Filters, channel_field, criteria
 from library import tag_name
 
 
@@ -51,8 +51,9 @@ def recommendation_stats(db, report):
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
         args.append(tag_name(report.tag).casefold())
     if report.days is not None:
-        tests.append("created >= datetime('now', ?)")
-        args.append(f"-{report.days} days")
+        tests.append("created >= ?")
+        cutoff = db.execute("SELECT datetime('now', ?)", (f"-{report.days} days",)).fetchone()[0]
+        args.append(cutoff)
     where = " WHERE " + " AND ".join(tests)
     totals = db.execute(f"SELECT {COUNTS} FROM items" + where, args).fetchone()
     source = "items"
@@ -64,9 +65,8 @@ def recommendation_stats(db, report):
         key, label = "substr(created,1,7)", "substr(created,1,7)"
         order = "bucket DESC"
     else:
-        meta = "json_patch(metadata,corrections)"
-        name = f"coalesce(nullif(json_extract({meta},'$.channel'),''),channel_hint)"
-        channel_id = f"coalesce(nullif(json_extract({meta},'$.channel_id'),''),channel_id_hint)"
+        name = channel_field("channel")
+        channel_id = channel_field("channel_id")
         key = f"coalesce('id:'||{channel_id}, 'name:'||channel_key({name}))"
         label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
     rows = db.execute(
