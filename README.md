@@ -549,7 +549,8 @@ this procedure as project instructions:
 The UI and MCP share these optional filters:
 
 - `min_minutes` and `max_minutes` are inclusive whole minutes from 1 to
-  1440. A maximum of 10 minutes excludes a 601-second video.
+  1440. They use the saved duration, including corrections, for any media type
+  with or without a link. A maximum of 10 minutes excludes a 601-second item.
 - `language` matches a case-insensitive language code and its variants.
   For example, `en` matches `en-GB`. Missing metadata cannot match a
   duration, language, publication date or broadcast constraint.
@@ -557,7 +558,7 @@ The UI and MCP share these optional filters:
   `post_live` from the most recent saved metadata.
 - `captions` accepts `saved` or `missing`. `transcript_text` searches a
   literal phrase in saved captions, ignoring case. No external requests
-  run during search. Duration, broadcast and caption filters select videos.
+  run during search. Broadcast and caption filters require a YouTube link.
 
 Use `search_library` for SQLite FTS5 word-prefix search over titles,
 descriptions, channels, comments, reasons, tags and saved transcripts.
@@ -704,7 +705,8 @@ regular group changes membership directly. Use the clock on a card to queue it.
 In Save for later, drag a card before another or use Up and Down.
 
 Open Organize for health checks, tag cleanup, channel histories and the recycle
-bin. Similar names and duplicate titles are suggestions. Review them first.
+bin. Creator histories include attributed media. YouTube channel IDs
+distinguish channels with the same name. Page publisher IDs do not identify authors. Similar names and duplicate titles are suggestions. Review them first.
 Undo retains up to 50 recent operations, including deleted links and groups,
 bulk changes and global tag changes. Undo conflicting changes newest first.
 Forget permanently removes an undo record. Full SQLite backups include this

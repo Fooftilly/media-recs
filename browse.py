@@ -32,7 +32,8 @@ class Browse(Filters):
     metadata_status: Literal["ready", "failed", "queued", "unavailable", "manual"] | None = None
     later: bool = False
     health: Literal["untagged", "missing", "duplicates", "unavailable"] | None = None
-    creator: str | None = Field(default=None, max_length=250)
+    # Exact creator keys include a prefix and may expand during Unicode case folding.
+    creator: str | None = None
     query: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")

@@ -127,6 +127,60 @@ class OrganizerTests(LibraryCase):
         self.revert().raise_for_status()
         self.assertEqual(self.db.items(item_id=1)[0]["groups"], [1])
 
+    def test_channel_counts_profile_and_browse_include_attributed_pages(self):
+        self.owner.patch("/items/1", json={"rating": "dislike"}).raise_for_status()
+        self.owner.put(
+            "/items/2/details", json={"title": "Article", "corrections": {"channel": "Lab"}}
+        ).raise_for_status()
+
+        def check_channel(ids, ratings):
+            [row] = self.owner.get("/organize?kind=channels").json()
+            self.assertEqual(row["creator"], "name:lab")
+            self.assertEqual((row["links"], row["rated"], row["liked"]), (len(ids), len(ids), 1))
+            profile = self.call("get_channel_profile", creator="lab")
+            self.assertEqual(profile["ratings"], ratings)
+            self.assertEqual([item["id"] for item in profile["history"]], ids)
+            self.assertEqual(self.call("get_channel_profile", creator=row["creator"]), profile)
+            page = self.owner.get("/page", params={"creator": row["creator"]}).json()
+            self.assertEqual([item["id"] for item in page["items"]], ids)
+
+        check_channel([2, 1], {"like": 1, "dislike": 1})
+        self.owner.delete("/items/1").raise_for_status()
+        check_channel([2], {"like": 1})
+
+    def test_channel_search_matches_all_names_without_splitting_counts(self):
+        channel_id = "UC" + "A" * 22
+        # Page publisher IDs do not identify authors. Use two YouTube links for this ID.
+        response = self.owner.post(
+            "/items", json={"urls": ["https://youtu.be/aliasTest01"], "rating": "like"}
+        )
+        response.raise_for_status()
+        second = response.json()[0]["id"]
+        for item_id, name in ((1, "Alpha Lab"), (second, "Zeta Lab")):
+            self.owner.put(
+                f"/items/{item_id}/details",
+                json={
+                    "title": "Example",
+                    "corrections": {"channel": name, "channel_id": channel_id},
+                },
+            ).raise_for_status()
+
+        def search(query):
+            return self.owner.get("/organize", params={"kind": "channels", "q": query}).json()
+
+        [row] = search("")
+        self.assertEqual(row["creator"], "id:" + channel_id)
+        self.assertEqual(
+            (row["links"], row["rated"], row["liked"], row["recommended"]), (2, 1, 1, 1)
+        )
+        for query in ("alp", "ZETA", channel_id):
+            with self.subTest(query=query):
+                self.assertEqual(search(query), [row])
+        self.assertEqual(search("unrelated"), [])
+        profile = self.call("get_channel_profile", creator="Zeta Lab")
+        self.assertEqual(profile["creator"], row["creator"])
+        self.assertEqual([item["id"] for item in profile["history"]], [second, 1])
+
     def test_exact_profile_is_not_lost_in_substring_results(self):
         with self.db.connect() as db:
             db.executemany(
@@ -258,3 +312,29 @@ class OrganizerTests(LibraryCase):
                 self.assertEqual(after["total"], before["total"])
                 self.assertEqual((after["views"], after["later"]), ([], 0))
                 self.assertEqual(self.owner.get("/recycle").json(), [])
+
+    def test_long_creator_keys_round_trip_through_profiles_browse_and_views(self):
+        for field, value, expected in [
+            ("channel", "A" * 246, "name:" + "a" * 246),
+            ("channel", "ﬃ" * 5000, "name:" + "ffi" * 5000),
+            ("channel_id", "Q" * 5000, "id:" + "Q" * 5000),
+        ]:
+            with self.subTest(field=field, size=len(value)):
+                self.owner.put(
+                    "/items/1/details", json={"title": "Lab", "corrections": {field: value}}
+                ).raise_for_status()
+                [row] = self.owner.get("/organize?kind=channels").json()
+                key = row["creator"]
+                self.assertEqual(key, expected)
+                for path in ("/library", "/page"):
+                    page = self.owner.get(path, params={"creator": key})
+                    self.assertEqual(page.status_code, 200)
+                    self.assertEqual([i["id"] for i in page.json()["items"]], [1])
+                profile = self.owner.get("/organize", params={"kind": "creator", "q": key})
+                self.assertEqual(profile.status_code, 200)
+                self.assertEqual(profile.json(), self.call("get_channel_profile", creator=key))
+                self.assertEqual([i["id"] for i in profile.json()["history"]], [1])
+                self.owner.post(
+                    "/views",
+                    json={"kind": "smart", "name": str(len(key)), "spec": {"creator": key}},
+                ).raise_for_status()

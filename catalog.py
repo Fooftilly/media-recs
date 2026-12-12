@@ -33,8 +33,18 @@ class Filters(BaseModel):
     tags_all: str = Field(default="", max_length=1525)
     tags_any: str = Field(default="", max_length=1525)
     tags_none: str = Field(default="", max_length=1525)
-    min_minutes: int | None = Field(default=None, ge=1, le=1440)
-    max_minutes: int | None = Field(default=None, ge=1, le=1440)
+    min_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Minimum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
+    max_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Maximum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
     language: str | None = Field(default=None, max_length=64)
     live_status: Literal["not_live", "is_live", "is_upcoming", "was_live", "post_live"] | None = (
         None
@@ -189,13 +199,7 @@ def criteria(filters, query):
         tests.append(f"({match}){op}")
         args.extend(values)
     phrase = (filters.transcript_text or "").strip()
-    if (
-        filters.min_minutes
-        or filters.max_minutes
-        or filters.live_status
-        or filters.captions
-        or phrase
-    ):
+    if filters.live_status or filters.captions or phrase:
         tests.append("kind='video'")
     for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
         if minutes:

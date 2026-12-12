@@ -43,18 +43,24 @@ function remove(item) {
 function later(action, target) {
   ui.change('/later/' + props.item.id, 'POST', { action, target })
 }
+function startDrag(e) {
+  if (!ui.filters.later || ui.writing || !ui.pageReady) return
+  ui.draggedLater = props.item.id
+  e.dataTransfer.setData('application/x-media-recs', props.item.id)
+}
 function drop(e) {
   const source = Number(e.dataTransfer.getData('application/x-media-recs'))
-  if (ui.filters.later && ui.pageReady && source && source !== props.item.id)
+  if (!source || source !== ui.draggedLater) return
+  ui.draggedLater = null
+  if (ui.filters.later && ui.pageReady && !ui.writing && source !== props.item.id)
     ui.change('/later/' + source, 'POST', { action: 'before', target: props.item.id })
 }
 </script>
 <template>
   <article
-    :draggable="!!ui.filters.later"
-    @dragstart="
-      ui.filters.later && $event.dataTransfer.setData('application/x-media-recs', item.id)
-    "
+    :draggable="!!ui.filters.later && ui.pageReady && !ui.writing"
+    @dragstart="startDrag"
+    @dragend="ui.draggedLater = null"
     @dragover.prevent
     @drop.prevent="drop"
     :class="{ selected: ui.checked.includes(item.id) }"
@@ -147,6 +153,7 @@ function drop(e) {
           :title="item.later ? 'Remove from saved queue' : 'Save for later'"
           :aria-label="item.later ? 'Remove from saved queue' : 'Save for later'"
           :aria-pressed="!!item.later"
+          :disabled="!ui.pageReady || ui.writing"
           @click="later(item.later ? 'remove' : 'add')"
         >
           <Clock />

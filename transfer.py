@@ -273,6 +273,14 @@ def apply_records(library, data, mode):
                     raise ValueError("A manual refresh must be queued.")
                 if mode != "restore":
                     record.next_refresh = 0
+            # Agent pages have no automatic lookup to service a queued state.
+            if (
+                kind == "page"
+                and record.source == "agent"
+                and record.next_refresh != -1
+                and record.metadata_status == "queued"
+            ):
+                record.metadata_status = "ready" if record.metadata else "manual"
             if record.created is not None:
                 stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
                 if stamp.isoformat(sep=" ") != record.created:

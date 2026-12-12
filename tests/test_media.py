@@ -161,6 +161,45 @@ class MediaTests(LibraryCase):
             fetch.assert_called_once()
         self.assertEqual(self.owner.get("/queue").json()["due"], 0)
 
+    def test_merge_clears_pending_agent_page_requests_but_restore_keeps_them(self):
+        def load(text, mode):
+            self.owner.post(
+                "/import", json=dict(mode=mode, format="json", text=text)
+            ).raise_for_status()
+
+        empty = self.owner.get("/export/json").text
+        self.add()
+        other = dict(FILM, url="https://example.org/second-film", title="New Lines")
+        self.call("recommend_media", items=[FILM, other])
+        self.owner.post("/items/2/refresh").raise_for_status()
+        with patch("metadata.fetch", return_value={"title": "Fetched title"}):
+            self.assertTrue(metadata.process_one(self.db))
+        for item_id in (2, 3):
+            self.owner.post(f"/items/{item_id}/refresh").raise_for_status()
+        archive = self.owner.get("/export/json").text
+
+        load(empty, "restore")
+        load(archive, "merge")
+        self.owner.patch("/settings", json={"automatic": True}).raise_for_status()
+        state = self.owner.get("/queue").json()
+        self.assertEqual(state["queue"], {"manual": 2, "ready": 1})
+        self.assertEqual((state["due"], state["manual"]), (0, 0))
+        pages = {row["url"]: row for row in self.owner.get("/page?kind=page").json()["items"]}
+        self.assertEqual(pages[FILM["url"]]["metadata_status"], "ready")
+        self.assertEqual(pages[FILM["url"]]["metadata"]["title"], "Fetched title")
+        self.assertEqual(pages[other["url"]]["metadata_status"], "manual")
+        with patch("metadata.fetch") as fetch:
+            self.assertFalse(metadata.process_one(self.db))
+            fetch.assert_not_called()
+
+        load(archive, "restore")
+        state = self.owner.get("/queue").json()
+        self.assertEqual(state["queue"], {"manual": 1, "queued": 2})
+        self.assertEqual((state["due"], state["manual"]), (2, 2))
+        with patch("metadata.fetch", return_value={"title": "Rechecked"}) as fetch:
+            self.assertTrue(metadata.process_one(self.db))
+            fetch.assert_called_once()
+
     def test_mixed_media_policy_and_atomicity(self):
         self.add()
         known = dict(
