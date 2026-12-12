@@ -61,3 +61,4 @@ p { margin:6px 0; color:#5e667a; overflow-wrap:anywhere }
   h1 { font-size:26px }
   dialog { padding:19px; margin:4vh auto }
 }
+summary { cursor:pointer; color:#596681; font-size:13px; margin:8px 0 }
