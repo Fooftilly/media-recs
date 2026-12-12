@@ -62,3 +62,8 @@ p { margin:6px 0; color:#5e667a; overflow-wrap:anywhere }
   dialog { padding:19px; margin:4vh auto }
 }
 summary { cursor:pointer; color:#596681; font-size:13px; margin:8px 0 }
+.feedback { white-space:pre-wrap; background:#f6f7fa; padding:10px 13px; border-radius:9px; color:#30384f }
+.feedback small { margin-bottom:4px }
+.tags { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 }
+.tags button { padding:4px 10px; background:#edf1fb; color:#40568b; font-size:13px; border-radius:18px; overflow-wrap:anywhere; max-width:100% }
+dialog label span { font-size:13px; font-weight:400; color:#646e85 }
