@@ -207,7 +207,13 @@
     const id = currentVideoId(),
       key = keyNow()
     if (!id || !portOf(key)) return alert('Open a video and connect yt-recs first.')
+    const state = current
+    if (!state || state.id !== id) return
     let values = {}
+    if (name === 'restart') {
+      if (!player(id) || !confirm('Clear the saved position and play from the start?')) return
+      values = { seconds: 0 }
+    }
     if (name === 'rate') {
       const rating = prompt('Rating · like, neutral or dislike')?.trim().toLowerCase()
       if (!rating) return
@@ -228,15 +234,18 @@
     }
     if (currentVideoId() !== id || key !== keyNow()) return
     try {
-      const result = await action(key, id, name, values)
-      if (id !== currentVideoId() || key !== keyNow()) return
+      const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
+      if (id !== currentVideoId() || key !== keyNow() || current !== state) return
       if (name === 'status') return alert(result.saved ? 'Already saved' : 'Not saved')
       if (name === 'details')
         return alert((result.rating || 'Unrated') + '\n' + (result.comment || 'No comment'))
-      if (name === 'resume') {
+      if (name === 'resume' || name === 'restart') {
         const video = player(id)
-        if (!video || !result.seconds) return alert('No saved position or player unavailable.')
-        video.currentTime = result.seconds
+        if (!video || (name === 'resume' && !result.seconds))
+          return alert('No saved position or player unavailable.')
+        video.currentTime = name === 'restart' ? 0 : result.seconds
+        state.resolved = true
+        state.button.textContent = '✓ Already saved'
         return
       }
       alert('Updated in yt-recs')
@@ -269,7 +278,30 @@
       }
     }
     state.updating = (async () => {
+      if (!ended && enabled('progress') && !state.resolved) {
+        if (state.pendingResume) return
+        try {
+          const { seconds: saved } = await action(key, id, 'resume')
+          if (current !== state || state.resolved || key !== keyNow() || !enabled('progress'))
+            return
+          if (saved > 0) {
+            state.pendingResume = true
+            state.button.textContent = 'Saved · Choose Resume or Restart in menu'
+            return
+          }
+          if (saved !== 0) return
+          state.resolved = true
+        } catch (status) {
+          if (current === state && status === 403) state.button.textContent = notice(status)
+          return
+        }
+      }
+      if (current !== state) return
       if (ended || seconds !== state.position) await report('progress', { seconds })
+      if (ended) {
+        state.resolved = true
+        state.pendingResume = false
+      }
       if (ended) await report('watched')
     })()
     try {
@@ -425,6 +457,7 @@
     tag: 'Add tags',
     group: 'Add to group',
     resume: 'Resume playback',
+    restart: 'Restart playback',
   })) {
     GM_registerMenuCommand('yt-recs · ' + caption, () => menu(name))
   }

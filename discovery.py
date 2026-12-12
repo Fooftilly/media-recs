@@ -246,7 +246,11 @@ def learning_path(library, db, topic):
         )
     ]
     stages = [[], [], []]
-    for row in library.items(ids=ids, full=False) if ids else []:
+    if not ids:
+        return []
+    hydrated = {r["id"]: r for r in library.items(ids=ids, full=False)}
+    for key in ids:
+        row = hydrated[key]
         if row["excluded"]:
             continue
         title = row["title"] or row["metadata"].get("title") or row["url"]
@@ -271,11 +275,7 @@ def learning_path(library, db, topic):
                 status=row["status"],
             )
         )
-    return [
-        item
-        for stage in stages
-        for item in sorted(stage, key=lambda r: r["status"] != "pending")[:5]
-    ]
+    return [item for stage in stages for item in stage[:5]]
 
 
 def routes(app, library):

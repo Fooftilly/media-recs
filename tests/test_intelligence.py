@@ -106,3 +106,13 @@ class DiscoveryTests(LibraryCase):
         self.assertEqual([r["id"] for r in self.call("find_similar", item_id=1)["items"]], [2])
         self.assertEqual(len(self.owner.get("/path?topic=automobile").json()), 2)
         self.assertEqual(self.owner.get("/path?topic=old").json(), [])
+
+    def test_path_keeps_older_likes_in_a_full_stage(self):
+        self.call(
+            "recommend_videos", videos=[pick(i, "Lab", "Science", f"Lesson {i}") for i in range(6)]
+        )
+        self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+        self.assertEqual(
+            [r["title"] for r in self.owner.get("/path?topic=science").json()],
+            ["Lesson 0", "Lesson 5", "Lesson 4", "Lesson 3", "Lesson 2"],
+        )

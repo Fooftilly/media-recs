@@ -223,12 +223,18 @@ test('scoped menus, opt-in playback and queued search saves', async ({ page, req
   await expect.poll(() => page.evaluate(() => window.readButton().text)).toBe('✓ Already saved')
   await menu('Show rating and comment')
   expect(await page.evaluate(() => window.result)).toBe('like\nhello')
-  await menu('Resume playback')
-  expect(await page.locator('video').evaluate((v) => v.currentTime)).toBe(37)
   await menu('Track playback position')
   await menu('Mark completed videos watched')
   await page.locator('video').evaluate((v) => {
     Object.defineProperty(v, 'duration', { value: 100 })
+    v.currentTime = 15
+    v.dispatchEvent(new Event('pause'))
+  })
+  await expect.poll(() => page.evaluate(() => window.readButton().text)).toContain('Choose Resume')
+  expect((await calls()).filter((r) => r.action === 'progress')).toEqual([])
+  await menu('Resume playback')
+  expect(await page.locator('video').evaluate((v) => v.currentTime)).toBe(37)
+  await page.locator('video').evaluate((v) => {
     v.dispatchEvent(new Event('pause'))
   })
   await expect

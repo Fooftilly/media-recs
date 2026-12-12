@@ -296,7 +296,8 @@ playback permission. Each automatic feature also requires a menu opt-in.
 
 - Automatic status checks send the opened video ID to the local app.
 - Tracking sends positions every 15 seconds and on pause for recognized
-  players. Use Resume playback when reopening a partially watched video.
+  players. When a saved position exists, choose Resume playback or Restart
+  playback in the manager menu before tracking continues.
 - Mark completed videos watched uses the player end event. It changes pending
   videos only. Neither playback feature adds new videos to the library.
 - Offline saves keep up to 100 clicked IDs and titles in userscript storage.
