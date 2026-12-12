@@ -1,0 +1,139 @@
+"""Bounded owner queries. IDs, counts and hydrated rows share a read snapshot."""
+
+from typing import Literal
+
+from pydantic import Field
+
+from catalog import Filters, criteria, rules
+from library import WATCH_PREFIX, tag_name
+
+META = "json_patch(metadata,corrections)"
+CHANNEL = f"coalesce(json_extract({META},'$.channel'),channel_hint,'')"
+ORDER = {
+    "Newest": "created DESC,id DESC",
+    "Oldest": "created,id",
+    "Channel": f"fold({CHANNEL}),id DESC",
+    # Date-only values mean midnight UTC. Unparseable or missing dates sort last.
+    "Published": f"julianday(json_extract({META},'$.published')) DESC,id DESC",
+    "Title": f"fold(coalesce(nullif(title,''),nullif(json_extract({META},'$.title'),''),url,'{WATCH_PREFIX}'||youtube_id)),id DESC",
+}
+
+
+class Browse(Filters):
+    page: int = Field(default=1, ge=1)
+    size: int = Field(default=25, ge=1, le=100)
+    sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
+    source: Literal["agent", "owner"] | None = None
+    metadata_status: Literal["ready", "failed", "queued", "unavailable"] | None = None
+    query: str = Field(default="", max_length=500)
+
+
+def scope(group_id):
+    if group_id is None:
+        return [], []
+    return ["id IN (SELECT item_id FROM memberships WHERE group_id=?)"], [group_id]
+
+
+def conditions(params):
+    tests, args = scope(params.group_id)
+    extra, values = criteria(params.model_copy(update={"channel": None}), None)
+    tests.extend(extra)
+    args.extend(values)
+    for key in ("source", "metadata_status"):
+        if value := getattr(params, key):
+            tests.append(key + "=?")
+            args.append(value)
+    if params.tag:
+        tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
+        args.append(tag_name(params.tag).casefold())
+    if params.channel:
+        tests.append(f"instr(fold({CHANNEL}),?)")
+        args.append(params.channel.casefold())
+    if text := params.query.strip():
+        # Preserve literal substring and URL search, including punctuation.
+        tests.append(
+            f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
+            OR instr(fold(user_comment),:term) OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
+            OR instr(fold({CHANNEL}),:term)
+            OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term))
+            OR EXISTS(SELECT 1 FROM json_each({META}) WHERE key IN ('title','author','description')
+                AND instr(fold(value),:term))
+            OR EXISTS(SELECT 1 FROM json_each({META},'$.tags') WHERE instr(fold(value),:term)))""".replace(
+                ":term", f"?{len(args) + 1}"
+            )
+        )
+        args.append(text.casefold())
+    return where(tests), args
+
+
+def where(tests):
+    return " WHERE " + " AND ".join(tests) if tests else ""
+
+
+def queue(db):
+    state = dict(
+        db.execute("SELECT active,metadata_version,overview_version FROM runtime").fetchone()
+    )
+    state["queue"] = dict(
+        db.execute("SELECT metadata_status,count(*) FROM items GROUP BY metadata_status")
+    )
+    state["manual"] = db.execute("SELECT count(*) FROM items WHERE next_refresh=-1").fetchone()[0]
+    state["due"] = db.execute(
+        "SELECT count(*) FROM items WHERE next_refresh<=unixepoch()"
+    ).fetchone()[0]
+    state["settings"] = dict(
+        db.execute("SELECT automatic,days,retry_hours FROM settings").fetchone()
+    )
+    return state
+
+
+def dashboard(db, group_id):
+    tests, args = scope(group_id)
+    counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0}
+    counts.update(
+        db.execute(
+            "SELECT coalesce(rating,'pending'),count(*) FROM items"
+            + where(tests)
+            + " GROUP BY rating",
+            args,
+        )
+    )
+    counts["all"] = sum(counts.values())
+    stats = dict(
+        db.execute("""SELECT count(*) total,count(rating) rated,
+            count(*) FILTER(WHERE source='agent') recommended,
+            count(*) FILTER(WHERE source='agent' AND rating='like') accepted,
+            count(*) FILTER(WHERE status='watched') watched,
+            count(*) FILTER(WHERE status='dismissed') dismissed FROM items""").fetchone()
+    )
+    return dict(
+        scope=group_id,
+        counts=counts,
+        stats=stats,
+        rules=rules(db),
+        groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
+        tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],
+        agents=[
+            dict(r) for r in db.execute("SELECT id,name,created FROM credentials ORDER BY name")
+        ],
+        history=[dict(r) for r in db.execute("SELECT * FROM history ORDER BY id DESC LIMIT 100")],
+    )
+
+
+def browse(library, params, *, overview):
+    clause, args = conditions(params)
+    with library.transaction(write=False) as db:
+        total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
+        page = min(params.page, max(1, (total + params.size - 1) // params.size))
+        ids = [
+            r[0]
+            for r in db.execute(
+                f"SELECT id FROM items{clause} ORDER BY {ORDER[params.sort]} LIMIT ? OFFSET ?",
+                [*args, params.size, (page - 1) * params.size],
+            )
+        ]
+        rows = {i["id"]: i for i in library.items(ids=ids, full=False)} if ids else {}
+        result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
+        if overview:
+            result.update(dashboard(db, params.group_id))
+        return result

@@ -1,0 +1,155 @@
+# Development
+
+Use Python 3.12 and Node 24. Follow the [setup steps](README.md#start-the-web-app)
+and activate the virtual environment. Use a separate development database.
+
+```sh
+export YT_RECS_DB="$PWD/dev.sqlite3"
+python -m pip install -r requirements-dev.txt
+npm run build
+python app.py
+```
+
+The owner process serves the built UI at http://127.0.0.1:8793. In a second
+terminal, run `npm run build -- --watch` and reload after editing Vue files.
+Restart FastAPI for Python changes. Start MCP separately as described in
+the README. Deploy the Python modules, requirements and built `dist/` together.
+Node runs yt-dlp scripts. Vite and the browser test tools are build-time dependencies.
+
+## Responsibilities
+
+| Module | Responsibility |
+| --- | --- |
+| app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
+| owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
+| agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
+| library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
+| catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
+| browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
+| metadata.py | Worker claims, bounded subprocesses, web-page extraction |
+| thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
+| transfer.py, manage.py | Portable imports and exports, explicit playlist and caption requests, offline snapshots and diagnostics |
+| web/App.vue, web/components | Application shell, feature panels, item controls and dialogs |
+| web/api.js, web/useRequests.js | Authenticated fetch, stale response checks, cancellation, retry and polling |
+| web/useLibrary.js, web/useEditor.js | Shared browsing state, selection, cross-tab events and isolated editor drafts |
+
+Only the owner app mounts management and transfer routes. Never share the
+owner key with an agent. A named credential authenticates MCP and is checked
+again by digest inside the tool transaction. Local shared-key and stdio
+access are separate trusted entry points. Revocation blocks subsequent
+calls. An operation already inside its transaction can finish.
+
+## SQLite invariants
+
+`library.prepare_database` creates a private file exclusively before SQLite
+opens it. On POSIX it checks the directory chain from the root, resolves
+trusted directory links and retains the checked path for later connections.
+Only the current user and root may own path components. Reject shared write
+access except on sticky ancestors with protected children. The immediate
+directory must belong to the current user and exclude shared writes. Check
+existing database and sidecar files before opening. Use SQLite URI mode `rw`
+for subsequent connections so they cannot recreate a missing file with
+default permissions.
+
+Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
+with JSON functions and FTS5. Every application connection enables foreign
+keys. Development databases have no migration path. Keep existing files
+intact and use a new path after incompatible changes. Before the first
+stable release, introduce explicit schema versions and tested migrations.
+
+| Table or projection | Invariants |
+| --- | --- |
+| items | Autoincrement ID. Unique 11-character YouTube ID or unique normalized page URL. Rating may be null. Review status is independent. UTC creation time and ID break date ties. Agent and reason record provenance. |
+| topics, memberships | Group names are unique under SQLite NOCASE. Each item and group pair is unique. Cascading deletes remove memberships. Deleting a group preserves its items. |
+| item_tags | One normalized, case-folded key per item. Store display spelling and source. Delete with the item. |
+| rules | Unique kind and canonical key. Video IDs and recognized YouTube channel IDs preserve case. Names and topics use Unicode normalization and case folding. Only channels support prefer and avoid. |
+| settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and separate metadata and overview change counters. |
+| credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
+| documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
+
+Fetched JSON and owner corrections stay separate. Corrections take precedence.
+A failed fetch preserves the last good metadata. A transcript is fetched only
+on explicit request. Queue times are epoch seconds. Zero means initially due
+and -1 is a manual request that can run during a pause. Restoring a portable
+archive can resume manual work. Ordinary imports clear that marker.
+
+## Transaction and request rules
+
+- Use `Library.transaction()` for multi-step writes. It starts BEGIN IMMEDIATE.
+  Nested library calls share its connection in the current context. Let errors
+  propagate so the outer scope rolls back. Use `transaction(write=False)` for
+  a read snapshot. A standalone `connect()` commits a successful single write.
+  Do not pass an active connection to a background thread.
+- Agent mutations and their success history commit together. Read and failure
+  logging are best effort. A duplicate recommendation leaves existing data
+  untouched. Keep destructive operations on the owner listener.
+- A worker claims one item for 90 seconds, then releases the transaction before
+  fetching. The 25-second article and 40-second video subprocess limits fit
+  inside the claim. A new claim or archive restore changes the epoch. A manual
+  requeue changes the item revision. Late results must match both. Shutdown
+  signals the worker and joins it. On POSIX a timeout kills the subprocess
+  group. Pausing prevents new automatic work and thumbnail requests.
+- Thumbnail downloads use an async HTTP client closed at owner shutdown.
+  Acquire a slot before checking the saved setting and video ID. Close the
+  database connection before HTTP. Keep the queue and stream under one
+  deadline. Return 503 on transient failure and 204 for ineligible images.
+- The UI sends the item edit version for rating, status, comment, details,
+  deletion and selected rows. A mismatch rejects the entire edit. Refresh and
+  review the new values before resubmitting. Additive tags and memberships
+  use unique keys. Explicit imports follow the replacement rules in README.
+- GET /library returns a page and overview. GET /page returns the filtered
+  window without history or management lists. Both clamp page numbers and
+  cap size at 100. Selection uses item IDs across pages. Hide old rows and
+  block page selection and bulk actions until the response matches the
+  requested group, filters, page, size and sort order. If the query changes
+  during a post-save refresh, discard the old response and read the latest
+  view once the write ends. Only a matching response may adjust the page
+  number. Never repeat the write. Literal owner search
+  preserves substring and URL matching. MCP search uses FTS5 prefix matching.
+- GET /queue returns status without links. Poll every five seconds while work
+  is active or due, and every 60 seconds while idle, including when automatic
+  requests are paused. A changed metadata counter triggers a page read.
+  Transactional overview counters cover item edits, groups, tags, rules,
+  credentials and history, including changes from MCP or another process.
+  A changed overview counter in a queue or page response requires a current
+  GET /library before applying new rows. Transient failures back off to
+  60 seconds. Retry reads only. A BroadcastChannel signals other open owner
+  tabs after changes. Keep the overview marked stale across cancelled reads
+  or rejected edits until a current GET /library succeeds. Keys stay in
+  per-tab session storage.
+- A change of owner key ends the previous session. Abort its requests,
+  stop polling, clear pending selections and drafts, and discard the cached
+  page and overview. Route downloads through the same session API. Capture
+  it before asynchronous file reads so imports cannot switch credentials.
+  Ignore stale responses, including late authentication failures.
+- Publication sorting uses SQLite timestamp parsing, with date-only values at
+  midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
+
+## Extending and verifying
+
+Add domain rules to the shared operation before wiring a route or tool.
+Keep query values parameterized and sorting expressions allowlisted. Add
+indexed fields to the documents view and relevant triggers together.
+Test update, removal and restoration. For a new owner control, keep draft
+state in the component, submit through the shared request lifecycle and
+cover success, stale data and errors.
+
+```sh
+python -m pip check
+ruff check .
+ruff format --check .
+npm run lint
+npm run build
+python manage.py doctor
+python -m unittest -v
+npm test
+npx playwright install --with-deps --only-shell chromium
+npm run browser
+```
+
+Python tests use temporary SQLite files. Vitest mounts Vue components and
+controls request timing. Playwright starts a disposable FastAPI instance on
+127.0.0.1:18793 with automatic requests off. Rebuild before browser tests.
+Use `npx prettier --write web browser *.config.js` and `ruff format .` to
+format changes. For backup and offline recovery see the README. Do not
+restore snapshots while any owner or MCP process is running.

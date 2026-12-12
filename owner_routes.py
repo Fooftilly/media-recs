@@ -1,0 +1,176 @@
+"""Authenticated owner operations. Never mount these on an MCP listener."""
+
+from typing import Annotated, Literal
+
+from fastapi import Query, Response
+from pydantic import BaseModel, Field
+
+import access
+import management
+from browse import Browse, browse, queue
+from catalog import Rule
+from library import Group, tag_name, upsert_rule
+from management import (
+    Bulk,
+    Edit,
+    GroupRename,
+    Rename,
+    Settings,
+    bulk,
+    edit,
+    merge,
+    rename_group,
+    retry,
+    settings,
+)
+from thumbnails import ThumbnailUnavailable
+
+Rating = Literal["like", "neutral", "dislike"]
+
+
+class ImportLinks(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=200)
+    rating: Rating
+    group_id: int | None = None
+    title: str = Field(default="", max_length=250)
+    tags: list[str] = Field(default_factory=list, max_length=25)
+
+
+class Comment(BaseModel):
+    edit_version: int | None = None
+    user_comment: str = Field(max_length=2000)
+
+
+class Tags(BaseModel):
+    tags: list[str] = Field(min_length=1, max_length=25)
+
+
+class Feedback(BaseModel):
+    edit_version: int | None = None
+    rating: Rating | None
+
+
+def routes(app, db, thumbnails):
+    @app.get("/items/{item_id}/thumbnail")
+    async def thumbnail(item_id: int):
+        try:
+            data = await thumbnails.get(item_id)
+        except ThumbnailUnavailable:
+            return Response(status_code=503)
+        return Response(data, media_type="image/jpeg") if data else Response(status_code=204)
+
+    @app.post("/bulk")
+    def bulk_route(body: Bulk):
+        return bulk(db, body)
+
+    @app.put("/items/{item_id}/details")
+    def edit_route(item_id: int, body: Edit):
+        return edit(db, item_id, body)
+
+    @app.put("/groups/{group_id}")
+    def rename(group_id: int, body: GroupRename):
+        rename_group(db, group_id, body)
+
+    @app.post("/tags/merge")
+    def merge_route(body: Rename):
+        return merge(db, body)
+
+    @app.post("/rules")
+    def save_rule(body: Rule):
+        with db.transaction() as conn:
+            upsert_rule(conn, body)
+
+    @app.delete("/rules/{rule_id}")
+    def remove_rule(rule_id: int):
+        db.owner_change("DELETE FROM rules WHERE id=?", (rule_id,))
+
+    @app.patch("/settings")
+    def settings_route(body: Settings):
+        return settings(db, body)
+
+    @app.post("/retry")
+    def retry_route():
+        return retry(db)
+
+    @app.post("/agents")
+    def issue(body: Group):
+        return access.issue(db, body.name)
+
+    @app.delete("/agents/{agent_id}")
+    def revoke(agent_id: int):
+        db.owner_change("DELETE FROM credentials WHERE id=?", (agent_id,))
+
+    @app.get("/library")
+    def library(params: Annotated[Browse, Query()]):
+        return browse(db, params, overview=True)
+
+    @app.get("/page")
+    def page(params: Annotated[Browse, Query()]):
+        return browse(db, params, overview=False)
+
+    @app.get("/queue")
+    def status():
+        with db.transaction(write=False) as conn:
+            return queue(conn)
+
+    @app.post("/items")
+    def add(body: ImportLinks):
+        title = body.title.strip() if len(body.urls) == 1 else ""
+        return db.insert(
+            [(url, title, "") for url in body.urls],
+            source="owner",
+            rating=body.rating,
+            group_id=body.group_id,
+            tags=body.tags,
+        )
+
+    def single(item_id, action, value="", version=None):
+        versions = {} if version is None else {item_id: version}
+        management.bulk(
+            db, management.Bulk(ids=[item_id], action=action, value=value, versions=versions)
+        )
+
+    @app.post("/items/{item_id}/refresh", status_code=202)
+    def refresh_metadata(item_id: int):
+        single(item_id, "refresh")
+
+    @app.put("/items/{item_id}/comment")
+    def set_comment(item_id: int, body: Comment):
+        management.set_comment(db, item_id, body.user_comment, body.edit_version)
+
+    @app.post("/items/{item_id}/tags")
+    def add_tags(item_id: int, body: Tags):
+        return db.add_tags(item_id, body.tags, source="owner")
+
+    @app.delete("/items/{item_id}/tags")
+    def remove_tag(item_id: int, tag: str):
+        db.owner_change(
+            "DELETE FROM item_tags WHERE item_id=? AND tag_key=?",
+            (item_id, tag_name(tag).casefold()),
+        )
+
+    @app.patch("/items/{item_id}")
+    def rate(item_id: int, body: Feedback):
+        single(item_id, "rate", body.rating or "", body.edit_version)
+
+    @app.delete("/items/{item_id}")
+    def remove(item_id: int, edit_version: int | None = None):
+        single(item_id, "delete", version=edit_version)
+
+    @app.post("/groups")
+    def create(body: Group):
+        return db.create_group(body)
+
+    @app.delete("/groups/{group_id}")
+    def remove_group(group_id: int):
+        db.owner_change("DELETE FROM topics WHERE id=?", (group_id,))
+
+    @app.post("/groups/{group_id}/{item_id}")
+    def attach(group_id: int, item_id: int):
+        return db.attach(item_id, group_id)
+
+    @app.delete("/groups/{group_id}/{item_id}")
+    def detach(group_id: int, item_id: int):
+        db.owner_change(
+            "DELETE FROM memberships WHERE group_id=? AND item_id=?", (group_id, item_id)
+        )

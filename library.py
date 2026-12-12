@@ -1,0 +1,538 @@
+"""One local library. All writes use short SQLite transactions."""
+
+import json
+import os
+import re
+import sqlite3
+import stat
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
+
+import catalog
+
+HTTP = TypeAdapter(HttpUrl)
+DEFAULT_DB = Path(
+    os.getenv("YT_RECS_DB", Path.home() / ".yt-recs" / "library.sqlite3")
+).expanduser()
+
+
+class Group(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+
+
+class Recommendation(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    url: str = Field(max_length=2083)
+    title: str = Field(min_length=1, max_length=250)
+    channel: str | None = Field(default=None, min_length=1, max_length=200)
+    channel_id: str | None = Field(default=None, min_length=1, max_length=120)
+    topics: list[str] = Field(default_factory=list, max_length=25)
+    reason: str = Field(min_length=1, max_length=600)
+
+
+def normalize(raw: str) -> tuple[str, str]:
+    raw = raw.strip()
+    if not re.match(r"^https?://", raw, re.IGNORECASE) or re.search(r"[\s\\\x00-\x1f]", raw):
+        raise ValueError("Use a full http:// or https:// URL without spaces.")
+    try:
+        parsed = HTTP.validate_python(raw)
+    except ValidationError:
+        raise ValueError("Invalid web address.") from None
+    if parsed.username or parsed.password:
+        raise ValueError("Remove login information from the URL.")
+    host = parsed.host.rstrip(".")
+    short = host in {"youtu.be", "www.youtu.be"}
+    if not short and host not in {
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "www.youtube-nocookie.com",
+        "youtube-nocookie.com",
+    }:
+        return str(parsed), "page"
+    # Check the original path before URL normalization can collapse segments.
+    parts = urlsplit(raw)
+    if not parts.netloc or parsed.port != (443 if parsed.scheme == "https" else 80):
+        raise ValueError("Use the standard YouTube port.")
+    path = parts.path.removesuffix("/")
+    if short:
+        video = path.removeprefix("/")
+    elif path == "/watch":
+        ids = parse_qs(parts.query, keep_blank_values=True).get("v", [])
+        video = ids[0] if len(ids) == 1 else ""
+    elif match := re.fullmatch(r"/(?:shorts|embed|live|v)/([^/]+)", path):
+        video = match[1]
+    else:
+        raise ValueError("Use a direct YouTube video link.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+        raise ValueError("Invalid YouTube video ID.")
+    return video, "video"
+
+
+WATCH_PREFIX = "https://www.youtube.com/watch?v="
+
+
+def upsert_rule(db, rule: catalog.Rule):
+    value = rule.value
+    if rule.kind != "channel" and rule.preference != "exclude":
+        raise ValueError("Only channels support prefer and avoid.")
+    if rule.kind == "video" and not re.fullmatch(r"[a-zA-Z0-9_-]{11}", value):
+        value, kind = normalize(value)
+        if kind != "video":
+            raise ValueError("Enter a video link or ID.")
+    if rule.kind == "topic":
+        value = catalog.normalize_phrase(value)
+    db.execute(
+        """INSERT INTO rules(kind,rule_key,value,preference) VALUES(?,?,?,?)
+           ON CONFLICT(kind,rule_key) DO UPDATE SET
+           value=excluded.value, preference=excluded.preference""",
+        (rule.kind, catalog.rule_key(rule.kind, value), value, rule.preference),
+    )
+
+
+def link(key, kind):
+    return WATCH_PREFIX + key if kind == "video" else key
+
+
+def tag_name(value):
+    name = catalog.normalize_phrase(value)
+    if not 1 <= len(name) <= 60 or "," in name or "\x00" in name:
+        raise ValueError("Each tag needs 1–60 characters without commas.")
+    return name
+
+
+def add_membership(db, item_id, group_id):
+    return bool(
+        db.execute(
+            "INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
+            (item_id, group_id),
+        ).rowcount
+    )
+
+
+def ensure_group(db, name):
+    db.execute("INSERT INTO topics(name) VALUES (?) ON CONFLICT DO NOTHING", (name,))
+    return dict(db.execute("SELECT * FROM topics WHERE name=?", (name,)).fetchone())
+
+
+def insert_tags(db, item_id, tags, source):
+    if not 1 <= len(tags) <= 25:
+        raise ValueError("Send 1–25 tags at a time.")
+    added = []
+    for value in tags:
+        name = tag_name(value)
+        result = db.execute(
+            """INSERT INTO item_tags(item_id,tag_key,name,source)
+                             VALUES (?,?,?,?) ON CONFLICT(item_id,tag_key) DO NOTHING""",
+            (item_id, name.casefold(), name, source),
+        )
+        if result.rowcount:
+            added.append(name)
+    return added
+
+
+def check_schema(db):
+    """Require the current schema without changing an existing database."""
+    try:
+        db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
+                      items.status, items.corrections, items.transcript, items.agent,
+                      items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
+                      runtime.epoch, credentials.digest, library_fts.content
+                      FROM items, rules, runtime, credentials, library_fts LIMIT 0""")
+    except sqlite3.OperationalError as exc:
+        raise ValueError(
+            "Cannot open this database with the current schema. "
+            "Set YT_RECS_DB to a new file to start a fresh library."
+        ) from exc
+
+
+def initialize(db):
+    db.execute("BEGIN IMMEDIATE")
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
+        check_schema(db)
+        return
+    db.execute("""CREATE TABLE topics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE COLLATE NOCASE NOT NULL
+    )""")
+    db.execute("""CREATE TABLE items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        youtube_id TEXT UNIQUE,
+        url TEXT UNIQUE,
+        kind TEXT NOT NULL CHECK(kind IN ('video','page')),
+        title TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
+        rating TEXT CHECK(rating IN ('like','neutral','dislike')),
+        user_comment TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
+        agent TEXT,
+        channel_hint TEXT,
+        channel_id_hint TEXT,
+        corrections TEXT NOT NULL DEFAULT '{}',
+        transcript TEXT,
+        failure TEXT,
+        edit_version INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0,
+        created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        metadata TEXT NOT NULL DEFAULT '{}',
+        metadata_status TEXT NOT NULL DEFAULT 'queued',
+        last_attempt INTEGER,
+        refreshed_at INTEGER,
+        next_refresh INTEGER NOT NULL DEFAULT 0,
+        CHECK((kind='video' AND youtube_id IS NOT NULL AND length(youtube_id)=11 AND url IS NULL)
+           OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL))
+    )""")
+    db.execute("CREATE INDEX refresh_order ON items(next_refresh)")
+    db.execute("""CREATE TABLE memberships (
+        item_id INTEGER REFERENCES items ON DELETE CASCADE,
+        group_id INTEGER REFERENCES topics ON DELETE CASCADE,
+        PRIMARY KEY(item_id,group_id)
+    )""")
+    db.execute("""CREATE TABLE item_tags (
+        item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+        tag_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
+        PRIMARY KEY(item_id,tag_key)
+    )""")
+    db.execute("CREATE INDEX by_group ON memberships(group_id,item_id)")
+    db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
+    db.execute("CREATE INDEX by_date ON items(created,id)")
+    db.execute("CREATE INDEX queue_state ON items(metadata_status)")
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,user_comment,corrections,transcript
+        ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
+    catalog.install(db)
+
+
+def _check_private_file(path: Path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PermissionError(
+            f"Expected a private regular file owned by the current user: {path}. "
+            "Stop all clients and check ownership and permissions, or set YT_RECS_DB to a new path."
+        )
+
+
+def _trusted_directory(path: Path) -> Path:
+    """Walk from the root so each directory entry is protected before we use it."""
+    current = Path(path.anchor)
+    pending = deque(path.parts)
+    links = 0
+    while pending:
+        part = pending.popleft()
+        if part == "..":
+            current = current.parent
+            continue
+        candidate = current / part
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            candidate.mkdir(mode=0o700, exist_ok=True)
+            info = candidate.lstat()
+        if info.st_uid not in (0, os.geteuid()):
+            raise PermissionError(f"Untrusted owner in database path: {candidate}")
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > 40:
+                raise ValueError("Too many symbolic links in database path")
+            pending.extendleft(reversed(candidate.readlink().parts))
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(candidate)
+        # A sticky directory (e.g. /tmp) protects entries owned by us or root.
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise PermissionError(f"Group or public write access in database path: {candidate}")
+        current = candidate
+    return current
+
+
+def prepare_database(path: Path) -> Path:
+    """Create the database privately and pin the resolved directory for every connection."""
+    if os.name == "posix":
+        path = _trusted_directory(path.parent) / path.name
+        directory = path.parent.stat()
+        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+            raise PermissionError(
+                f"Choose a directory you own without group or public write access: {path.parent}"
+            )
+        for suffix in ("-journal", "-wal", "-shm"):
+            try:
+                _check_private_file(Path(str(path) + suffix))
+            except FileNotFoundError:
+                continue
+    else:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        if os.name == "posix":
+            _check_private_file(path)
+    return path
+
+
+class Library:
+    def __init__(self, path=DEFAULT_DB):
+        self._transaction = ContextVar("library_transaction", default=None)
+        self.path = prepare_database(Path(path).absolute())
+        with self.connect() as db:
+            initialize(db)
+
+    @contextmanager
+    def transaction(self, *, write=True):
+        """Keep nested library operations on one connection until the caller exits."""
+        with self.connect() as db:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            token = self._transaction.set(db)
+            try:
+                yield db
+            finally:
+                self._transaction.reset(token)
+
+    @contextmanager
+    def connect(self):
+        current = self._transaction.get()
+        if current is not None:
+            yield current
+            return
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
+        db.row_factory = sqlite3.Row
+        db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
+        db.create_function(
+            "channel_key",
+            1,
+            lambda value: catalog.rule_key("channel", value or ""),
+            deterministic=True,
+        )
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def groups(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM topics ORDER BY name")]
+
+    def create_group(self, group: Group):
+        with self.connect() as db:
+            return ensure_group(db, group.name)
+
+    def attach(self, item_id, group_id):
+        with self.connect() as db:
+            try:
+                return {"added": add_membership(db, item_id, group_id)}
+            except sqlite3.IntegrityError:
+                raise ValueError("Unknown item or group.") from None
+
+    def add_tags(self, item_id, tags, *, source):
+        with self.connect() as db:
+            try:
+                return {"added": insert_tags(db, item_id, tags, source)}
+            except sqlite3.IntegrityError:
+                raise ValueError("Unknown item.") from None
+
+    def insert(
+        self,
+        entries,
+        *,
+        source,
+        rating=None,
+        group_id=None,
+        tags=None,
+        agent=None,
+        candidates=None,
+        skip_known=False,
+    ):
+        """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
+        results = []
+        with self.transaction() as db:
+            if (
+                group_id is not None
+                and not db.execute("SELECT 1 FROM topics WHERE id=?", (group_id,)).fetchone()
+            ):
+                raise ValueError("Unknown group.")
+            policy = catalog.rules(db)
+            group = db.execute("SELECT name FROM topics WHERE id=?", (group_id,)).fetchone()
+            for index, (raw, title, reason) in enumerate(entries, 1):
+                try:
+                    key, kind = normalize(raw)
+                except ValueError as exc:
+                    raise ValueError(f"Link {index}: {exc}") from None
+                if source == "agent" and (kind != "video" or rating is not None):
+                    raise ValueError("Agents can only recommend unrated YouTube videos.")
+                column = "youtube_id" if kind == "video" else "url"
+                candidate = candidates[index - 1] if candidates else None
+                topics = [tag_name(t) for t in candidate.topics] if candidate else []
+                if candidate:
+                    block = catalog.excluded(
+                        policy,
+                        key,
+                        [candidate.channel, candidate.channel_id],
+                        [title, reason, group[0] if group else "", *topics],
+                        True,
+                    )
+                    if block:
+                        results.append(
+                            {"url": link(key, kind), "inserted": False, "blocked": block}
+                        )
+                        continue
+                result = db.execute(
+                    f"""
+                    INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint)
+                    VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                """,
+                    (
+                        key,
+                        kind,
+                        title,
+                        reason,
+                        source,
+                        rating,
+                        agent,
+                        candidate.channel if candidate else None,
+                        candidate.channel_id if candidate else None,
+                    ),
+                )
+                added = bool(result.rowcount)
+                item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
+                if added and topics:
+                    insert_tags(db, item_id, topics, "agent")
+                if not added and skip_known:
+                    results.append({"id": item_id, "url": link(key, kind), "inserted": False})
+                    continue
+                if not added and source == "owner":
+                    db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
+                if group_id is not None and (added or source == "owner"):
+                    add_membership(db, item_id, group_id)
+                if tags and (added or source == "owner"):
+                    insert_tags(db, item_id, tags, source)
+                results.append({"id": item_id, "url": link(key, kind), "inserted": added})
+        return results
+
+    def items(
+        self,
+        *,
+        sample=None,
+        group_id=None,
+        url=None,
+        tag=None,
+        filters=None,
+        query_text=None,
+        limit=None,
+        offset=0,
+        item_id=None,
+        full=True,
+        ids=None,
+    ):
+        filters = filters or catalog.Filters()
+        group_id = group_id if group_id is not None else filters.group_id
+        tag = tag or filters.tag
+        conditions, args = catalog.criteria(filters, query_text)
+        if ids is not None:
+            conditions.append("id IN (SELECT value FROM json_each(?))")
+            args.append(json.dumps(ids))
+        if item_id is not None:
+            conditions.append("id=?")
+            args.append(item_id)
+        if group_id is not None:
+            conditions.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
+            args.append(group_id)
+        if tag is not None:
+            conditions.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
+            args.append(tag_name(tag).casefold())
+        if url is not None:
+            key, kind = normalize(url)
+            conditions.append("youtube_id=?" if kind == "video" else "url=?")
+            args.append(key)
+        if sample is not None:
+            conditions.append("(rating IS NOT NULL OR user_comment != '')")
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        projection = (
+            "*"
+            if full
+            else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
+            metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
+            channel_id_hint,corrections,failure,transcript IS NOT NULL AS has_transcript"""
+        )
+        query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
+        if sample is not None:
+            # Round-robin across ratings so sparse negative feedback stays visible.
+            query = f"""
+                SELECT {projection} FROM items JOIN (
+                  SELECT id AS sampled_id, row_number() OVER (PARTITION BY rating ORDER BY random()) AS ordinal
+                  FROM items {where} ORDER BY ordinal, random() LIMIT ?
+                ) picked ON items.id=picked.sampled_id ORDER BY ordinal, random()
+            """
+            args.append(sample)
+        elif limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            args.extend([limit, offset])
+        with self.transaction(write=False) as db:
+            policy = catalog.rules(db)
+            rows = [dict(row) for row in db.execute(query, args)]
+            by_id = {row["id"]: row for row in rows}
+            selected = (json.dumps(list(by_id)),)
+            for row in rows:
+                row.update(tags=[], groups=[])
+            for item, name in db.execute(
+                """SELECT item_id,name FROM item_tags
+                    WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY tag_key""",
+                selected,
+            ):
+                by_id[item]["tags"].append(name)
+            groups = {}
+            for item, group, name in db.execute(
+                """SELECT item_id,group_id,name FROM memberships
+                    JOIN topics ON topics.id=group_id WHERE item_id IN (SELECT value FROM json_each(?))
+                    ORDER BY group_id""",
+                selected,
+            ):
+                groups[group] = name
+                by_id[item]["groups"].append(group)
+            for row in rows:
+                row.pop("ordinal", None)
+                row.pop("sampled_id", None)
+                row.pop("next_refresh", None)
+                row["metadata"] = json.loads(row["metadata"])
+                row["corrections"] = json.loads(row["corrections"])
+                meta = row["metadata"]
+                if row["channel_hint"]:
+                    meta["channel"] = meta.get("channel") or row["channel_hint"]
+                if row["channel_id_hint"]:
+                    meta["channel_id"] = meta.get("channel_id") or row["channel_id_hint"]
+                meta.update(row["corrections"])
+                if row["youtube_id"]:
+                    row["url"] = link(row["youtube_id"], "video")
+                row["excluded"] = catalog.excluded(
+                    policy,
+                    row["youtube_id"],
+                    [
+                        meta.get("channel"),
+                        meta.get("channel_id"),
+                        row["channel_hint"],
+                        row["channel_id_hint"],
+                    ],
+                    [
+                        row["title"],
+                        row["reason"],
+                        meta.get("title"),
+                        *row["tags"],
+                        *(meta.get("tags") or []),
+                        *(groups[i] for i in row["groups"]),
+                    ],
+                )
+            return rows
+
+    def owner_change(self, sql, args):
+        with self.connect() as db:
+            if not db.execute(sql, args).rowcount:
+                raise ValueError("Entry no longer exists. Refresh the library.")

@@ -1,0 +1,347 @@
+"""Owner-side enrichment. Pending work and the last good result live in SQLite."""
+
+import http.client
+import ipaddress
+import json
+import logging
+import os
+import re
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+
+from library import WATCH_PREFIX, normalize
+
+DAY = 86400
+
+
+class Unavailable(Exception):
+    """The source explicitly reports removal or restricted availability."""
+
+
+def run_bounded(command, *, timeout, input=None):
+    """Keep child runtimes in one process group and reap the direct child."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=os.name == "posix",
+        encoding="utf-8",
+        errors="replace",
+    ) as child:
+        try:
+            out, err = child.communicate(input, timeout=timeout)
+        except BaseException:
+            try:
+                if os.name == "posix":
+                    os.killpg(child.pid, signal.SIGKILL)
+                else:
+                    child.kill()
+            except ProcessLookupError:
+                pass
+            child.communicate()
+            raise
+        return subprocess.CompletedProcess(command, child.returncode, out, err)
+
+
+def failure(exc):
+    message = str(exc).lower()
+    if isinstance(exc, Unavailable):
+        return "Unavailable · the source reports a private, removed or missing item."
+    if any(
+        term in message
+        for term in ("modulenotfounderror", "no module named", "javascript runtime", "js runtime")
+    ):
+        return "Dependency · run python manage.py doctor."
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or "timed out" in message:
+        return "Timeout · retry later."
+    if "certificate" in message or "ssl" in message:
+        return "TLS · check the certificate chain and system clock."
+    if "429" in message or "too many requests" in message:
+        return "Rate limited · wait before retrying."
+    if "public web" in message or "nonstandard" in message:
+        return "Unsupported address · use a public HTTP(S) site on its default port."
+    if (
+        "resolve" in message
+        or "resolution" in message
+        or "network" in message
+        or "getaddrinfo" in message
+    ):
+        return "Network · check connectivity and DNS."
+    if "403" in message or "sign in" in message:
+        return "Access denied · the source may require sign-in."
+    return "Extraction failed · check the source or correct the metadata manually."
+
+
+def video_metadata(video_id):
+    result = run_bounded(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "yt_dlp",
+            "--ignore-config",
+            "--no-plugin-dirs",
+            "--js-runtimes",
+            "node",
+            "--no-playlist",
+            "--skip-download",
+            "--dump-single-json",
+            "--socket-timeout",
+            "8",
+            "--retries",
+            "1",
+            "--extractor-retries",
+            "1",
+            "--",
+            WATCH_PREFIX + video_id,
+        ],
+        timeout=40,
+    )
+    if result.returncode:
+        if re.search(
+            r"video unavailable|private video|video has been removed|video has been deleted",
+            result.stderr,
+            re.IGNORECASE,
+        ):
+            raise Unavailable
+        raise ValueError(result.stderr)
+    info = json.loads(result.stdout)
+    if info.get("id") != video_id or not info.get("title"):
+        raise ValueError("Missing or mismatched video")
+    date = info.get("upload_date") or info.get("release_date")
+    if date and re.fullmatch(r"\d{8}", date):
+        date = f"{date[:4]}-{date[4:6]}-{date[6:]}"
+    return {
+        "title": info["title"][:500],
+        "description": (info.get("description") or "")[:5000],
+        "channel": info.get("channel") or info.get("uploader"),
+        "channel_id": info.get("channel_id"),
+        "published": date,
+        "duration_seconds": info.get("duration"),
+        "thumbnail": info.get("thumbnail"),
+        "categories": info.get("categories") or [],
+        "tags": (info.get("tags") or [])[:80],
+        "language": info.get("language"),
+        "view_count": info.get("view_count"),
+        "availability": info.get("availability") or "available",
+    }
+
+
+class PageHead(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+        self.title = ""
+        self.in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "title":
+            self.in_title = True
+        if tag == "meta":
+            name = attrs.get("property") or attrs.get("name") or attrs.get("itemprop") or ""
+            value = (attrs.get("content") or "").strip()
+            if value:
+                self.values.setdefault(name.lower(), value[:2000])
+        if tag == "time" and attrs.get("datetime"):
+            self.values.setdefault("datetime", attrs["datetime"][:100])
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title += data
+
+    def fields(self):
+        def first(*keys):
+            return next((self.values[k] for k in keys if k in self.values), None)
+
+        return {
+            "title": (first("og:title", "twitter:title") or self.title.strip())[:500],
+            "description": first("description", "og:description", "twitter:description"),
+            "author": first("author", "article:author", "byl"),
+            "published": first("article:published_time", "datepublished", "date", "datetime"),
+        }
+
+
+def public_connection(parts):
+    if parts.port is not None and parts.port != (443 if parts.scheme == "https" else 80):
+        raise ValueError("Nonstandard web port")
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = cls(parts.hostname, timeout=8)
+    # Pin the validated address while retaining the hostname for Host and TLS.
+    addresses = socket.getaddrinfo(parts.hostname, connection.port, type=socket.SOCK_STREAM)
+    for _, _, _, _, address in addresses:
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
+            raise ValueError("Only public web addresses can be fetched")
+
+    def connect(_endpoint, timeout, source_address):
+        last = OSError("No address available")
+        for family, socktype, proto, _, address in addresses:
+            sock = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                sock.settimeout(timeout)
+                sock.connect(address)
+                return sock
+            except OSError as exc:
+                last = exc
+                if sock is not None:
+                    sock.close()
+        raise last
+
+    connection._create_connection = connect
+    return connection
+
+
+def page_metadata(url):
+    for _ in range(4):
+        url, kind = normalize(url)
+        if kind != "page":
+            raise ValueError("Expected an article")
+        parts = urlsplit(url)
+        conn = public_connection(parts)
+        try:
+            target = parts.path or "/"
+            if parts.query:
+                target += "?" + parts.query
+            conn.request("GET", target, headers={"User-Agent": "yt-recs/1", "Accept": "text/html"})
+            with conn.getresponse() as response:
+                if response.status in (301, 302, 303, 307, 308) and response.getheader("Location"):
+                    url = urljoin(url, response.getheader("Location"))
+                    continue
+                if response.status in (404, 410):
+                    raise Unavailable
+                if response.status != 200 or response.headers.get_content_type() not in (
+                    "text/html",
+                    "application/xhtml+xml",
+                ):
+                    raise ValueError("Expected HTML")
+                parser = PageHead()
+                charset = response.headers.get_content_charset() or "utf-8"
+                parser.feed(response.read(512 * 1024).decode(charset, errors="replace"))
+                fields = parser.fields()
+                if not any(fields.values()):
+                    raise ValueError("No article fields")
+                return fields
+        finally:
+            conn.close()
+    raise ValueError("Too many redirects")
+
+
+def fetch(item):
+    if item["youtube_id"]:
+        return video_metadata(item["youtube_id"])
+    # Bound total runtime, including DNS, redirects and slow response bodies.
+    result = run_bounded([sys.executable, __file__], input=item["url"], timeout=25)
+    if result.returncode == 2:
+        raise Unavailable
+    if result.returncode:
+        raise ValueError(result.stderr)
+    return json.loads(result.stdout)
+
+
+def process_one(library, stop=None):
+    with library.transaction() as db:
+        settings = db.execute("SELECT * FROM settings").fetchone()
+        # A crashed worker loses its claim after the bounded fetch window.
+        db.execute(
+            "UPDATE runtime SET active=NULL,epoch=epoch+1 WHERE active IS NOT NULL AND claim_until<=unixepoch()"
+        )
+        if db.execute("SELECT active FROM runtime").fetchone()[0] is not None:
+            return False
+        item = db.execute(
+            """SELECT id,youtube_id,url,revision FROM items
+            WHERE next_refresh<=unixepoch() AND (? OR next_refresh=-1)
+            ORDER BY next_refresh,id LIMIT 1""",
+            (settings["automatic"],),
+        ).fetchone()
+        if item is None:
+            return False
+        epoch = db.execute(
+            """UPDATE runtime SET active=?,claim_until=unixepoch()+90,
+            epoch=epoch+1 RETURNING epoch""",
+            (item["id"],),
+        ).fetchone()[0]
+    payload = error = None
+    status = "ready"
+    try:
+        payload = json.dumps(fetch(item), allow_nan=False)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        http.client.HTTPException,
+        Unavailable,
+    ) as exc:
+        error = failure(exc)
+        status = "unavailable" if isinstance(exc, Unavailable) else "failed"
+    finished = int(time.time())
+    # Retry only persistence. Never repeat the external call on contention.
+    for attempt in range(3):
+        try:
+            complete(library, item, epoch, finished, status, payload, error)
+            return True
+        except sqlite3.OperationalError as exc:
+            if attempt == 2 or getattr(exc, "sqlite_errorcode", None) not in (
+                sqlite3.SQLITE_BUSY,
+                sqlite3.SQLITE_LOCKED,
+            ):
+                raise
+            if stop is not None and stop.wait(0.25):
+                return False
+
+
+def complete(library, item, epoch, finished, status, payload, error):
+    with library.transaction() as db:
+        settings = db.execute("SELECT * FROM settings").fetchone()
+        delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
+        db.execute(
+            """UPDATE items SET metadata=coalesce(?,metadata),
+                  refreshed_at=coalesce(?,refreshed_at),metadata_status=?,failure=?,
+                  last_attempt=?,next_refresh=? WHERE id=? AND revision=?
+                  AND (SELECT epoch FROM runtime)=?""",
+            (
+                payload,
+                finished if payload else None,
+                status,
+                error,
+                finished,
+                finished + delay,
+                item["id"],
+                item["revision"],
+                epoch,
+            ),
+        )
+        db.execute("UPDATE runtime SET active=NULL WHERE epoch=?", (epoch,))
+
+
+def worker(library, stop):
+    while not stop.is_set():
+        try:
+            worked = process_one(library, stop)
+        except sqlite3.Error:
+            logging.getLogger(__name__).exception("Metadata queue unavailable")
+            worked = False
+        stop.wait(1 if worked else 3)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(page_metadata(sys.stdin.read())))
+    except Unavailable:
+        sys.exit(2)

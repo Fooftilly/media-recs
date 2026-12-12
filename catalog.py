@@ -1,0 +1,244 @@
+"""Catalog schema, full-text projection and explicit recommendation policy."""
+
+import re
+import unicodedata
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Filters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
+    kind: Literal["video", "page"] | None = None
+    status: Literal["pending", "watched", "dismissed"] | None = None
+    channel: str | None = None
+    since: date | None = None
+    until: date | None = None
+    date_field: Literal["added", "published"] = "added"
+    group_id: int | None = None
+    tag: str | None = None
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    kind: Literal["video", "channel", "topic"]
+    value: str = Field(min_length=1, max_length=160)
+    preference: Literal["exclude", "prefer", "avoid"] = "exclude"
+
+
+def install(db):
+    db.execute("""CREATE TABLE rules(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, value TEXT, preference TEXT,
+        rule_key TEXT NOT NULL, UNIQUE(kind,rule_key))""")
+    db.execute("""CREATE TABLE settings(
+        id INTEGER PRIMARY KEY CHECK(id=1), automatic INTEGER NOT NULL,
+        days INTEGER NOT NULL, retry_hours INTEGER NOT NULL)""")
+    db.execute("INSERT INTO settings VALUES(1,1,7,24)")
+    db.execute("""CREATE TABLE credentials(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE,
+        digest TEXT UNIQUE, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE TABLE history(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
+        created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("""CREATE TABLE runtime(
+        id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
+        metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,
+        epoch INTEGER DEFAULT 0)""")
+    db.execute("INSERT INTO runtime(id) VALUES(1)")
+    db.execute("""CREATE TRIGGER metadata_changed AFTER UPDATE OF metadata,metadata_status ON items
+        BEGIN UPDATE runtime SET metadata_version=metadata_version+1; END""")
+    # The overview and page can change through MCP or another process without a browser event.
+    # Keep the counter transactional and independent of metadata-only updates.
+    overview_events = {
+        "items": [
+            "INSERT",
+            "UPDATE OF rating,status,title,user_comment,corrections,transcript,created",
+            "DELETE",
+        ],
+        **{
+            table: ["INSERT", "UPDATE", "DELETE"]
+            for table in ("topics", "memberships", "item_tags", "rules", "credentials", "history")
+        },
+    }
+    for table, events in overview_events.items():
+        for event in events:
+            db.execute(f"""CREATE TRIGGER overview_{table}_{event.split()[0]} AFTER {event} ON {table}
+                BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
+    db.execute(
+        "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
+    )
+    db.execute("""CREATE VIEW documents AS
+        SELECT i.id, i.title||' '||i.user_comment||' '||i.reason||' '||
+        coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
+        coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
+                  WHERE key IN ('title','channel','author','description','categories','tags')),'')
+        ||' '||coalesce((SELECT group_concat(name,' ') FROM item_tags WHERE item_id=i.id),'') AS content
+        FROM items i""")
+    for table, column, events in [
+        (
+            "items",
+            "id",
+            [
+                "INSERT",
+                "UPDATE OF title,user_comment,metadata,corrections,transcript,channel_hint",
+                "DELETE",
+            ],
+        ),
+        ("item_tags", "item_id", ["INSERT", "UPDATE", "DELETE"]),
+    ]:
+        for event in events:
+            ref = ("old" if event == "DELETE" else "new") + "." + column
+            db.execute(f"""CREATE TRIGGER index_{table}_{event.split()[0]} AFTER {event} ON {table}
+                BEGIN DELETE FROM library_fts WHERE rowid={ref};
+                INSERT INTO library_fts(rowid,content) SELECT id,content FROM documents WHERE id={ref}; END""")
+
+
+def search_words(query):
+    """Keep trailing combining marks with the base letter. Underscores split tokens."""
+    words = []
+    word = []
+    for ch in unicodedata.normalize("NFC", query):
+        if ch.isalnum() or (word and unicodedata.category(ch) == "Mn"):
+            word.append(ch)
+        elif word:
+            words.append("".join(word))
+            word = []
+    if word:
+        words.append("".join(word))
+    return words
+
+
+def criteria(filters, query):
+    tests, args = [], []
+    for key in ("kind", "status", "rating"):
+        value = getattr(filters, key)
+        if value == "unrated":
+            tests.append("rating IS NULL")
+        elif value:
+            tests.append(key + "=?")
+            args.append(value)
+    meta = "json_patch(metadata,corrections)"
+    if filters.channel:
+        tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
+                       OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
+        args.extend([filters.channel, filters.channel.strip()])
+    field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
+    for op, day in [(">=", filters.since), ("<=", filters.until)]:
+        if day:
+            tests.append(f"date({field}){op}?")
+            args.append(day.isoformat())
+    if query is not None:
+        words = search_words(query)
+        if not 1 <= len(words) <= 32 or len(query) > 500:
+            raise ValueError("Search with 1–32 words.")
+        tests.append("id IN (SELECT rowid FROM library_fts WHERE library_fts MATCH ?)")
+        args.append(" AND ".join(f'"{word}"*' for word in words))
+    return tests, args
+
+
+def rules(db):
+    return [
+        dict(row) for row in db.execute("SELECT id,kind,value,preference FROM rules ORDER BY id")
+    ]
+
+
+def normalize_phrase(value):
+    return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
+def rule_key(kind, value):
+    value = value.strip()
+    if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):
+        return value
+    return normalize_phrase(value).casefold()
+
+
+def excluded(policy, video, channels, topics, require_channel=False):
+    names = {rule_key("channel", v) for v in channels if v}
+    texts = [rule_key("topic", str(v)) for v in topics if v]
+    for rule in policy:
+        if rule["preference"] != "exclude":
+            continue
+        kind = rule["kind"]
+        value = rule_key(kind, rule["value"])
+        if kind == "video" and video == value:
+            return "Excluded video"
+        if kind == "channel":
+            if require_channel and not all(channels):
+                return "Supply channel and channel_id to check exclusions"
+            if value in names:
+                return "Excluded channel"
+        if kind == "topic" and any(
+            re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", text) for text in texts
+        ):
+            return "Excluded topic"
+    return None
+
+
+def compact(item):
+    data = {
+        key: item[key]
+        for key in (
+            "id",
+            "url",
+            "kind",
+            "title",
+            "rating",
+            "status",
+            "tags",
+            "groups",
+            "user_comment",
+            "agent",
+            "created",
+            "metadata_status",
+            "excluded",
+            "has_transcript",
+        )
+    }
+    data["metadata"] = {
+        k: item["metadata"][k]
+        for k in (
+            "title",
+            "channel",
+            "channel_id",
+            "published",
+            "duration_seconds",
+            "author",
+            "language",
+        )
+        if item["metadata"].get(k) is not None
+    }
+    data["truncated"] = (
+        len(item["user_comment"]) > 400
+        or len(item["reason"]) > 180
+        or len(item["tags"]) > 16
+        or len(item["groups"]) > 16
+    )
+    data["user_comment"] = data["user_comment"][:400]
+    data["reason"] = item["reason"][:180]
+    data["tags"] = data["tags"][:16]
+    data["groups"] = data["groups"][:16]
+    return data
+
+
+def validate_corrections(corrections):
+    allowed = {
+        "title",
+        "description",
+        "channel",
+        "channel_id",
+        "author",
+        "language",
+        "published",
+        "duration_seconds",
+    }
+    for key, value in corrections.items():
+        if key not in allowed or len(str(value)) > 5000:
+            raise ValueError("Invalid correction field or length.")
+        if key == "duration_seconds":
+            if type(value) is not int or value < 0:
+                raise ValueError("Duration must be a nonnegative integer.")
+        elif not isinstance(value, str):
+            raise ValueError("Use text for metadata fields.")

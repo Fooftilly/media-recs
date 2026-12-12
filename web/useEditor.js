@@ -1,0 +1,111 @@
+import { computed, nextTick, reactive, toRefs } from 'vue'
+
+export function useEditor(ui, dialog) {
+  const form = reactive({
+    mode: '',
+    selected: null,
+    comment: '',
+    tagText: '',
+    title: '',
+    name: '',
+    raw: '',
+    rating: 'like',
+    target: null,
+    language: 'en',
+    fixes: {},
+    transcript: '',
+    saving: false,
+  })
+  const tags = computed(() =>
+    form.tagText
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+  )
+  const urls = computed(() =>
+    form.raw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )
+
+  function show(mode, item = null, text = '') {
+    if (form.saving) return
+    form.transcript = text
+    form.selected = item
+    form.comment = item?.user_comment || ''
+    form.tagText = ''
+    form.mode = mode
+    form.name = form.raw = form.title = ui.error = ''
+    if (mode === 'edit') {
+      form.title = item.title
+      form.fixes = { ...item.corrections }
+    }
+    if (mode === 'rename') form.name = item.name
+    form.rating = 'like'
+    form.target = ui.group
+    nextTick(() => dialog.value.showModal())
+  }
+  async function submit() {
+    if (form.saving || ui.writing) {
+      ui.error = 'Save already in progress.'
+      return
+    }
+    form.saving = true
+    await ui.run(async () => {
+      if (form.mode === 'edit') {
+        const corrections = Object.fromEntries(
+          Object.entries(form.fixes).filter(([, v]) => v !== '' && v != null),
+        )
+        await ui.api('/items/' + form.selected.id + '/details', 'PUT', {
+          title: form.title,
+          corrections,
+          edit_version: form.selected.edit_version,
+        })
+      } else if (form.mode === 'transcript') {
+        await ui.api(
+          '/items/' +
+            form.selected.id +
+            '/transcript?language=' +
+            encodeURIComponent(form.language),
+          'POST',
+        )
+        ui.notice = 'Transcript saved. Open Transcript to read it.'
+      } else if (form.mode === 'rename') {
+        await ui.api('/groups/' + form.selected.id, 'PUT', {
+          name: form.name,
+          previous: form.selected.name,
+        })
+      } else if (form.mode === 'links') {
+        const result = await ui.api('/items', 'POST', {
+          urls: urls.value,
+          title: form.title,
+          tags: tags.value,
+          rating: form.rating,
+          group_id: form.target,
+        })
+        const added = result.filter((r) => r.inserted).length
+        ui.notice = added + ' added · ' + (result.length - added) + ' already saved'
+        ui.page = 1
+        ui.group = form.target
+        ui.filter = 'all'
+        ui.query = ''
+      } else if (form.mode === 'comment') {
+        await ui.api('/items/' + form.selected.id + '/comment', 'PUT', {
+          edit_version: form.selected.edit_version,
+          user_comment: form.comment,
+        })
+        ui.notice = form.comment.trim() ? 'Comment saved' : 'Comment removed'
+      } else if (form.mode === 'tags') {
+        await ui.api('/items/' + form.selected.id + '/tags', 'POST', { tags: tags.value })
+        ui.notice = 'Tags saved'
+      } else {
+        const group = await ui.api('/groups', 'POST', { name: form.name })
+        ui.notice = 'Group ready · ' + group.name
+      }
+      dialog.value.close()
+    })
+    form.saving = false
+  }
+  return { ...toRefs(form), tags, urls, submit, show }
+}

@@ -1,0 +1,150 @@
+"""Local owner UI and optional, separately authenticated MCP listener."""
+
+import os
+import secrets
+import sqlite3
+import subprocess
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from threading import Event, Thread
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+import access
+import management
+import owner_routes
+import transfer
+from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
+from agents import build_mcp
+from library import Library
+from manage import diagnostics
+from metadata import worker
+from thumbnails import Thumbnails
+
+ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "dist"
+
+
+def protect(app, key, port, public_ui=False, library=None):
+    if (not key and public_ui) or (key and not key.isascii()):
+        raise ValueError("A non-empty ASCII key is required.")
+
+    async def authorize(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}:
+            return JSONResponse({"detail": "Invalid origin"}, 403)
+        public = (
+            public_ui
+            and request.method == "GET"
+            and (request.url.path == "/" or request.url.path.startswith("/assets/"))
+        )
+        header = request.headers.get("authorization", "")
+        actor = None
+        if not public:
+            if key and secrets.compare_digest(header.encode(), f"Bearer {key}".encode()):
+                actor = "local"
+            elif library is not None:
+                actor = access.authenticate(library, header)
+            if not actor:
+                return JSONResponse({"detail": "Check your access key."}, 401)
+        credential = access.credential.set(
+            access.digest(header[7:]) if library and actor != "local" else None
+        )
+        token = access.identity.set(actor)
+        try:
+            response = await call_next(request)
+        finally:
+            access.identity.reset(token)
+            access.credential.reset(credential)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=authorize)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    return app
+
+
+def owner_app(db, key):
+    thumbnails = Thumbnails(db)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        stop = Event()
+        thread = Thread(target=worker, args=(db, stop), daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join()
+            await thumbnails.client.aclose()
+
+    app = FastAPI(openapi_url=None, lifespan=lifespan)
+
+    owner_routes.routes(app, db, thumbnails)
+    transfer.routes(app, db)
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def conflict(request, exc):
+        return JSONResponse(
+            {"detail": "Duplicate name, invalid value or missing group. No changes saved."}, 409
+        )
+
+    @app.exception_handler(subprocess.TimeoutExpired)
+    async def timeout(request, exc):
+        return JSONResponse({"detail": "The external lookup timed out. Try again later."}, 504)
+
+    @app.get("/health")
+    def health():
+        return diagnostics(db)
+
+    @app.exception_handler(ValueError)
+    async def invalid(request, exc):
+        return JSONResponse({"detail": str(exc)}, 400)
+
+    @app.get("/")
+    def index():
+        return FileResponse(DIST / "index.html")
+
+    app.mount("/assets", StaticFiles(directory=DIST / "assets", check_dir=False))
+
+    @app.exception_handler(management.StaleEdit)
+    async def stale(request, exc):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def unavailable(request, exc):
+        return JSONResponse({"detail": "Database unavailable. Refresh before retrying."}, 503)
+
+    return protect(app, key, OWNER_PORT, public_ui=True)
+
+
+def agent_app(db, key=None):
+    port = REMOTE_PORT if key is None else MCP_PORT
+    return protect(build_mcp(db, port).streamable_http_app(), key, port, library=db)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["remote"]:
+        # This named-key-only listener is the sole target of the optional tunnel.
+        uvicorn.run(agent_app(Library()), host="127.0.0.1", port=REMOTE_PORT, proxy_headers=False)
+    elif sys.argv[1:] == ["mcp"]:
+        key = os.getenv("YT_RECS_AGENT_KEY") or secrets.token_urlsafe(32)
+        print("MCP bearer key:", key, flush=True)
+        uvicorn.run(agent_app(Library(), key), host="127.0.0.1", port=MCP_PORT)
+    elif len(sys.argv) == 1:
+        if not (DIST / "index.html").is_file():
+            sys.exit("Build the UI first with npm ci --ignore-scripts && npm run build")
+        key = secrets.token_urlsafe(32)
+        print(f"Open http://127.0.0.1:{OWNER_PORT}\nOwner key:", key, flush=True)
+        uvicorn.run(owner_app(Library(), key), host="127.0.0.1", port=OWNER_PORT)
+    else:
+        sys.exit("Usage: python app.py [mcp|remote]")

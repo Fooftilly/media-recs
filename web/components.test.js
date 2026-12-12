@@ -1,0 +1,413 @@
+import LibraryTools from './components/LibraryTools.vue'
+import { expect, test, vi, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { reactive, nextTick, provide, h } from 'vue'
+import EditorDialog from './components/EditorDialog.vue'
+import MetadataQueue from './components/MetadataQueue.vue'
+import RatingControls from './components/RatingControls.vue'
+import BulkControls from './components/BulkControls.vue'
+import { createLibrary, libraryKey } from './useLibrary'
+import { thumbnail } from './thumbnail'
+import { request } from './api'
+
+function render(component, ui, props = {}) {
+  return mount(component, { props, global: { provide: { [libraryKey]: ui } } })
+}
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  sessionStorage.clear()
+})
+test('a pending save owns the dialog until completion', async () => {
+  let finish
+  const ui = reactive({
+    info: { groups: [] },
+    run: (fn) => fn(),
+    api: () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  })
+  const wrapper = render(EditorDialog, ui)
+  const dialog = wrapper.get('dialog').element
+  dialog.showModal = vi.fn()
+  dialog.close = vi.fn()
+  wrapper.vm.show('comment', { id: 1, metadata: {} })
+  await nextTick()
+  await wrapper.get('textarea').setValue('Practical examples')
+  await wrapper.get('form').trigger('submit')
+  wrapper.vm.show('topic')
+  expect(wrapper.get('textarea').element.value).toBe('Practical examples')
+  expect(wrapper.get('fieldset').element.disabled).toBe(true)
+  expect(dialog.close).not.toHaveBeenCalled()
+  finish()
+  await flushPromises()
+  expect(dialog.close).toHaveBeenCalledOnce()
+  expect(wrapper.get('fieldset').element.disabled).toBe(false)
+})
+test('metadata form sends only changed settings', async () => {
+  const settings = { days: 7, retry_hours: 24, automatic: false }
+  const ui = reactive({
+    settings: { ...settings, retry_hours: 8 },
+    info: { settings, stats: { total: 0 }, queue: {} },
+    api: vi.fn(),
+    run: (fn) => fn(),
+  })
+  await render(MetadataQueue, ui).get('form').trigger('submit')
+  expect(ui.api).toHaveBeenCalledWith('/settings', 'PATCH', { retry_hours: 8 })
+})
+test('clicking an active rating clears it with the displayed version', async () => {
+  const ui = reactive({ run: (fn) => fn(), api: vi.fn() })
+  const w = render(RatingControls, ui, { item: { id: 4, rating: 'like', edit_version: 9 } })
+  await w.get('.like').trigger('click')
+  expect(ui.api).toHaveBeenCalledWith('/items/4', 'PATCH', { rating: null, edit_version: 9 })
+})
+test('idle tab lazy-loads through the authenticated owner endpoint after a pause', async () => {
+  sessionStorage.setItem('owner', 'owner')
+  let visible
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb) {
+        visible = cb
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  const el = document.createElement('img')
+  thumbnail.mounted(el, { value: { id: 7, api: request.bind(null, 'owner') } })
+  expect(fetch).not.toHaveBeenCalled()
+  await visible([{ isIntersecting: true }])
+  expect(fetch).toHaveBeenCalledWith(
+    '/items/7/thumbnail',
+    expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer owner' }),
+    }),
+  )
+  expect(el.hidden).toBe(true)
+  expect(el.src).toBe('')
+  thumbnail.unmounted(el)
+})
+
+test('old rows cannot be selected during debounce, a delayed read, or a failed replacement', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  const snapshot = {
+    scope: null,
+    stats: { total: 2 },
+    total: 1,
+    counts: { all: 2 },
+    groups: [],
+    items: [{ id: 10, edit_version: 0 }],
+    settings: { automatic: false },
+    page: 1,
+  }
+  const pending = Promise.withResolvers()
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(snapshot))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ ...snapshot, items: [{ id: 20, edit_version: 0 }] })),
+  )
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      provide(libraryKey, ui)
+      return () => (ui.open ? h(BulkControls) : null)
+    },
+  })
+  try {
+    await ui.refresh()
+    await nextTick()
+    const select = () => wrapper.get('input[type=checkbox]')
+    ui.query = 'new'
+    await nextTick()
+    expect(select().element.disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(180)
+    await select().trigger('change')
+    expect(ui.checked).toEqual([])
+    expect(select().element.disabled).toBe(true)
+    pending.reject(Error('offline'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ui.error).toBe('offline')
+    expect(select().element.disabled).toBe(true)
+    await ui.refresh()
+    await select().setValue(true)
+    expect(ui.checked).toEqual([20])
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+test('each editor mode labels the dialog with its active heading', async () => {
+  const ui = reactive({ info: { groups: [] }, error: '' })
+  const wrapper = render(EditorDialog, ui)
+  const dialog = wrapper.get('dialog')
+  dialog.element.showModal = vi.fn()
+  for (const [mode, label] of Object.entries({
+    edit: 'Edit details',
+    transcript: 'Saved transcript',
+    links: 'Add links',
+    comment: 'Your comment',
+    tags: 'Add tags',
+    rename: 'Rename group',
+    topic: 'New group',
+  })) {
+    wrapper.vm.show(mode, { title: 'Title', metadata: {}, name: 'Topic' })
+    await nextTick()
+    const id = dialog.attributes('aria-labelledby')
+    expect(id).toBeTruthy()
+    expect(wrapper.get('h2').attributes('id')).toBe(id)
+    expect(wrapper.get('h2').text()).toBe(label)
+  }
+})
+
+test('a successful export retry clears the earlier failure', async () => {
+  const ui = reactive({
+    topic: null,
+    error: '',
+    api: vi
+      .fn()
+      .mockRejectedValueOnce(Error('Export failed'))
+      .mockResolvedValueOnce(new Blob(['{}'])),
+  })
+  const wrapper = render(LibraryTools, ui)
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() })
+  const button = wrapper.get('button')
+  await button.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Export failed')
+  await button.trigger('click')
+  await flushPromises()
+  expect(download).toHaveBeenCalledOnce()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('a transient thumbnail failure retries on re-entry and releases the image', async () => {
+  let notify
+  const disconnect = vi.fn()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb) {
+        notify = cb
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  const revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:preview', revokeObjectURL })
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response('image'))
+  vi.stubGlobal('fetch', fetch)
+  const el = document.createElement('img')
+  thumbnail.mounted(el, { value: { id: 2, api: request.bind(null, 'owner') } })
+  await notify([{ isIntersecting: true }])
+  expect(el.hidden).toBe(false)
+  expect(disconnect).not.toHaveBeenCalled()
+  await notify([{ isIntersecting: false }])
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await notify([{ isIntersecting: true }])
+  expect(el.src).toBe('blob:preview')
+  expect(el.style.visibility).not.toBe('hidden')
+  expect(disconnect).toHaveBeenCalled()
+  thumbnail.unmounted(el)
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+})
+
+test.each(['refresh', 'save'])('%s accepts page clamping', async (operation) => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+      postMessage() {}
+    },
+  )
+  const data = {
+    scope: null,
+    stats: { total: 51 },
+    total: 51,
+    groups: [],
+    items: [],
+    settings: { automatic: false },
+    page: 3,
+  }
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ ...data, total: 50, page: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...data, total: 50, page: 2 }))
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      ui.page = 3
+      return () => null
+    },
+  })
+  try {
+    await ui.refresh()
+    expect(ui.page).toBe(3)
+    if (operation === 'save') await ui.run(vi.fn())
+    else await ui.refresh()
+    expect(ui.page).toBe(2)
+    expect(ui.loadedQuery).toContain('page=2&')
+    expect(ui.pageReady).toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await ui.refresh()
+    expect(fetch.mock.calls[2][0]).toContain('page=2&')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+test('expired downloads clear all owner state and late results stay in their original session', async () => {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  const snapshot = {
+    items: [{ id: 1, edit_version: 0, title: 'Original' }],
+    settings: { automatic: false, days: 7 },
+    groups: [],
+    scope: null,
+    page: 1,
+  }
+  const late = Promise.withResolvers()
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(Response.json({ detail: 'Expired' }, { status: 401 }))
+    .mockResolvedValueOnce(
+      Response.json({ ...snapshot, items: [{ id: 1, edit_version: 0, title: 'New' }] }),
+    )
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      return () => null
+    },
+  })
+  try {
+    ui.ownerKey = 'first'
+    await ui.refresh()
+    ui.toggle(ui.info.items[0], true)
+    expect(ui.checked).toEqual([1])
+    ui.query = 'private'
+    ui.settings.days = 42
+    ui.filters.tag = 'old'
+    const oldApi = ui.api
+    const download = oldApi('/export/json', 'GET', undefined, { binary: true })
+    await expect(
+      oldApi('/items/1/thumbnail', 'GET', undefined, { binary: true }),
+    ).rejects.toMatchObject({ status: 401 })
+    expect(ui.open).toBe(false)
+    expect(ui.checked).toEqual([])
+    expect(ui.versions).toEqual({})
+    expect(ui.settings).toEqual({})
+    expect(ui.filters).toEqual({})
+    expect(ui.query).toBe('')
+    expect(ui.info.items).toEqual([])
+    expect(ui.loadedQuery).toBeNull()
+    expect(sessionStorage.getItem('owner')).toBeNull()
+    ui.ownerKey = 'next'
+    await ui.refresh()
+    late.resolve(Response.json({ detail: 'Old error' }, { status: 401 }))
+    await expect(download).rejects.toMatchObject({ status: 401 })
+    await expect(oldApi('/import', 'POST', {})).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(ui.open).toBe(true)
+    expect(ui.info.items[0].title).toBe('New')
+    expect(sessionStorage.getItem('owner')).toBe('next')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('a sort change during a save refresh cannot expose the old page or overwrite the new page number', async () => {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+      postMessage() {}
+    },
+  )
+  const snapshot = {
+    scope: null,
+    stats: { total: 51 },
+    total: 51,
+    groups: [],
+    items: [{ id: 10, edit_version: 0 }],
+    settings: { automatic: false },
+    page: 3,
+  }
+  const oldPage = Promise.withResolvers()
+  const currentPage = Promise.withResolvers()
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockReturnValueOnce(oldPage.promise)
+    .mockReturnValueOnce(currentPage.promise)
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      ui.page = 3
+      provide(libraryKey, ui)
+      return () => (ui.open ? h(BulkControls) : null)
+    },
+  })
+  try {
+    await ui.refresh()
+    const save = ui.change('/items/10', 'PATCH', { rating: 'like' })
+    await flushPromises()
+    expect(fetch.mock.calls[2][0]).toBe('/library?page=3&size=25&sort=Newest')
+    expect(ui.writing).toBe(true)
+    await wrapper.get('[aria-label="Sort"]').setValue('Title')
+    expect(ui.pageReady).toBe(false)
+    oldPage.resolve(Response.json({ ...snapshot, page: 2, items: [{ id: 20, edit_version: 0 }] }))
+    await save
+    await nextTick()
+    expect(ui.pageReady).toBe(false)
+    expect(ui.page).toBe(1)
+    expect(wrapper.get('input[type=checkbox]').element.disabled).toBe(true)
+    expect(fetch.mock.calls[3][0]).toBe('/library?page=1&size=25&sort=Title')
+    currentPage.resolve(
+      Response.json({ ...snapshot, page: 1, items: [{ id: 30, edit_version: 0 }] }),
+    )
+    await flushPromises()
+    expect(ui.pageReady).toBe(true)
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(ui.checked).toEqual([30])
+    expect(ui.notice).toBe('Changes saved')
+    expect(fetch).toHaveBeenCalledTimes(4)
+  } finally {
+    wrapper.unmount()
+  }
+})

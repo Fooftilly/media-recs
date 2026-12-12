@@ -1,0 +1,256 @@
+import { test, expect } from '@playwright/test'
+async function login(page) {
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await expect(page.locator('header')).toBeVisible()
+}
+test('add, rate, comment, tag, organize, filter, export and lock', async ({ page }) => {
+  await login(page)
+  await page.getByText('＋ New group').click()
+  await expect(page.getByRole('dialog', { name: 'New group' })).toBeVisible()
+  await page.getByLabel('Topic name').fill('Labs')
+  await page.getByText('Create group').click()
+  await expect(page.getByText('Labs', { exact: true })).toBeVisible()
+  await page.getByText('＋ Add links').click()
+  await page.getByPlaceholder('https://…').fill('https://example.org/manual')
+  await page.getByLabel('Title or topic').fill('Network manual')
+  await page.getByPlaceholder('Networking, tutorials').fill('routers')
+  await page.locator('dialog select').last().selectOption({ label: 'Labs' })
+  await page.getByText('Save links').click()
+  const row = page.locator('article').filter({ hasText: 'Network manual' })
+  await expect(row.getByText('Groups (1)')).toBeVisible()
+  await row.getByText('Dislike', { exact: true }).click()
+  await expect(row.getByText('Dislike', { exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await row.getByText('Add comment').click()
+  await page.getByLabel('What should').fill('Too theoretical')
+  await page.getByText('Save comment').click()
+  await expect(row.getByText('Too theoretical')).toBeVisible()
+  await page.getByText('Filters', { exact: true }).click()
+  await page.getByLabel('Tag', { exact: true }).fill('missing')
+  await expect(page.getByText('No matching links')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.getByLabel('Tag', { exact: true }).fill('routers')
+  await expect(row).toHaveCount(1)
+  await page.getByText('Library tools').click()
+  const downloaded = page.waitForEvent('download')
+  await page.getByText('Export JSON').click()
+  expect((await downloaded).suggestedFilename()).toMatch(/json$/)
+  await page.getByText('Lock library').click()
+  await expect(page.getByText('Open library')).toBeVisible()
+})
+
+test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 845 })
+  await login(page)
+  await page.getByText('＋ Add links').click()
+  await page
+    .getByPlaceholder('https://…')
+    .fill(Array.from({ length: 11 }, (_, i) => 'https://example.org/batch/' + i).join('\n'))
+  await page.getByText('Save links').click()
+  await page.getByLabel('Search', { exact: true }).fill('/batch/')
+  await page.getByLabel('Page size').selectOption({ label: '10' })
+  await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
+  await page.getByLabel('Select page').check()
+  await page.getByText('Next', { exact: true }).click()
+  await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
+  await page.getByLabel('Select page').check()
+  await page.getByLabel('Bulk rating').selectOption('neutral')
+  await page.getByText('Apply to 11').click()
+  await expect(page.getByText('Selection updated')).toBeVisible()
+  await expect(page.locator('aside')).toContainText('Neutral 11')
+  await expect(page.locator('article .neutral')).toHaveAttribute('aria-pressed', 'true')
+})
+test('an idle tab receives new rules and rejects a stale comment', async ({ page, context }) => {
+  const second = await context.newPage()
+  await login(page)
+  await login(second)
+  await page.getByText('Preferences').click()
+  await second.getByText('Preferences').click()
+  await page.getByPlaceholder('Channel, topic or video').fill('unwanted')
+  await page.getByText('Save rule').click()
+  await expect(second.getByText(/exclude · topic · unwanted/)).toBeVisible()
+  await page.getByText('＋ Add links').click()
+  await page.getByPlaceholder('https://…').fill('https://example.org/shared')
+  await page.getByText('Save links').click()
+  for (const tab of [second, page]) {
+    await tab
+      .locator('article')
+      .filter({ hasText: 'example.org/shared' })
+      .getByText('Add comment')
+      .click()
+    await tab.getByLabel('What should').fill(tab === page ? 'newer' : 'stale')
+  }
+  await page.getByText('Save comment').click()
+  await expect(page.getByText('Comment saved')).toBeVisible()
+  await second.getByText('Save comment').click()
+  await expect(second.locator('dialog [role=alert]')).toContainText('changed')
+  await expect(second.getByLabel('What should')).toHaveValue('stale')
+})
+
+test('edit metadata, manage tags, issue and revoke a key, and delete a link', async ({ page }) => {
+  await login(page)
+  await page.getByText('＋ Add links').click()
+  await page.getByPlaceholder('https://…').fill('https://example.org/metadata')
+  await page.getByText('Save links').click()
+  const item = page
+    .locator('article')
+    .filter({ has: page.locator('a[href="https://example.org/metadata"]') })
+  await item.locator('summary').click()
+  await item.getByText('Edit title and metadata').click()
+  await page.getByLabel('Library title').fill('Example article')
+  await page.locator('dialog input[type=number]').fill('90')
+  await page.getByText('Save details').click()
+  await expect(item.getByText('Example article')).toBeVisible()
+  await item.getByText('Add tags').click()
+  await page.getByPlaceholder('Networking, tutorials').fill('TCP')
+  await page.getByText('Save tags').click()
+  page.on('dialog', (d) => d.accept())
+  await item.getByLabel('Remove tag TCP').click()
+  await expect(item.getByLabel('Remove tag TCP')).toHaveCount(0)
+  await page.getByText('Agents', { exact: true }).click()
+  await page.getByPlaceholder('Unique agent name').fill('Reader')
+  await page.getByText('Issue key').click()
+  await expect(page.locator('.panel code')).toBeVisible()
+  await page.getByText('Revoke', { exact: true }).click()
+  await expect(page.locator('.panel code')).toHaveCount(0)
+  await item.getByText('Delete', { exact: true }).click()
+  await expect(item).toHaveCount(0)
+})
+
+test('a delayed group switch cannot select or change the previous group', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const create = async (name) => {
+    const group = await request.post('/groups', { headers, data: { name } })
+    const { id } = await group.json()
+    const result = await request.post('/items', {
+      headers,
+      data: { urls: ['https://example.org/' + name], title: name, group_id: id, rating: 'like' },
+    })
+    const [item] = await result.json()
+    return { group: id, item: item.id }
+  }
+  const old = await create('Previous')
+  const next = await create('Target')
+  await login(page)
+  await page.locator('aside').getByText('Previous', { exact: true }).click()
+  await expect(page.locator('article')).toHaveCount(1)
+  await expect(page.locator('article a')).toContainText('Previous')
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/library?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('group_id') === String(next.group)) {
+      started.resolve()
+      await release.promise
+    }
+    await route.continue()
+  })
+  const select = page.getByLabel('Select page')
+  await page.locator('aside').getByText('Target', { exact: true }).click()
+  try {
+    await started.promise
+    await expect(select).toBeDisabled()
+    await select.evaluate((box) => box.click())
+    await expect(page.locator('article')).toHaveCount(0)
+    await expect(page.getByLabel('Bulk action')).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+  await expect(page.locator('article a')).toContainText('Target')
+  await select.check()
+  await page.getByLabel('Bulk rating').selectOption('dislike')
+  const sent = page.waitForRequest('**/bulk')
+  await page.getByText('Apply to 1', { exact: true }).click()
+  expect((await sent).postDataJSON().ids).toEqual([next.item])
+  await expect(page.getByText('Selection updated')).toBeVisible()
+  const previous = await request.get('/library?group_id=' + old.group, { headers })
+  expect((await previous.json()).items[0].rating).toBe('like')
+})
+
+test('deleting the last row on a page keeps subsequent refreshes on the returned page', async ({
+  page,
+  request,
+}) => {
+  const result = await request.post('/items', {
+    headers: { Authorization: 'Bearer test-owner' },
+    data: {
+      urls: Array.from({ length: 11 }, (_, i) => 'https://example.org/clamp/' + i),
+      rating: 'like',
+    },
+  })
+  expect(result.ok()).toBe(true)
+  await login(page)
+  await page.getByLabel('Search', { exact: true }).fill('/clamp/')
+  await page.getByLabel('Page size').selectOption({ label: '10' })
+  await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.locator('article').getByText('Delete', { exact: true }).click()
+  await expect(page.getByText('1 / 1 · 10 results')).toBeVisible()
+  await expect(page.getByLabel('Select page')).toBeEnabled()
+  const next = page.waitForRequest('**/library?*')
+  await page.getByText('↻ Refresh').click()
+  expect(new URL((await next).url()).searchParams.get('page')).toBe('1')
+})
+
+test('re-login at the same origin requires a fresh selection even with matching IDs and versions', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const result = await request.post('/items', {
+    headers,
+    data: { urls: ['https://example.org/session'], title: 'Original link', rating: 'like' },
+  })
+  const [{ id }] = await result.json()
+  const snapshot = await (await request.get('/library', { headers })).json()
+  const original = snapshot.items.find((item) => item.id === id)
+  const replacement = { ...original, title: 'New library link', url: 'https://example.org/new' }
+  let restarted = false
+  await page.route('**/library?*', async (route) => {
+    const key = route.request().headers().authorization
+    if (restarted && key !== 'Bearer next-owner')
+      return route.fulfill({ status: 401, json: { detail: 'Expired' } })
+    return route.fulfill({
+      json: { ...snapshot, items: [restarted ? replacement : original], total: 1 },
+    })
+  })
+  const submitted = []
+  await page.route('**/bulk', (route) => {
+    submitted.push(route.request().postDataJSON())
+    return route.fulfill({ json: {} })
+  })
+  await login(page)
+  const select = page.getByLabel('Select item ' + id, { exact: true })
+  await select.check()
+  await page.getByLabel('Bulk action').selectOption('delete')
+  await page.getByText('Metadata queue', { exact: true }).click()
+  await page.getByLabel('Refresh after days').fill('99')
+  restarted = true
+  await page.getByText('↻ Refresh').click()
+  await expect(page.getByRole('alert')).toHaveText('Expired')
+  await page.locator('input[type=password]').fill('next-owner')
+  await page.getByText('Open library').click()
+  await expect(page.locator('article a')).toContainText('New library link')
+  await expect(select).not.toBeChecked()
+  await expect(page.getByLabel('Bulk action')).toHaveCount(0)
+  await expect(page.getByLabel('Refresh after days')).toHaveCount(0)
+  await page.getByText('Metadata queue', { exact: true }).click()
+  await expect(page.getByLabel('Refresh after days')).toHaveValue(String(snapshot.settings.days))
+  expect(submitted).toEqual([])
+  await select.check()
+  await page.getByLabel('Bulk rating').selectOption('neutral')
+  await page.getByText('Apply to 1', { exact: true }).click()
+  await expect(page.getByText('Selection updated')).toBeVisible()
+  expect(submitted).toEqual([
+    expect.objectContaining({
+      ids: [id],
+      versions: { [id]: original.edit_version },
+      action: 'rate',
+    }),
+  ])
+})
