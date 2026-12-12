@@ -2,7 +2,9 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { useRequests, applySnapshot } from './useRequests'
 import { request } from './api'
 
+const stops = []
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   sessionStorage.clear()
@@ -21,10 +23,20 @@ function snapshot(extra = {}) {
   }
 }
 function state() {
-  return { open: false, info: {}, settings: {}, group: null, ownerKey: 'test', error: '', notice: '' }
+  return {
+    open: false,
+    info: {},
+    settings: {},
+    group: null,
+    ownerKey: 'test',
+    error: '',
+    notice: '',
+  }
 }
 function setup(ui, api) {
-  return useRequests(ui, api, () => '?page=1', vi.fn())
+  const requests = useRequests(ui, api, () => '?page=1', vi.fn())
+  stops.push(requests.stop)
+  return requests
 }
 test.each([200, 401])('a stale %i response cannot revert a newer save', async (status) => {
   const ui = state()
