@@ -170,37 +170,55 @@ class Rejected(SystemExit):
 
 @dataclass(frozen=True)
 class PollHealth:
-    connected: bool = False
-    poll_until: float = 0  # Monotonic deadline, independent of the last healthy check.
+    last_success: float | None = None
+    poll_until: float = 0
+
+    @property
+    def connected(self):
+        return self.last_success is not None
 
 
-def poll_window(state, details):
-    # Anchor the window to the client's timestamps. Re-reading a frozen
-    # snapshot must not grant another full poll on every health check.
-    if state == "backoff":
-        stamp = details.get("next_retry")
-    elif state == "polling":
-        stamp = details.get("last_attempt")
-    else:
-        return None
-    # tunnel-client caps Retry-After at one minute and polls at ten minutes.
-    # Its default poll is 30 seconds plus a five-second deadline guardrail.
-    deadline = details.get("deadline_seconds", 35)
-    if type(deadline) not in (int, float) or not 0 < deadline <= 600:
-        return None
-    if not isinstance(stamp, str):
+def timestamp(value):
+    if not isinstance(value, str):
         return None
     try:
-        when = datetime.fromisoformat(stamp)
-        if when.tzinfo is None:
-            return None
-        offset = when.timestamp() - time.time()
+        when = datetime.fromisoformat(value)
+        return when.timestamp() if when.tzinfo is not None else None
     except (ValueError, OverflowError, OSError):
         return None
-    if offset > (60 if state == "backoff" else 0):
-        return None
-    # Leave time for the completed request to reach the next health probe.
-    return time.monotonic() + offset + deadline + 5
+
+
+def observation(status, details):
+    # Only client activity advances the watchdog. The HTTP response's
+    # snapshot time changes even if the polling loop has stopped.
+    state = status.get("state")
+    if state in ("idle", "backpressured"):
+        stamp = timestamp(status.get("observed_at"))
+        window = 60
+    elif state in ("backoff", "polling"):
+        stamp = timestamp(details.get("next_retry" if state == "backoff" else "last_attempt"))
+        # tunnel-client allows a one-minute Retry-After and ten-minute polls.
+        deadline = details.get("deadline_seconds", 35)
+        if type(deadline) not in (int, float) or not 0 < deadline <= 600:
+            return PollHealth()
+        window = deadline + 5  # Allow one more probe after the poll finishes.
+    else:
+        return PollHealth()
+
+    now = time.time()
+    if stamp is None or stamp > now + (60 if state == "backoff" else 0):
+        return PollHealth()
+    remaining = stamp + window - now
+    if remaining <= 0:
+        return PollHealth()
+    success = timestamp(details.get("last_success"))
+    if (
+        state == "backoff"
+        or details.get("consecutive_failures") != 0
+        or (success is not None and success > now)
+    ):
+        success = None
+    return PollHealth(success, time.monotonic() + remaining)
 
 
 def poll_health(url_file):
@@ -228,13 +246,7 @@ def poll_health(url_file):
                     raise Rejected(
                         "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
                     )
-                until = poll_window(status.get("state"), details)
-                connected = (
-                    bool(details.get("last_success"))
-                    and details.get("consecutive_failures") == 0
-                    and (until is None or until > time.monotonic())
-                )
-                return PollHealth(connected, until or 0)
+                return observation(status, details)
         except (OSError, http.client.HTTPException, ValueError):
             return PollHealth()
         finally:
