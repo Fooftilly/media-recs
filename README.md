@@ -9,7 +9,7 @@ of your feedback to recommend new videos in chat. You control ratings, browser g
 Use `./start.py --database /absolute/path/to/library.sqlite3 --chatgpt --remember`
 to save the active path and mode. Override with `--local`, `--database` or
 `YT_RECS_DB`. The runtime key is never saved. Agents shows the current tunnel
-state, latest healthy check, last error and most recent MCP operation. The
+state, last successful poll, last error and most recent MCP operation. The
 launcher lets the tunnel client retry temporary failures and respects rate
 limits. If the tunnel stalls or exits, the launcher restarts it with backoff
 while the UI stays open. After an access rejection, correct the credentials

@@ -642,23 +642,15 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
-                row["excluded"] = catalog.excluded(
+                row["excluded"] = catalog.saved_exclusion(
                     policy,
                     row["youtube_id"],
-                    [
-                        meta.get("channel"),
-                        meta.get("channel_id"),
-                        row["channel_hint"],
-                        row["channel_id_hint"],
-                    ],
-                    [
-                        row["title"],
-                        row["reason"],
-                        meta.get("title"),
-                        *row["tags"],
-                        *(meta.get("tags") or []),
-                        *(groups[i] for i in row["groups"]),
-                    ],
+                    row["title"],
+                    row["reason"],
+                    meta,
+                    [row["channel_hint"], row["channel_id_hint"]],
+                    row["tags"],
+                    [groups[i] for i in row["groups"]],
                 )
             return rows
 
