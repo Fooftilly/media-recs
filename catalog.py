@@ -291,6 +291,7 @@ def rule_key(kind, value):
 
 
 def excluded(policy, video, channels, topics, *, site, channel_ids, required_channels=()):
+    valid_ids = {v.strip() for v in channel_ids if v and CHANNEL_ID.fullmatch(v.strip())}
     names = {rule_key("channel", v) for v in channels if v}
     texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:
@@ -304,13 +305,9 @@ def excluded(policy, video, channels, topics, *, site, channel_ids, required_cha
             return "Excluded site"
         if kind == "channel":
             if CHANNEL_ID.fullmatch(value):
-                if (
-                    video
-                    and required_channels
-                    and not any(CHANNEL_ID.fullmatch(v or "") for v in channel_ids)
-                ):
+                if video and required_channels and not valid_ids:
                     return "Supply a valid YouTube channel ID to check exclusions"
-                if value in channel_ids:
+                if value in valid_ids:
                     return "Excluded channel"
                 continue
             if not all(required_channels):

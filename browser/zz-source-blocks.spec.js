@@ -7,9 +7,10 @@ test('block a channel by ID and a site from saved items, then remove the rules',
   const headers = { Authorization: 'Bearer test-owner' }
   const id = 'UC' + 'a'.repeat(22)
   for (const [url, title, channel_id] of [
-    ['https://youtu.be/0blocksrc01', 'Block by ID', id],
+    ['https://youtu.be/0blocksrc01', 'Block by ID', ' ' + id + ' '],
     ['https://youtu.be/0blocksrc02', 'Namesake', id.slice(0, -1) + 'A'],
     ['https://youtu.be/0blocksrc03', 'Unknown ID', ''],
+    ['https://nas/media', 'Local link', null],
     ['https://www.blocksite.example/test', 'Site test', null],
   ]) {
     const added = await request.post('/items', {
@@ -34,6 +35,10 @@ test('block a channel by ID and a site from saved items, then remove the rules',
   const video = card('Block by ID'),
     site = card('Site test'),
     unknown = card('Unknown ID')
+  const local = card('Local link')
+  await local.locator('summary').filter({ hasText: 'Metadata' }).click()
+  await expect(local.getByText(/Site blocking requires/)).toBeVisible()
+  await expect(local.getByRole('button', { name: 'Block site' })).toHaveCount(0)
   await unknown.locator('summary').filter({ hasText: 'Metadata' }).click()
   await expect(unknown.getByText(/Channel ID unavailable/)).toBeVisible()
   await expect(unknown.getByRole('button', { name: 'Block channel' })).toHaveCount(0)

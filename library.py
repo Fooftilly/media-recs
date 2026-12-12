@@ -93,20 +93,27 @@ def normalize(raw: str) -> tuple[str, str]:
 WATCH_PREFIX = "https://www.youtube.com/watch?v="
 
 
+def can_block_site(host):
+    """Only offer shortcuts for hosts that can round-trip through a site rule."""
+    if not host:
+        return False
+    if host.startswith("["):
+        return True
+    labels = host.split(".")
+    return (
+        len(host) <= 253
+        and len(labels) >= 2
+        and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    )
+
+
 def site_rule(value):
     raw = value if "://" in value else "https://" + value
     if not re.match(r"^https?://[^/?#]", raw, re.I):
         raise ValueError("Enter a domain or an HTTP or HTTPS link.")
     parsed = parse_http_url(raw)
     host = catalog.source_site(None, str(parsed))
-    if host.startswith("["):
-        return host
-    labels = host.split(".")
-    if (
-        len(host) > 253
-        or len(labels) < 2
-        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
-    ):
+    if not can_block_site(host):
         raise ValueError("Enter a full domain such as example.org.")
     return host
 
@@ -691,7 +698,8 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
-                row["site"] = catalog.source_site(row["youtube_id"], row["url"])
+                site = catalog.source_site(row["youtube_id"], row["url"])
+                row["site"] = site if can_block_site(site) else None
                 row["excluded"] = catalog.saved_exclusion(
                     policy,
                     row["youtube_id"],
@@ -701,7 +709,7 @@ class Library:
                     [row["channel_hint"], row["channel_id_hint"], row["creator"]],
                     row["tags"],
                     [groups[i] for i in row["groups"]],
-                    site=row["site"],
+                    site=site,
                 )
             return rows
 

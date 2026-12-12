@@ -117,3 +117,33 @@ class SourceBlockTests(LibraryCase):
         # An ID rule alone does not require a YouTube identity on a web article.
         article = dict(PICK, url=PAGE, media_type="article")
         self.assertTrue(self.call("recommend_media", items=[article])["result"][0]["inserted"])
+
+    def test_padded_channel_ids_on_corrected_and_restored_items(self):
+        channel_id = "UC" + "B" * 22
+        self.owner.post("/rules", json={"kind": "channel", "value": channel_id}).raise_for_status()
+        self.owner.post(
+            "/items",
+            json={"urls": [VIDEO, VIDEO[:-1] + "L"], "tags": ["routing"], "rating": "like"},
+        ).raise_for_status()
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Routing", "corrections": {"channel_id": " " + channel_id + " "}},
+        ).raise_for_status()
+        self.assertEqual(self.db.items(item_id=1)[0]["excluded"], "Excluded channel")
+        archive = self.owner.get("/export/json").json()
+        archive["items"][1]["metadata"] = {"channel_id": "\t" + channel_id + " "}
+        self.owner.post(
+            "/import", json={"mode": "restore", "format": "json", "text": json.dumps(archive)}
+        ).raise_for_status()
+        self.assertEqual(
+            [r["excluded"] for r in self.owner.get("/page").json()["items"]],
+            ["Excluded channel"] * 2,
+        )
+        self.assertEqual(self.owner.get("/path?topic=routing").json(), [])
+
+    def test_only_supported_site_hosts_offer_shortcuts(self):
+        urls = ["https://nas/media", "https://media_server.example.org/a"]
+        self.owner.post("/items", json={"urls": urls, "rating": "like"}).raise_for_status()
+        self.assertEqual([r["site"] for r in self.owner.get("/page").json()["items"]], [None, None])
+        self.block("example.org")
+        self.assertEqual(self.db.items(url=urls[1])[0]["excluded"], "Excluded site")
