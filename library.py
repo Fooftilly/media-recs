@@ -104,32 +104,30 @@ def insert_tags(db, item_id, tags, source):
     return added
 
 
+def check_schema(db):
+    """Require the current schema without changing an existing database."""
+    try:
+        db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
+                      items.status, items.corrections, items.transcript, items.agent,
+                      runtime.epoch, credentials.digest, library_fts.content
+                      FROM items, runtime, credentials, library_fts LIMIT 0""")
+    except sqlite3.OperationalError as exc:
+        raise ValueError(
+            "Cannot open this database with the current schema. "
+            "Set YT_RECS_DB to a new file to start a fresh library."
+        ) from exc
+
+
 def initialize(db):
-    initialize_items(db)
-    columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
-    if "user_comment" not in columns:
-        db.execute("ALTER TABLE items ADD COLUMN user_comment TEXT NOT NULL DEFAULT ''")
-    db.execute("""CREATE TABLE IF NOT EXISTS item_tags (
-        item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
-        tag_key TEXT NOT NULL,
-        name TEXT NOT NULL,
-        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
-        PRIMARY KEY(item_id,tag_key)
-    )""")
-
-
-def initialize_items(db):
-    # Rebuild the original URL-only table atomically, retaining membership IDs.
-    db.execute("PRAGMA foreign_keys=OFF")
     db.execute("BEGIN IMMEDIATE")
-    columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
-    if "youtube_id" in columns:
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
+        check_schema(db)
         return
-    db.execute("""CREATE TABLE IF NOT EXISTS topics (
+    db.execute("""CREATE TABLE topics (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT UNIQUE COLLATE NOCASE NOT NULL
     )""")
-    db.execute("""CREATE TABLE new_items (
+    db.execute("""CREATE TABLE items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         youtube_id TEXT UNIQUE,
         url TEXT UNIQUE,
@@ -138,6 +136,15 @@ def initialize_items(db):
         reason TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('owner','agent')),
         rating TEXT CHECK(rating IN ('like','neutral','dislike')),
+        user_comment TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
+        agent TEXT,
+        channel_hint TEXT,
+        channel_id_hint TEXT,
+        corrections TEXT NOT NULL DEFAULT '{}',
+        transcript TEXT,
+        failure TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
         created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         metadata TEXT NOT NULL DEFAULT '{}',
         metadata_status TEXT NOT NULL DEFAULT 'queued',
@@ -147,61 +154,20 @@ def initialize_items(db):
         CHECK((kind='video' AND youtube_id IS NOT NULL AND length(youtube_id)=11 AND url IS NULL)
            OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL))
     )""")
-    if columns:
-        # Keep the oldest identity, latest explicit rating and first nonempty text.
-        seen = {}
-        has_memberships = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='memberships'"
-        ).fetchone()
-        for row in db.execute("SELECT * FROM items ORDER BY id"):
-            key, kind = normalize(row["url"])
-            if kind != row["kind"]:
-                raise ValueError("Could not migrate link type.")
-            if key in seen:
-                keep = seen[key]
-                db.execute(
-                    """UPDATE new_items SET rating=coalesce(?,rating),
-                    title=coalesce(nullif(title,''),?), reason=coalesce(nullif(reason,''),?)
-                    WHERE id=?""",
-                    (row["rating"], row["title"], row["reason"], keep),
-                )
-                if has_memberships:
-                    db.execute(
-                        """INSERT OR IGNORE INTO memberships(item_id,group_id)
-                        SELECT ?,group_id FROM memberships WHERE item_id=?""",
-                        (keep, row["id"]),
-                    )
-                    db.execute("DELETE FROM memberships WHERE item_id=?", (row["id"],))
-                continue
-            seen[key] = row["id"]
-            db.execute(
-                """INSERT INTO new_items
-                (id,youtube_id,url,kind,title,reason,source,rating,created)
-                VALUES (?,?,?,?,?,?,?,?,?)""",
-                (
-                    row["id"],
-                    key if kind == "video" else None,
-                    key if kind == "page" else None,
-                    kind,
-                    row["title"],
-                    row["reason"],
-                    row["source"],
-                    row["rating"],
-                    row["created"],
-                ),
-            )
-        db.execute("""UPDATE sqlite_sequence SET seq=MAX(seq,
-            (SELECT seq FROM sqlite_sequence WHERE name='items')) WHERE name='new_items'""")
-        db.execute("DROP TABLE items")
-    db.execute("ALTER TABLE new_items RENAME TO items")
     db.execute("CREATE INDEX refresh_order ON items(next_refresh)")
-    db.execute("""CREATE TABLE IF NOT EXISTS memberships (
+    db.execute("""CREATE TABLE memberships (
         item_id INTEGER REFERENCES items ON DELETE CASCADE,
         group_id INTEGER REFERENCES topics ON DELETE CASCADE,
         PRIMARY KEY(item_id,group_id)
     )""")
-    if db.execute("PRAGMA foreign_key_check").fetchone():
-        raise ValueError("Migration found invalid topic memberships.")
+    db.execute("""CREATE TABLE item_tags (
+        item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+        tag_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
+        PRIMARY KEY(item_id,tag_key)
+    )""")
+    catalog.install(db)
 
 
 class Library:
@@ -210,7 +176,6 @@ class Library:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.connect() as db:
             initialize(db)
-            catalog.install(db)
 
     @contextmanager
     def connect(self):
