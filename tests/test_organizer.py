@@ -67,7 +67,9 @@ class OrganizerTests(LibraryCase):
     def test_stale_undo_and_view(self):
         for value in ("like", "neutral"):
             self.owner.patch("/items/1", json={"rating": value}).raise_for_status()
-        self.assertEqual(self.owner.post("/recycle/1").status_code, 400)
+        change = self.owner.get("/recycle").json()[1]
+        self.assertEqual(change["action"], "rate")
+        self.assertEqual(self.owner.post(f"/recycle/{change['id']}").status_code, 400)
         spec = {"group_id": "ungrouped", "tags_any": "Art,Lab"}
         self.owner.post(
             "/views", json={"name": "My view", "kind": "smart", "spec": spec}
@@ -107,3 +109,20 @@ class OrganizerTests(LibraryCase):
             self.assertFalse(
                 db.execute("SELECT 1 FROM sqlite_schema WHERE name='saved_views'").fetchone()
             )
+
+    def test_undo_batch_preserves_queue_and_detach_is_reversible(self):
+        self.owner.post(
+            "/items", json={"urls": [PAGE + str(i) for i in range(3)], "rating": "neutral"}
+        ).raise_for_status()
+        order = [5, 2, 3, 4, 1]
+        for item in order:
+            self.owner.post(f"/later/{item}", json={"action": "add"}).raise_for_status()
+        self.owner.post("/bulk", json={"action": "delete", "ids": [5, 3]}).raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual(
+            [r["id"] for r in self.owner.get("/page?later=true").json()["items"]], order
+        )
+        self.owner.delete("/groups/1/1").raise_for_status()
+        self.assertEqual(self.db.items(item_id=1)[0]["groups"], [])
+        self.revert().raise_for_status()
+        self.assertEqual(self.db.items(item_id=1)[0]["groups"], [1])
