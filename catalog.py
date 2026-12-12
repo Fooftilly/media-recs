@@ -1,4 +1,4 @@
-"""Catalog migrations, full-text projection and explicit recommendation policy."""
+"""Catalog schema, full-text projection and explicit recommendation policy."""
 
 import re
 from datetime import date
@@ -28,38 +28,23 @@ class Rule(BaseModel):
 
 
 def install(db):
-    fields = {r["name"] for r in db.execute("PRAGMA table_info(items)")}
-    for name, definition in {
-        "status": "TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed'))",
-        "agent": "TEXT",
-        "channel_hint": "TEXT",
-        "channel_id_hint": "TEXT",
-        "corrections": "TEXT NOT NULL DEFAULT '{}'",
-        "transcript": "TEXT",
-        "failure": "TEXT",
-        "revision": "INTEGER NOT NULL DEFAULT 0",
-    }.items():
-        if name not in fields:
-            db.execute(f"ALTER TABLE items ADD COLUMN {name} {definition}")
-    db.execute("""CREATE TABLE IF NOT EXISTS rules(
+    db.execute("""CREATE TABLE rules(
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, value TEXT, preference TEXT,
         UNIQUE(kind,value))""")
-    db.execute("""CREATE TABLE IF NOT EXISTS settings(
+    db.execute("""CREATE TABLE settings(
         id INTEGER PRIMARY KEY CHECK(id=1), automatic INTEGER NOT NULL,
         days INTEGER NOT NULL, retry_hours INTEGER NOT NULL)""")
-    db.execute("INSERT OR IGNORE INTO settings VALUES(1,1,7,24)")
-    db.execute("""CREATE TABLE IF NOT EXISTS credentials(
+    db.execute("INSERT INTO settings VALUES(1,1,7,24)")
+    db.execute("""CREATE TABLE credentials(
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE COLLATE NOCASE,
         digest TEXT UNIQUE, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS history(
+    db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
     db.execute(
-        "CREATE TABLE IF NOT EXISTS runtime(id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, epoch INTEGER DEFAULT 0)"
+        "CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, epoch INTEGER DEFAULT 0)"
     )
-    db.execute("INSERT OR IGNORE INTO runtime(id) VALUES(1)")
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='library_fts'").fetchone():
-        return
+    db.execute("INSERT INTO runtime(id) VALUES(1)")
     db.execute(
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )
@@ -70,7 +55,6 @@ def install(db):
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
         ||' '||coalesce((SELECT group_concat(name,' ') FROM item_tags WHERE item_id=i.id),'') AS content
         FROM items i""")
-    db.execute("INSERT INTO library_fts(rowid,content) SELECT id,content FROM documents")
     for table, column, events in [
         (
             "items",
