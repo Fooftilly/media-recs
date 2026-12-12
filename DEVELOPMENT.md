@@ -267,7 +267,9 @@ Reject earlier schemas on open and restore. reports.py shares bounded
 report queries between owner routes and the audited MCP tools.
 
 Discovery adds private discovery settings, per-item evidence and embeddings.
-SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
+Each embedding owns up to 96 sparse rows in embedding_weights. Index their
+context coordinates to score only overlapping vectors in SQLite. Erasing
+an embedding cascades to its weights. SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
 Build embeddings outside a write transaction. Compare the corpus generation
 before publishing. Item and tag changes invalidate the entire index because
 vectors share context. Clear the publication timestamp and allow the owner
