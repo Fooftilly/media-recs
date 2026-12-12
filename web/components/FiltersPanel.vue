@@ -1,6 +1,6 @@
 <script setup>
 import { useLibrary, options } from '../useLibrary'
-import { toRefs } from 'vue'
+import { toRefs, ref } from 'vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
@@ -8,6 +8,20 @@ const names = { kind: 'Content', status: 'Status', source: 'Source', metadata_st
 function setCaptions(value) {
   ui.filters.captions = value
   if (value === 'missing') ui.filters.transcript_text = ''
+}
+const name = ref('')
+function save(kind) {
+  const spec = Object.fromEntries(
+    Object.entries({ ...ui.filters, query: ui.query, group_id: ui.group, sort: ui.sort }).filter(
+      ([, value]) => value || value === 0,
+    ),
+  )
+  if (ui.filter !== 'all') spec.rating = ui.filter === 'pending' ? 'unrated' : ui.filter
+  ui.run(async () => {
+    await ui.api('/views', 'POST', { name: name.value, kind, spec })
+    name.value = ''
+    ui.notice = 'Shortcut saved'
+  })
 }
 function reset() {
   Object.assign(ui, { filters: {}, query: '', filter: 'all', group: null })
@@ -34,6 +48,9 @@ function reset() {
   <div class="grid">
     <label>Channel<input v-model.trim="filters.channel" /></label>
     <label>Tag<input v-model.trim="filters.tag" /></label>
+    <label>All tags<input v-model="filters.tags_all" placeholder="Comma separated" /></label>
+    <label>Any tag<input v-model="filters.tags_any" placeholder="Comma separated" /></label>
+    <label>Exclude tags<input v-model="filters.tags_none" placeholder="Comma separated" /></label>
     <label
       >{{ filters.date_field === 'published' ? 'Published' : 'Added' }} from<input
         type="date"
@@ -93,7 +110,9 @@ function reset() {
     aria-label="Saved tags"
   >
     <button
-      v-for="tag in ui.info.tags"
+      v-for="tag in ui.info.tags
+        .filter((t) => t.toLowerCase().includes((filters.tag || '').toLowerCase()))
+        .slice(0, 40)"
       :key="tag"
       :aria-pressed="filters.tag === tag"
       @click="filters.tag = filters.tag === tag ? '' : tag"
@@ -101,5 +120,17 @@ function reset() {
       {{ tag }}
     </button>
   </div>
-  <button @click="reset">Reset filters</button>
+  <div class="actions">
+    <input v-model.trim="name" placeholder="Shortcut name" maxlength="80" /><button
+      :disabled="!name"
+      @click="save('search')"
+    >
+      Save search</button
+    ><button :disabled="!name" @click="save('smart')">Save smart group</button
+    ><button @click="reset">Reset filters</button>
+  </div>
+  <p>
+    Shortcuts reopen these filters against the current library. Smart groups are dynamic and leave
+    manual memberships unchanged.
+  </p>
 </template>

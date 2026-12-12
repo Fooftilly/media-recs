@@ -42,6 +42,12 @@ class AccessTests(LibraryCase):
                 "preferences",
                 "get_recommendation_stats",
                 "get_item",
+                "list_items",
+                "get_library_summary",
+                "get_library_health",
+                "get_channel_profile",
+                "suggest_organization",
+                "get_transcript_excerpt",
             },
         )
 

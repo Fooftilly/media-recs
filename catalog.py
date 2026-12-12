@@ -23,6 +23,9 @@ class Filters(BaseModel):
     date_field: Literal["added", "published"] = "added"
     group_id: GroupScope = None
     tag: str | None = None
+    tags_all: str = Field(default="", max_length=1525)
+    tags_any: str = Field(default="", max_length=1525)
+    tags_none: str = Field(default="", max_length=1525)
     min_minutes: int | None = Field(default=None, ge=1, le=1440)
     max_minutes: int | None = Field(default=None, ge=1, le=1440)
     language: str | None = Field(default=None, max_length=64)
@@ -145,6 +148,8 @@ def transcript_or_none(text):
 
 
 def criteria(filters, query):
+    from library import tag_name
+
     tests, args = [], []
     for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
@@ -154,6 +159,22 @@ def criteria(filters, query):
             tests.append(key + "=?")
             args.append(value)
     meta = "json_patch(metadata,corrections)"
+    for mode in ("tags_all", "tags_any", "tags_none"):
+        values = sorted(
+            {tag_name(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
+        )
+        if not values:
+            continue
+        if len(values) > 25:
+            raise ValueError("Use up to 25 tags per filter.")
+        match = (
+            "SELECT count(*) FROM item_tags WHERE item_id=items.id AND tag_key IN ("
+            + ",".join("?" for _ in values)
+            + ")"
+        )
+        op = {"tags_all": f"={len(values)}", "tags_any": ">0", "tags_none": "=0"}[mode]
+        tests.append(f"({match}){op}")
+        args.extend(values)
     phrase = (filters.transcript_text or "").strip()
     if (
         filters.min_minutes
@@ -214,6 +235,9 @@ def channel_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
     return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
+
+
+CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
 
 
 def rule_key(kind, value):

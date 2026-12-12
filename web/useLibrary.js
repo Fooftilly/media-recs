@@ -51,6 +51,8 @@ function initialState() {
     checked: [],
     versions: {},
     filters: {},
+    activeView: null,
+    draggedLater: null,
     query: '',
     filter: 'all',
     group: null,
@@ -71,7 +73,11 @@ export function createLibrary() {
     ownerKey: sessionStorage.getItem('owner') || '',
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
-    topicLabel: computed(() => (ui.group === 'ungrouped' ? 'Ungrouped' : ui.topic?.name)),
+    topicLabel: computed(() => {
+      if (ui.group === 'ungrouped') return 'Ungrouped'
+      if (ui.activeView && typeof ui.group === 'number' && !ui.topic) return 'Deleted group'
+      return ui.topic?.name
+    }),
     batchSize: computed(() => (ui.browsing === 'scroll' ? 24 : ui.size)),
     pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.batchSize))),
     show: null,
@@ -135,6 +141,13 @@ export function createLibrary() {
     ui.versions = {}
   }
   Object.assign(ui, { run, refresh, change, lock, toggle, clearSelection })
+  watch(
+    [() => ui.filters, () => ui.group],
+    () => {
+      ui.activeView = null
+    },
+    { deep: true, flush: 'sync' },
+  )
   function reload() {
     if (!ui.open || ui.writing) return
     cancel()

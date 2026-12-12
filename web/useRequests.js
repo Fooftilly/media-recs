@@ -84,6 +84,11 @@ export function useRequests(ui, api, getQuery, broadcast) {
     if (direction || mode === 'user') ui.edgeError = null
     ui.loadingPage = needsPage()
     if (mode === 'user' || mode === 'browse') ui.error = ui.notice = pollError = ''
+    // The main area becomes inert during writes, so the drop event may never arrive.
+    if (action && ui.draggedLater) {
+      ui.draggedLater = null
+      ui.error = 'Queue move cancelled while saving. Drag again after the save finishes.'
+    }
     let committed = false
     let query = getQuery()
     // Browsing cannot cancel a write. Its refresh can still be superseded.
@@ -135,7 +140,9 @@ export function useRequests(ui, api, getQuery, broadcast) {
         if (
           data.groups &&
           typeof ui.group === 'number' &&
-          !data.groups.some((g) => g.id === ui.group)
+          !data.groups.some((g) => g.id === ui.group) &&
+          // A saved view must stay empty until its group is restored.
+          !data.views?.some((view) => view.id === ui.activeView)
         ) {
           ui.group = null
           // Changing the group schedules a fresh browse outside a write.
@@ -143,6 +150,17 @@ export function useRequests(ui, api, getQuery, broadcast) {
           query = getQuery()
           data = await read('/library' + query)
           if (stale()) return
+        }
+      }
+      if (ui.activeView && data.views) {
+        const view = data.views.find((v) => v.id === ui.activeView)
+        if (!view) ui.activeView = null
+        else if (Object.entries(view.tag_rules).some(([key, value]) => ui.filters[key] !== value)) {
+          // The rows in this response still use the old tag rules. The filter
+          // watcher schedules a new read, or finally does so during a write.
+          ui.filters = { ...ui.filters, ...view.tag_rules }
+          ui.activeView = view.id
+          return
         }
       }
       applySnapshot(ui, data)

@@ -1,6 +1,8 @@
 <script setup>
 import {
   Library,
+  Clock,
+  ListFilter,
   History,
   Heart,
   CircleDashed,
@@ -17,6 +19,7 @@ import {
   Bot,
   Settings2,
 } from '@lucide/vue'
+import { applyView } from '../useReport'
 import { useLibrary, libraryTabs } from '../useLibrary'
 const ui = useLibrary()
 const icons = {
@@ -27,6 +30,7 @@ const icons = {
   dislike: ThumbsDown,
 }
 const panels = [
+  ['Organize', Folders],
   ['Taste', Heart],
   ['Sessions', History],
   ['Preferences', SlidersHorizontal],
@@ -40,6 +44,19 @@ function navigate(key, value) {
   ui[key] = value
   emit('navigate')
 }
+function open(view) {
+  ui.run(async () => {
+    const spec = await ui.api('/views/' + view.id)
+    if (typeof spec.group_id === 'number' && !ui.info.groups.some((g) => g.id === spec.group_id))
+      throw Error('This view references a deleted group.')
+    applyView(ui, spec)
+    ui.activeView = view.id
+    emit('navigate')
+  })
+}
+function forget(view) {
+  if (confirm('Remove shortcut “' + view.name + '”?')) ui.change('/views/' + view.id, 'DELETE')
+}
 </script>
 <template>
   <aside id="navigation">
@@ -52,6 +69,25 @@ function navigate(key, value) {
       >
         <component :is="icons[tab.id]" />{{ tab.name }} <b>{{ ui.info.counts[tab.id] }}</b>
       </button>
+    </nav>
+    <nav aria-label="Shortcuts">
+      <button
+        :aria-pressed="!!ui.filters.later"
+        @click="
+          () => {
+            applyView(ui, { later: true })
+            emit('navigate')
+          }
+        "
+      >
+        <Clock />Watch later <b>{{ ui.info.later || 0 }}</b>
+      </button>
+      <div v-for="view in ui.info.views" :key="view.id" class="shortcut">
+        <button @click="open(view)">
+          <component :is="view.kind === 'smart' ? Folders : ListFilter" />{{ view.name }}
+        </button>
+        <button :aria-label="'Remove shortcut ' + view.name" @click="forget(view)">×</button>
+      </div>
     </nav>
     <nav aria-label="Topics">
       <h2>Topics</h2>
@@ -84,3 +120,12 @@ function navigate(key, value) {
     </nav>
   </aside>
 </template>
+<style scoped>
+.shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.shortcut button {
+  overflow-wrap: anywhere;
+}
+</style>

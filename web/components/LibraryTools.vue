@@ -34,17 +34,16 @@ async function download(fmt) {
     exporting.value = false
   }
 }
+const restoreWarning = [
+  'Replacing the library overwrites all items, groups, rules and the taste profile.',
+  'It permanently deletes saved searches, smart groups, the Watch later queue and its order, and all recycle bin entries.',
+  'Make a full SQLite backup first. JSON and CSV exports cannot restore these records.',
+  'Manual lookups in the archive will resume even if automatic requests are paused.',
+].join(' ')
 function importFile() {
   const file = upload.value.files[0]
   const mode = importMode.value
-  if (
-    !file ||
-    (mode === 'restore' &&
-      !confirm(
-        'Replace ALL links, groups, rules and taste profile? Manual lookups in the archive will resume even if automatic requests are paused. Export your current library first.',
-      ))
-  )
-    return
+  if (!file || (mode === 'restore' && !confirm(restoreWarning + '\n\nReplace the library?'))) return
   const api = ui.api
   ui.run(async () => {
     const result = await api('/import', 'POST', {
@@ -91,10 +90,8 @@ function importPlaylist() {
     />
     <button>Import file</button>
   </form>
-  <p>
-    Liked-video files set matching ratings to Like. Restore replaces links, groups, rules and taste
-    profile.
-  </p>
+  <p v-if="importMode === 'restore'" role="alert">{{ restoreWarning }}</p>
+  <p v-else>Liked-video files set matching ratings to Like.</p>
   <form class="actions" @submit.prevent="importPlaylist">
     <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
     <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>
@@ -109,7 +106,9 @@ function importPlaylist() {
       v-if="ui.info?.tags.length"
     >
       <button
-        v-for="tag in ui.info.tags"
+        v-for="tag in ui.info.tags
+          .filter((t) => t.toLowerCase().includes(oldTag.toLowerCase()))
+          .slice(0, 40)"
         :key="tag"
         type="button"
         :aria-pressed="oldTag === tag"

@@ -1,0 +1,371 @@
+"""Owner-only saved views, queue ordering and transactional edit history."""
+
+import json
+from contextlib import contextmanager
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+def install(db):
+    db.execute("""CREATE TABLE saved_views(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT COLLATE NOCASE UNIQUE,
+      kind TEXT NOT NULL, spec TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE watch_later(
+      item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, position INTEGER NOT NULL)""")
+    db.execute("CREATE INDEX later_order ON watch_later(position,item_id)")
+    db.execute("""CREATE TABLE recycle(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,summary TEXT,data TEXT,
+      created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    for table in ("saved_views", "watch_later", "recycle"):
+        for event in ("INSERT", "DELETE", "UPDATE"):
+            db.execute(f"""CREATE TRIGGER overview_{table}_{event}
+             AFTER {event} ON {table} BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
+
+
+TAG_FIELDS = ("tag", "tags_all", "tags_any", "tags_none")
+
+
+def overview(db):
+    return dict(
+        views=[
+            dict(
+                id=key,
+                name=name,
+                kind=kind,
+                tag_rules={k: v for k, v in json.loads(spec).items() if k in TAG_FIELDS},
+            )
+            for key, name, kind, spec in db.execute(
+                "SELECT id,name,kind,spec FROM saved_views ORDER BY name"
+            )
+        ],
+        later=db.execute("SELECT count(*) FROM watch_later").fetchone()[0],
+    )
+
+
+class Move(BaseModel):
+    action: Literal["add", "remove", "before", "after", "up", "down"]
+    target: int | None = None
+
+
+def move(db, item, body):
+    if body.action == "add":
+        db.execute(
+            "INSERT OR IGNORE INTO watch_later SELECT ?,coalesce(max(position),0)+1 FROM watch_later",
+            (item,),
+        )
+        return
+    if body.action == "remove":
+        db.execute("DELETE FROM watch_later WHERE item_id=?", (item,))
+        return
+    if body.action in ("up", "down"):
+        row = db.execute("SELECT position FROM watch_later WHERE item_id=?", (item,)).fetchone()
+        if row is None:
+            raise ValueError("This item is no longer queued.")
+        order = "DESC" if body.action == "up" else "ASC"
+        op = "<" if body.action == "up" else ">"
+        neighbor = db.execute(
+            f"SELECT item_id,position FROM watch_later WHERE position{op}? ORDER BY position {order} LIMIT 1",
+            (row[0],),
+        ).fetchone()
+        if neighbor is not None:
+            db.executemany(
+                "UPDATE watch_later SET position=? WHERE item_id=?",
+                [(neighbor[1], item), (row[0], neighbor[0])],
+            )
+        return
+    places = dict(
+        db.execute(
+            "SELECT item_id,position FROM watch_later WHERE item_id IN (?,?)", (item, body.target)
+        )
+    )
+    if len(places) != 2:
+        raise ValueError("Choose two different queued items. Refresh if the queue changed.")
+    old = places[item]
+    new = places[body.target] + int(body.action == "after") - int(old < places[body.target])
+    db.execute(
+        "UPDATE watch_later SET position=position+? WHERE position BETWEEN ? AND ?",
+        (1 if old > new else -1, min(old, new), max(old, new)),
+    )
+    db.execute("UPDATE watch_later SET position=? WHERE item_id=?", (new, item))
+
+
+def rows(db, sql, args=()):
+    return [dict(r) for r in db.execute(sql, args)]
+
+
+def remember(db, action, summary, data):
+    db.execute(
+        "INSERT INTO recycle(action,summary,data) VALUES(?,?,?)",
+        (action, summary, json.dumps(data)),
+    )
+    db.execute(
+        "DELETE FROM recycle WHERE id IN (SELECT id FROM recycle ORDER BY id DESC LIMIT -1 OFFSET 50)"
+    )
+
+
+def drop_group(db, group):
+    topic = db.execute("SELECT * FROM topics WHERE id=?", (group,)).fetchone()
+    if not topic:
+        raise ValueError("Group no longer exists.")
+    members = rows(db, "SELECT * FROM memberships WHERE group_id=?", (group,))
+    remember(db, "delete group", topic["name"], dict(topics=[dict(topic)], memberships=members))
+    db.execute("DELETE FROM topics WHERE id=?", (group,))
+
+
+def capture(db, action, ids):
+    args = (json.dumps(ids),)
+    keys = " IN (SELECT value FROM json_each(?))"
+    if action == "delete":
+        data = {
+            "items": rows(db, "SELECT * FROM items WHERE id" + keys, args),
+            "recommendation_sessions": rows(
+                db,
+                "SELECT * FROM recommendation_sessions WHERE id IN (SELECT session_id FROM items WHERE id"
+                + keys
+                + ")",
+                args,
+            ),
+        }
+        for table in ("item_tags", "memberships", "watch_later"):
+            data[table] = rows(db, f"SELECT * FROM {table} WHERE item_id" + keys, args)
+        return data
+    if action in ("tag", "group"):
+        table = "item_tags" if action == "tag" else "memberships"
+        return rows(db, f"SELECT * FROM {table} WHERE item_id" + keys + " ORDER BY 1,2", args)
+    fields = {
+        "rate": "rating",
+        "status": "status",
+        "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
+    }[action]
+    return rows(db, f"SELECT id,{fields} FROM items WHERE id" + keys + " ORDER BY id", args)
+
+
+def renamed_views(db, old, name):
+    from library import tag_name
+
+    changes = {}
+    for key, raw in db.execute("SELECT id,spec FROM saved_views"):
+        spec = json.loads(raw)
+        for field in TAG_FIELDS:
+            value = spec.get(field)
+            if not value:
+                continue
+            tags = [tag_name(t) for t in value.split(",") if t.strip()]
+            if not any(t.casefold() == old for t in tags):
+                continue
+            renamed = {}
+            for tag in tags:
+                tag = name if tag.casefold() == old else tag
+                renamed.setdefault(tag.casefold(), tag)
+            spec[field] = ",".join(renamed.values())
+        if spec != json.loads(raw):
+            changes[key] = json.dumps(spec)
+    return changes
+
+
+def view_specs(db, ids):
+    return rows(
+        db,
+        "SELECT id,spec FROM saved_views WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+        (json.dumps(list(ids)),),
+    )
+
+
+RELATIONS = {"tag": ("item_tags", "tag_key"), "group": ("memberships", "group_id")}
+
+
+def keyed(action, records):
+    _, field = RELATIONS[action]
+    return {(r["item_id"], r[field]): r for r in records}
+
+
+@contextmanager
+def record_edit(db, action, ids, *, views=None):
+    ids = list(set(ids))
+    before = capture(db, action, ids)
+    views_before = view_specs(db, views or ())
+    yield
+    summary = f"{len(ids)} links"
+    if action == "delete":
+        if len(ids) == 1:
+            row = before["items"][0]
+            summary = row["title"] or row["url"] or row["youtube_id"]
+        remember(db, action, summary, before)
+    else:
+        after = capture(db, action, ids)
+        if action in RELATIONS:
+            old, new = keyed(action, before), keyed(action, after)
+            before = [r for k, r in old.items() if new.get(k) != r]
+            after = [r for k, r in new.items() if old.get(k) != r]
+            ids = list({r["item_id"] for r in before + after})
+        views_after = view_specs(db, views or ())
+        if before != after or views_before != views_after:
+            remember(
+                db,
+                action,
+                summary,
+                dict(
+                    ids=ids,
+                    before=before,
+                    after=after,
+                    views_before=views_before,
+                    views_after=views_after,
+                ),
+            )
+
+
+def undo(db, key):
+    row = db.execute("SELECT action,data FROM recycle WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("That change is no longer available.")
+    action, raw = row
+    data = json.loads(raw)
+    if action in ("delete", "delete group"):
+        # Only use schema-derived columns, never identifiers from imported data.
+        for table in (
+            "topics",
+            "recommendation_sessions",
+            "items",
+            "memberships",
+            "item_tags",
+            "watch_later",
+        ):
+            columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
+            records = data.get(table, [])
+            if table == "watch_later":
+                records.sort(key=lambda r: r["position"])
+            for record in records:
+                if table == "recommendation_sessions":
+                    current = db.execute(
+                        "SELECT * FROM recommendation_sessions WHERE id=?", (record["id"],)
+                    ).fetchone()
+                    if current and dict(current) == record:
+                        continue
+                if table == "items":
+                    record["revision"] += 1
+                    record["edit_version"] += 1
+                if (
+                    table == "watch_later"
+                    and db.execute(
+                        "SELECT 1 FROM watch_later WHERE position=?", (record["position"],)
+                    ).fetchone()
+                ):
+                    db.execute(
+                        "UPDATE watch_later SET position=position+1 WHERE position>=?",
+                        (record["position"],),
+                    )
+                db.execute(
+                    f"INSERT INTO {table} VALUES({','.join('?' for _ in columns)})",
+                    [record[c] for c in columns],
+                )
+    else:
+        ids = data["ids"]
+        expected_views = {v["id"]: v["spec"] for v in data["views_after"]}
+        for view in view_specs(db, expected_views):
+            if view["spec"] != expected_views[view["id"]]:
+                raise ValueError("A later edit conflicts. Undo the newer change first.")
+        current = capture(db, action, ids)
+        if action in RELATIONS:
+            current = keyed(action, current)
+            after = keyed(action, data["after"])
+            changed = after.keys() | keyed(action, data["before"]).keys()
+            conflict = any(current.get(k) != after.get(k) for k in changed)
+        else:
+            conflict = current != data["after"]
+        if conflict:
+            raise ValueError("A later edit conflicts. Undo the newer change first.")
+        db.executemany("UPDATE saved_views SET spec=:spec WHERE id=:id", data["views_before"])
+        if action in RELATIONS:
+            table, field = RELATIONS[action]
+            db.executemany(
+                f"DELETE FROM {table} WHERE item_id=? AND {field}=?",
+                after.keys(),
+            )
+            for r in data["before"]:
+                if action == "tag":
+                    db.execute("INSERT INTO item_tags VALUES (:item_id,:tag_key,:name,:source)", r)
+                else:
+                    db.execute("INSERT INTO memberships VALUES (:item_id,:group_id)", r)
+        else:
+            sql = {
+                "rate": "rating=:rating",
+                "status": "status=:status",
+                "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
+            }[action]
+            db.executemany(f"UPDATE items SET {sql} WHERE id=:id", data["before"])
+    db.execute("DELETE FROM recycle WHERE id=?", (key,))
+
+
+def routes(app, library):
+    from browse import Browse, conditions
+    from library import tag_name
+
+    class View(BaseModel):
+        name: str = Field(min_length=1, max_length=80)
+        kind: Literal["smart", "search"]
+        spec: Browse
+
+    @app.post("/views")
+    def save(body: View):
+        name = body.name.strip()
+        if not name:
+            raise ValueError("Name this view.")
+        conditions(body.spec)
+        with library.transaction() as db:
+            if db.execute("SELECT count(*) FROM saved_views").fetchone()[0] >= 100:
+                raise ValueError("Remove an unused view first.")
+            db.execute(
+                "INSERT INTO saved_views(name,kind,spec) VALUES(?,?,?)",
+                (
+                    name,
+                    body.kind,
+                    body.spec.model_dump_json(
+                        exclude_defaults=True, exclude={"page", "size", "span"}
+                    ),
+                ),
+            )
+
+    @app.get("/views/{key}")
+    def load(key: int):
+        with library.connect() as db:
+            view = db.execute("SELECT spec FROM saved_views WHERE id=?", (key,)).fetchone()
+            if not view:
+                raise ValueError("This view was removed.")
+            return json.loads(view[0])
+
+    @app.delete("/views/{key}")
+    def forget(key: int):
+        library.owner_change("DELETE FROM saved_views WHERE id=?", (key,))
+
+    @app.post("/later/{item}")
+    def update(item: int, body: Move):
+        with library.transaction() as db:
+            move(db, item, body)
+
+    @app.get("/recycle")
+    def history():
+        with library.connect() as db:
+            return rows(
+                db,
+                "SELECT id,action,substr(summary,1,140) summary,created FROM recycle ORDER BY id DESC LIMIT 50",
+            )
+
+    @app.post("/recycle/{key}")
+    def revert(key: int):
+        with library.transaction() as db:
+            undo(db, key)
+
+    @app.delete("/recycle/{key}")
+    def erase(key: int):
+        library.owner_change("DELETE FROM recycle WHERE id=?", (key,))
+
+    @app.delete("/tags")
+    def remove(tag: str):
+        with library.transaction() as db:
+            norm = tag_name(tag).casefold()
+            ids = [
+                r[0] for r in db.execute("SELECT item_id FROM item_tags WHERE tag_key=?", (norm,))
+            ]
+            with record_edit(db, "tag", ids):
+                db.execute("DELETE FROM item_tags WHERE tag_key=?", (norm,))

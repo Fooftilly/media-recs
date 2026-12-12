@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
 import catalog
+import organizer
 from launch_guard import trusted_directory
 
 HTTP = TypeAdapter(HttpUrl)
@@ -172,6 +173,9 @@ def check_schema(db):
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
                       FROM items, rules, runtime, credentials, library_fts, taste, recommendation_sessions LIMIT 0""")
+        db.execute(
+            "SELECT saved_views.id,saved_views.kind,saved_views.spec,saved_views.name,watch_later.item_id,watch_later.position,recycle.id,recycle.action,recycle.summary,recycle.data,recycle.created FROM saved_views, watch_later, recycle LIMIT 0"
+        )
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -251,6 +255,7 @@ def initialize(db):
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
+    organizer.install(db)
 
 
 def _check_private_file(path: Path):

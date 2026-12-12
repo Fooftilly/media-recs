@@ -1,13 +1,13 @@
 <script setup>
 import { useLibrary } from '../useLibrary'
-import { MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
+import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
-defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ item: { type: Object, required: true } })
 const editing = ref(false)
 const { show } = ui
 function byline(item) {
@@ -36,9 +36,31 @@ function remove(item) {
       ui.toggle(item, false)
     })
 }
+function later(action, target) {
+  ui.change('/later/' + props.item.id, 'POST', { action, target })
+}
+function startDrag(e) {
+  if (!ui.filters.later || ui.writing || !ui.pageReady) return
+  ui.draggedLater = props.item.id
+  e.dataTransfer.setData('application/x-yt-recs', props.item.id)
+}
+function drop(e) {
+  const source = Number(e.dataTransfer.getData('application/x-yt-recs'))
+  if (!source || source !== ui.draggedLater) return
+  ui.draggedLater = null
+  if (ui.filters.later && ui.pageReady && !ui.writing && source !== props.item.id)
+    ui.change('/later/' + source, 'POST', { action: 'before', target: props.item.id })
+}
 </script>
 <template>
-  <article :class="{ selected: ui.checked.includes(item.id) }">
+  <article
+    :draggable="!!ui.filters.later && ui.pageReady && !ui.writing"
+    @dragstart="startDrag"
+    @dragend="ui.draggedLater = null"
+    @dragover.prevent
+    @drop.prevent="drop"
+    :class="{ selected: ui.checked.includes(item.id) }"
+  >
     <MediaCover :item="item" />
     <div class="entry">
       <a
@@ -92,7 +114,27 @@ function remove(item) {
           {{ tag }}<X />
         </button>
       </div>
+      <div class="actions" v-if="ui.filters.later">
+        <button
+          v-for="(label, d) in ['Up', 'Down']"
+          :key="label"
+          :disabled="!ui.pageReady || ui.writing || !(d ? item.later_next : item.later_previous)"
+          @click="later(d ? 'down' : 'up')"
+        >
+          {{ label }}
+        </button>
+      </div>
       <div class="item-footer">
+        <button
+          class="icon"
+          :title="item.later ? 'Remove from watch later' : 'Watch later'"
+          :aria-label="item.later ? 'Remove from watch later' : 'Watch later'"
+          :aria-pressed="!!item.later"
+          :disabled="!ui.pageReady || ui.writing"
+          @click="later(item.later ? 'remove' : 'add')"
+        >
+          <Clock />
+        </button>
         <ItemMetadata :item="item" />
         <button
           class="icon quick-edit"

@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue'
 import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
+import OrganizePanel from './components/OrganizePanel.vue'
 import SessionsPanel from './components/SessionsPanel.vue'
 import TastePanel from './components/TastePanel.vue'
 import PreferencesPanel from './components/PreferencesPanel.vue'
@@ -32,6 +33,7 @@ const { open, ownerKey, error, writing, filter, topic, panel, query, notice, inf
 const panels = {
   Filters: FiltersPanel,
   Sessions: SessionsPanel,
+  Organize: OrganizePanel,
   Taste: TastePanel,
   Preferences: PreferencesPanel,
   'Library tools': LibraryTools,
@@ -42,6 +44,11 @@ const panels = {
 const filterCount = computed(() => Object.values(ui.filters).filter(Boolean).length)
 const small = window.matchMedia('(max-width: 840px)')
 const navigation = ref(!small.matches)
+function clearView() {
+  delete ui.filters.later
+  delete ui.filters.creator
+  delete ui.filters.health
+}
 function resize() {
   navigation.value = !small.matches
 }
@@ -131,6 +138,14 @@ function deleteGroup() {
             <List />
           </button>
         </div>
+      </div>
+      <div v-if="ui.filters.later || ui.filters.creator || ui.filters.health" class="actions">
+        <strong>{{
+          ui.filters.later
+            ? 'Watch later · Drag a card before another to reorder'
+            : ui.filters.creator || ui.filters.health
+        }}</strong>
+        <button @click="clearView">Clear view</button>
       </div>
       <div v-if="ui.filters.session_id" class="actions">
         <strong>Session #{{ ui.filters.session_id }}</strong>

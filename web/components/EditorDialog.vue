@@ -1,4 +1,5 @@
 <script setup>
+import TagInput from './TagInput.vue'
 import MetadataEditor from './MetadataEditor.vue'
 import { X } from '@lucide/vue'
 import ChoiceButtons from './ChoiceButtons.vue'
@@ -142,18 +143,17 @@ defineExpose({ show })
           <h2 id="editor-heading">{{ mode === 'rename' ? 'Rename group' : 'New group' }}</h2>
           <label>Topic name<input v-model.trim="name" maxlength="80" required /></label>
         </template>
-        <label v-if="mode === 'links' || mode === 'tags'"
-          >Tags, separated by commas
-          <input
-            v-model="tagText"
-            placeholder="Networking, tutorials"
-            :required="mode === 'tags'"
-          />
-          <span
-            >Up to 25 tags, 60 characters each.
-            {{ mode === 'links' ? 'Applies to all links.' : '' }}</span
-          >
-        </label>
+        <TagInput
+          v-if="mode === 'links' || mode === 'tags'"
+          caption="Tags, separated by commas"
+          v-model="tagText"
+          placeholder="Networking, tutorials"
+          :exclude="mode === 'tags' ? currentItem.tags : []"
+          :required="mode === 'tags'"
+        >
+          Up to 25 tags, 60 characters each.
+          {{ mode === 'links' ? 'Applies to all links.' : '' }}
+        </TagInput>
         <p role="alert" v-if="error">{{ error }}</p>
         <div class="actions">
           <button type="button" @click="dialog.close()">Cancel</button>

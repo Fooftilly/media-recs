@@ -31,8 +31,8 @@ to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-export YT_RECS_DB="$HOME/.yt-recs/taste.sqlite3"
-./start.py --chatgpt
+export YT_RECS_DB="$HOME/.yt-recs/organized-library.sqlite3"
+./start.py --update --chatgpt --remember
 ```
 
 Set the same path on subsequent launches. In the new empty library choose
@@ -306,7 +306,7 @@ The browser tab can be closed while the agent works.
 Run this in an interactive terminal on the PC that has your library.
 
 ```sh
-./start.py --chatgpt
+./start.py --update --chatgpt --remember
 ```
 
 1. The launcher prepares the app. It looks for OpenAI's `tunnel-client` in
@@ -610,3 +610,29 @@ Run `npm test` for Vue components and request state. Install Chromium with
 Use `python manage.py doctor` to check SQLite, FTS5, pinned dependencies,
 Vue and the Node runtime. yt-dlp uses the local Node runtime with pinned
 EJS scripts. Diagnostics do not send requests to YouTube.
+
+### Organizing a library
+
+Start typing a tag in Add tags, Add links or bulk Tag. Select a match by click
+or use the arrow keys and Enter. Type a comma to keep a new tag.
+
+Use Filters to combine required, alternative and excluded tags (comma-separated).
+Save the current rules as a smart group or a search shortcut. Both refresh on
+open and as the library changes. Smart groups are computed views. Editing a
+regular group changes membership directly. Use the clock on a card to queue it.
+In Watch later, drag a card before another or use Up and Down.
+
+Open Organize for health checks, tag cleanup, channel histories and the recycle
+bin. Channel counts and histories include both videos and pages with a
+channel ID or name. Similar names and duplicate titles are suggestions. Review them first.
+Undo retains up to 50 recent operations, including deleted links and groups,
+bulk changes and global tag changes. Undo conflicting changes newest first.
+Forget permanently removes an undo record. Full SQLite backups include this
+private history, shortcuts and queue. Portable link archives omit them.
+Replacing the library from a portable archive clears them.
+
+Agents can use list_items with next_before as the following before cursor.
+Keep filters fixed while paging. Newer additions appear on a fresh pass.
+get_library_summary, get_library_health, get_channel_profile,
+suggest_organization and get_transcript_excerpt read saved data only.
+Review organization proposals before asking an assistant to apply them.
