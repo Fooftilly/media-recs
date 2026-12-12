@@ -4,6 +4,7 @@ import os
 import select
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import launch_guard as guard
 import start
+from library import Library
 
 
 class LauncherTests(unittest.TestCase):
@@ -109,6 +112,103 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "Local commits"):
                 start.check_source(self.lock, True)
             self.assertEqual(Path("file").read_text(), "local")
+
+    @unittest.skipUnless(shutil.which("git"), "requires Git")
+    def test_cancelled_snapshot_does_not_block_the_next_update(self):
+        def git(*args):
+            return start.run(self.lock, "git", *args, capture=True)
+
+        def commit(message):
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                message,
+            )
+
+        git("init", "-q", "-b", "main")
+        for name in (".gitignore", "schema.version", "start.py"):
+            shutil.copy(start.ROOT / name, name)
+        git("add", ".")
+        commit("initial")
+        git("clone", "-q", ".", "checkout")
+        Path("update").touch()
+        git("add", "update")
+        commit("next")
+
+        # Pause the real preflight between the SQLite copy and publication.
+        script = """
+import runpy, signal, sys
+import library
+def pause(db):
+    print("copied", flush=True)
+    signal.pause()
+library.check_schema = pause
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        with contextlib.chdir("checkout"):
+            path = Path("dev.sqlite3").absolute()
+            with Library(path).connect() as db:
+                db.execute("INSERT INTO topics(name) VALUES('Original')")
+            incoming = Path("schema.version").read_text()
+            guard.before_update(path, 1, incoming)
+            (folder,) = Path.cwd().glob(".yt-recs-backups-*")
+            manual = folder / "manual.sqlite3"
+            manual.write_bytes(b"keep")
+            original = set(folder.iterdir())
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                with subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        script,
+                        str(start.ROOT / "launch_guard.py"),
+                        "1",
+                        incoming,
+                    ],
+                    env={**os.environ, "PYTHONPATH": str(start.ROOT), "YT_RECS_DB": str(path)},
+                    stdout=subprocess.PIPE,
+                    text=True,
+                ) as child:
+                    try:
+                        self.assertTrue(select.select([child.stdout], [], [], 10)[0])
+                        self.assertEqual(child.stdout.readline().strip(), "copied")
+                        child.send_signal(sig)
+                        self.assertEqual(
+                            child.wait(timeout=5), 128 + sig if sig == signal.SIGTERM else -sig
+                        )
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                self.assertEqual(git("status", "--porcelain"), "")
+                if sig == signal.SIGTERM:
+                    self.assertEqual(set(folder.iterdir()), original)
+                else:
+                    self.assertEqual(len(set(folder.iterdir()) - original), 1)
+
+            start.check_source(
+                self.lock,
+                True,
+                lambda ref, git: guard.before_update(path, 1, git("show", ref + ":schema.version")),
+            )
+            self.assertTrue(Path("update").exists())
+            self.assertEqual(git("status", "--porcelain"), "")
+            (snapshot,) = folder.glob("update-*.sqlite3")
+            self.assertNotIn(snapshot, original)
+            self.assertEqual(set(folder.iterdir()), {snapshot, manual})
+            self.assertEqual(manual.read_bytes(), b"keep")
+            for source in (path, snapshot):
+                with contextlib.closing(
+                    sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+                ) as db:
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+                    self.assertEqual(
+                        db.execute("SELECT name FROM topics").fetchall(), [("Original",)]
+                    )
 
     def test_failed_fetch_allows_local_start_but_stops_explicit_update(self):
         Path(".git").mkdir()

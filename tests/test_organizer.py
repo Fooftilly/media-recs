@@ -171,9 +171,32 @@ class OrganizerTests(LibraryCase):
         spec = self.owner.get("/views/1").json()
         self.assertEqual(spec, {"tags_all": "Demo"})
         self.assertEqual(self.owner.get("/page", params=spec).json()["total"], 2)
-        self.owner.delete("/views/1").raise_for_status()
+        with self.db.connect() as db:
+            db.execute("""UPDATE saved_views SET spec='{"tags_all":"Science"}' WHERE id=1""")
         self.assertEqual(self.revert().status_code, 400)
         self.assertEqual(self.owner.get("/page?tag=Demo").json()["total"], 2)
+        self.owner.delete("/views/1").raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual(self.owner.get("/page?tag=Art").json()["total"], 2)
+        self.assertEqual(self.owner.get("/page?tag=Demo").json()["total"], 1)
+        self.assertEqual(self.owner.get("/library").json()["views"], [])
+
+    def test_undo_preserves_later_additive_edits(self):
+        self.owner.delete("/items/1/tags?tag=Art").raise_for_status()
+        self.owner.post("/items/1/tags", json={"tags": ["Science"]}).raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual(self.owner.get("/page?tags_all=Art,Science,Demo").json()["total"], 1)
+        self.owner.post("/groups", json={"name": "Science"}).raise_for_status()
+        self.owner.delete("/groups/1/1").raise_for_status()
+        self.call("add_to_group", item_id=1, group_id=2)
+        self.revert().raise_for_status()
+        self.assertCountEqual(self.db.items(item_id=1)[0]["groups"], [1, 2])
+
+    def test_undo_rejects_conflict_on_removed_key_without_partial_changes(self):
+        self.owner.delete("/tags?tag=Art").raise_for_status()
+        self.owner.post("/items/1/tags", json={"tags": ["ART"]}).raise_for_status()
+        self.assertEqual(self.revert().status_code, 400)
+        self.assertEqual(self.owner.get("/page?tag=Art").json()["total"], 1)
 
     def test_queue_keyboard_move_across_pages(self):
         self.owner.post(

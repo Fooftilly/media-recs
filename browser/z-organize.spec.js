@@ -78,3 +78,73 @@ test('keyboard controls move queued items across pages in both directions', asyn
   await pager.getByRole('button', { name: 'Previous' }).click()
   await expect(last.locator('a.title')).toHaveAttribute('href', url)
 })
+
+test('open smart group follows tag rename and undo across tabs until filters change', async ({
+  page,
+  request,
+  context,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const tag = 'active-view-tag'
+  const renamed = 'renamed-view-tag'
+  expect(
+    (
+      await request.post('/items', {
+        headers,
+        data: {
+          urls: ['https://example.org/active-view'],
+          tags: [tag],
+          rating: 'like',
+        },
+      })
+    ).ok(),
+  ).toBeTruthy()
+  expect(
+    (
+      await request.post('/views', {
+        headers,
+        data: {
+          name: 'Active view',
+          kind: 'smart',
+          spec: { tags_all: tag },
+        },
+      })
+    ).ok(),
+  ).toBeTruthy()
+  const other = await context.newPage()
+  const button = (tab, name) => tab.getByRole('button', { name, exact: true })
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.locator('input[type=password]').fill('test-owner')
+    await tab.getByText('Open library').click()
+    await button(tab, 'Active view').click()
+    await expect(tab.locator('article')).toHaveCount(1)
+  }
+  await button(page, /^Filters/).click()
+  const rules = page.getByLabel('All tags', { exact: true })
+  await expect(rules).toHaveValue(tag)
+  await button(other, 'Organize').click()
+  const rename = async () => {
+    await button(other, 'Tags').click()
+    await button(other, tag + ' · 1').click()
+    await other.getByPlaceholder('New or existing tag').fill(renamed)
+    other.once('dialog', (d) => d.accept())
+    await button(other, 'Rename or merge').click()
+  }
+  await rename()
+  await expect(rules).toHaveValue(renamed)
+  await expect(other.getByRole('button', { name: renamed + ' · 1', exact: true })).toBeVisible()
+  await button(other, 'Recycle bin').click()
+  await button(other, 'Undo').first().click()
+  await expect(rules).toHaveValue(tag)
+  await expect(page.locator('article')).toHaveCount(1)
+  await rules.fill('manual-override')
+  await expect(page.locator('article')).toHaveCount(0)
+  const updated = page.waitForResponse(
+    (r) => r.url().includes('/library?') && r.url().includes('manual-override'),
+  )
+  await rename()
+  await updated
+  await expect(rules).toHaveValue('manual-override')
+  await expect(page.locator('article')).toHaveCount(0)
+})

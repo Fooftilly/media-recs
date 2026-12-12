@@ -23,9 +23,22 @@ def install(db):
              AFTER {event} ON {table} BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
 
 
+TAG_FIELDS = ("tag", "tags_all", "tags_any", "tags_none")
+
+
 def overview(db):
     return dict(
-        views=[dict(r) for r in db.execute("SELECT id,name,kind FROM saved_views ORDER BY name")],
+        views=[
+            dict(
+                id=key,
+                name=name,
+                kind=kind,
+                tag_rules={k: v for k, v in json.loads(spec).items() if k in TAG_FIELDS},
+            )
+            for key, name, kind, spec in db.execute(
+                "SELECT id,name,kind,spec FROM saved_views ORDER BY name"
+            )
+        ],
         later=db.execute("SELECT count(*) FROM watch_later").fetchone()[0],
     )
 
@@ -134,7 +147,7 @@ def renamed_views(db, old, name):
     changes = {}
     for key, raw in db.execute("SELECT id,spec FROM saved_views"):
         spec = json.loads(raw)
-        for field in ("tag", "tags_all", "tags_any", "tags_none"):
+        for field in TAG_FIELDS:
             value = spec.get(field)
             if not value:
                 continue
@@ -159,6 +172,14 @@ def view_specs(db, ids):
     )
 
 
+RELATIONS = {"tag": ("item_tags", "tag_key"), "group": ("memberships", "group_id")}
+
+
+def keyed(action, records):
+    _, field = RELATIONS[action]
+    return {(r["item_id"], r[field]): r for r in records}
+
+
 @contextmanager
 def record_edit(db, action, ids, *, views=None):
     ids = list(set(ids))
@@ -173,6 +194,11 @@ def record_edit(db, action, ids, *, views=None):
         remember(db, action, summary, before)
     else:
         after = capture(db, action, ids)
+        if action in RELATIONS:
+            old, new = keyed(action, before), keyed(action, after)
+            before = [r for k, r in old.items() if new.get(k) != r]
+            after = [r for k, r in new.items() if old.get(k) != r]
+            ids = list({r["item_id"] for r in before + after})
         views_after = view_specs(db, views or ())
         if before != after or views_before != views_after:
             remember(
@@ -237,20 +263,26 @@ def undo(db, key):
                 )
     else:
         ids = data["ids"]
-        views_after = data.get("views_after", [])
-        if (
-            capture(db, action, ids) != data["after"]
-            or view_specs(db, [v["id"] for v in views_after]) != views_after
-        ):
+        expected_views = {v["id"]: v["spec"] for v in data["views_after"]}
+        for view in view_specs(db, expected_views):
+            if view["spec"] != expected_views[view["id"]]:
+                raise ValueError("A later edit conflicts. Undo the newer change first.")
+        current = capture(db, action, ids)
+        if action in RELATIONS:
+            current = keyed(action, current)
+            after = keyed(action, data["after"])
+            changed = after.keys() | keyed(action, data["before"]).keys()
+            conflict = any(current.get(k) != after.get(k) for k in changed)
+        else:
+            conflict = current != data["after"]
+        if conflict:
             raise ValueError("A later edit conflicts. Undo the newer change first.")
-        db.executemany(
-            "UPDATE saved_views SET spec=:spec WHERE id=:id", data.get("views_before", [])
-        )
-        if action in ("tag", "group"):
-            table = "item_tags" if action == "tag" else "memberships"
-            db.execute(
-                f"DELETE FROM {table} WHERE item_id IN (SELECT value FROM json_each(?))",
-                (json.dumps(ids),),
+        db.executemany("UPDATE saved_views SET spec=:spec WHERE id=:id", data["views_before"])
+        if action in RELATIONS:
+            table, field = RELATIONS[action]
+            db.executemany(
+                f"DELETE FROM {table} WHERE item_id=? AND {field}=?",
+                after.keys(),
             )
             for r in data["before"]:
                 if action == "tag":

@@ -2,6 +2,7 @@ import sqlite3
 from unittest.mock import patch
 
 import discovery
+import metadata
 import semantics
 from tests.support import PAGE, PICK, LibraryCase
 
@@ -306,3 +307,47 @@ class DiscoveryTests(LibraryCase):
         self.owner.delete("/similarity").raise_for_status()
         with self.db.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM embedding_weights").fetchone()[0], 0)
+
+    def test_similarity_tracks_only_effective_index_inputs(self):
+        self.call("recommend_videos", videos=[pick(1, "A", "Art"), pick(2, "B", "Art")])
+        original = {"title": "Library", "description": "a" * 1600, "view_count": 2}
+
+        def refresh(payload):
+            self.owner.post("/items/1/refresh").raise_for_status()
+            with patch("metadata.fetch", side_effect=[payload]) as fetch:
+                self.assertTrue(metadata.process_one(self.db))
+                self.assertEqual(fetch.call_args.args[0]["id"], 1)
+
+        def state():
+            with self.db.connect() as db:
+                return db.execute("SELECT generation FROM discovery").fetchone()[
+                    0
+                ], semantics.status(db)
+
+        refresh(original)
+        semantics.build(self.db)
+        baseline = state()
+        for payload in (
+            OSError("offline"),
+            original,
+            dict(original, view_count=3),
+            dict(original, description="a" * 1600 + "tail"),
+        ):
+            refresh(payload)
+            self.assertEqual(state(), baseline)
+        self.owner.post("/tags/merge", json={"old": "Art", "new": "ART"}).raise_for_status()
+        self.assertEqual(state(), baseline)
+        self.assertTrue(self.call("find_similar", item_id=1)["items"])
+        refresh(dict(original, title="Changed"))
+        self.assertTrue(state()[1]["stale"])
+        with self.db.connect() as db:
+            db.execute("""UPDATE items SET corrections='{"title":"Override"}' WHERE id=1""")
+        semantics.build(self.db)
+        baseline = state()
+        refresh(original)
+        self.assertEqual(state(), baseline)
+        refresh(dict(original, description="Changed"))
+        self.assertTrue(state()[1]["stale"])
+        semantics.build(self.db)
+        self.owner.post("/tags/merge", json={"old": "ART", "new": "Painting"}).raise_for_status()
+        self.assertIsNone(state()[1]["indexed"])
