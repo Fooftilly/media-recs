@@ -175,8 +175,8 @@
       </section>
       <article v-for="item in pageItems" :key="item.id">
         <input type="checkbox" v-model="checked" :value="item.id" :aria-label="'Select item '+item.id">
-        <img v-if="info.settings.automatic && item.youtube_id" class="thumbnail" loading="lazy" alt=""
-             referrerpolicy="no-referrer" :src="'https://i.ytimg.com/vi/'+item.youtube_id+'/mqdefault.jpg'">
+        <img v-if="info.settings.automatic && item.youtube_id" class="thumbnail" alt=""
+             v-thumbnail="{id: item.id, owner: key}">
         <div v-else class="icon" :class="item.kind">{{item.kind==='video'?'▶':'▤'}}</div>
         <div class="entry">
           <small>{{item.source==='agent'?(item.agent || 'Agent pick'):'Your link'}} · {{item.kind==='video'?'YouTube':'Web page'}} · {{item.created+' UTC'}}</small>
