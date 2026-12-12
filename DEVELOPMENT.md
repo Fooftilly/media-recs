@@ -188,6 +188,13 @@ archive can resume manual work. Ordinary imports clear that marker.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
 
+## Candidate checks
+
+Preview and insertion use the same group validation, canonical video IDs,
+topic normalization and exclusion logic. A preview has no reservation.
+Only earlier eligible items count toward in-batch duplicates. Always check
+the save result again. Tag counts describe label use only.
+
 ## Extending and verifying
 
 Add domain rules to the shared operation before wiring a route or tool.
