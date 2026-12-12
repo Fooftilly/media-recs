@@ -5,7 +5,6 @@ import os
 import re
 import sqlite3
 import stat
-from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -18,6 +17,7 @@ import catalog
 import discovery
 import media
 import organizer
+from launch_guard import trusted_directory
 
 HTTP = TypeAdapter(HttpUrl)
 
@@ -307,45 +307,10 @@ def _check_private_file(path: Path):
         )
 
 
-def _trusted_directory(path: Path, *, create: bool) -> Path:
-    """Walk from the root so each directory entry is protected before we use it."""
-    current = Path(path.anchor)
-    pending = deque(path.parts)
-    links = 0
-    while pending:
-        part = pending.popleft()
-        if part == "..":
-            current = current.parent
-            continue
-        candidate = current / part
-        try:
-            info = candidate.lstat()
-        except FileNotFoundError:
-            if not create:
-                raise
-            candidate.mkdir(mode=0o700, exist_ok=True)
-            info = candidate.lstat()
-        if info.st_uid not in (0, os.geteuid()):
-            raise PermissionError(f"Untrusted owner in database path: {candidate}")
-        if stat.S_ISLNK(info.st_mode):
-            links += 1
-            if links > 40:
-                raise ValueError("Too many symbolic links in database path")
-            pending.extendleft(reversed(candidate.readlink().parts))
-            continue
-        if not stat.S_ISDIR(info.st_mode):
-            raise NotADirectoryError(candidate)
-        # A sticky directory (e.g. /tmp) protects entries owned by us or root.
-        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
-            raise PermissionError(f"Group or public write access in database path: {candidate}")
-        current = candidate
-    return current
-
-
 def prepare_database(path: Path, *, must_exist=False) -> Path:
     """Pin the checked path. Only create a private file for a new library."""
     if os.name == "posix":
-        path = _trusted_directory(path.parent, create=not must_exist) / path.name
+        path = trusted_directory(path.parent, create=not must_exist) / path.name
         directory = path.parent.stat()
         if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
             raise PermissionError(

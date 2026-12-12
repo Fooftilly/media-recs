@@ -330,3 +330,26 @@ class MediaTests(LibraryCase):
             [(r["id"], r["media_type"], r["stage"]) for r in path],
             [(1, "book", "Introductory"), (2, "course", "Advanced")],
         )
+
+    def test_page_exclusions_use_effective_author_for_cards_and_paths(self):
+        self.add(urls=[FILM["url"]], creator="")
+        self.owner.post(
+            "/rules", json={"kind": "channel", "value": "Blocked author"}
+        ).raise_for_status()
+
+        def check(author, corrections, creator, excluded):
+            with self.db.connect() as db:
+                db.execute(
+                    "UPDATE items SET metadata=json_object('author',?),corrections=?,creator=?",
+                    (author, json.dumps(corrections), creator),
+                )
+            path = self.owner.get("/path?topic=grid").json()
+            self.assertEqual([r["id"] for r in path], [] if excluded else [1])
+            self.assertEqual(
+                self.db.items()[0]["excluded"], "Excluded channel" if excluded else None
+            )
+
+        check("Blocked author", {}, "", True)
+        check("Blocked author", {"author": "Other"}, "", False)
+        check("Other", {"author": "Blocked author"}, "", True)
+        check("Blocked author", {}, "Other", False)

@@ -294,10 +294,13 @@ def excluded(policy, video, channels, topics, *, required_channels=()):
 
 def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
+    channel_hint, channel_id_hint, creator = credits
+    if not video and not creator:
+        creator = meta.get("author")
     return excluded(
         policy,
         video,
-        [meta.get("channel"), meta.get("channel_id"), *credits],
+        [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
         [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
     )
 

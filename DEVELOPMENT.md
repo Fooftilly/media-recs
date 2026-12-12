@@ -70,7 +70,9 @@ An unchanged launch needs only the built UI. If you add a Vite input outside
 config. The launcher records input and output hashes in `.venv/ui-build`
 only after a successful build. Remove this file to force a rebuild.
 Resolve the last explicit `--database` argument before changing directories.
-Preserve that absolute path across re-exec, including repeated options.
+Use the trusted directory walk shared with database setup. Pin its target in
+the launcher environment, remembered preferences and re-exec arguments,
+including repeated options. Do not resolve the original alias again.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.

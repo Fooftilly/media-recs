@@ -26,7 +26,8 @@ It does not require a subscription to a media catalog or connect to streaming ac
 ## Launch preferences and recovery
 
 Use `./start.py --database /absolute/path/to/library.sqlite3 --chatgpt --remember`
-to save the active path and mode. Override with `--local`, `--database` or
+to save the active path and mode. Directory links are resolved at launch.
+Remembering a path saves the checked target. Override with `--local`, `--database` or
 `YT_RECS_DB`. The runtime key is never saved. Agents shows the current tunnel
 state, last successful poll, last error and most recent MCP operation. The
 launcher lets the tunnel client retry temporary failures and respects rate
