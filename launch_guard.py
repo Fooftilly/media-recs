@@ -5,8 +5,10 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import tempfile
 import time
+from collections import deque
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -43,37 +45,71 @@ def read_preferences(config):
     return json.loads(config.read_text()) if config.is_file() else {}
 
 
+def trusted_directory(path: Path, *, create: bool, allow_missing=False) -> Path:
+    """Walk from the root so each directory entry is protected before we use it."""
+    current = Path(path.anchor)
+    pending = deque(path.parts)
+    links = 0
+    while pending:
+        part = pending.popleft()
+        if part == "..":
+            current = current.parent
+            continue
+        candidate = current / part
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            if allow_missing:
+                # Select a new path without creating directories before setup.
+                current = candidate
+                continue
+            if not create:
+                raise
+            candidate.mkdir(mode=0o700, exist_ok=True)
+            info = candidate.lstat()
+        if info.st_uid not in (0, os.geteuid()):
+            raise PermissionError(f"Untrusted owner in database path: {candidate}")
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > 40:
+                raise ValueError("Too many symbolic links in database path")
+            pending.extendleft(reversed(candidate.readlink().parts))
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(candidate)
+        # A sticky directory (e.g. /tmp) protects entries owned by us or root.
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise PermissionError(f"Group or public write access in database path: {candidate}")
+        current = candidate
+    return current
+
+
 def selected_database(database=None, saved=None) -> DatabaseSelection:
     pinned = os.getenv("_YT_RECS_SAVED_DB")
     override = database or os.getenv("YT_RECS_DB")
-    if override:
-        path = Path(override).expanduser().absolute()
-        # An explicit argument survives self-reexec. It must not override
-        # the existing-file requirement for the same selected path.
-        if pinned and path == Path(pinned):
-            return existing_selection(path)
-        return DatabaseSelection(path, path.exists() or path.is_symlink())
-    # Pin the launcher's selection across re-exec and tunnel retries, even if
-    # another launcher changes the preferences while this one is running.
     remembered = pinned
-    if not remembered:
+    if not override and not remembered:
         if saved is None:
             config = Path.home() / ".config/yt-recs/launcher.json"
             saved = read_preferences(config)
         remembered = saved.get("database")
-    path = Path(remembered or "~/.yt-recs/library.sqlite3").expanduser().absolute()
-    if remembered:
-        return existing_selection(path)
-    return DatabaseSelection(path, path.exists() or path.is_symlink())
 
-
-def existing_selection(path):
-    if not path.is_file():
+    raw = Path(override or remembered or "~/.yt-recs/library.sqlite3").expanduser().absolute()
+    inherited = pinned is not None and raw == Path(pinned)
+    required = inherited or (not override and bool(remembered))
+    if required and not raw.is_file():
         raise SystemExit(
-            f"Saved library missing at {path}. Check the mount, set YT_RECS_DB "
+            f"Saved library missing at {raw}. Check the mount, set YT_RECS_DB "
             "or use ./start.py --database PATH."
         )
-    return DatabaseSelection(path, True)
+    # Resolve directory links before publishing the path to the launcher,
+    # its re-exec arguments, preferences and all future tunnel children.
+    path = raw
+    if os.name == "posix":
+        path = trusted_directory(raw.parent, create=False, allow_missing=not required) / raw.name
+        if inherited and path != raw:
+            raise SystemExit(f"Saved library directory changed at {raw}. Check the mount.")
+    return DatabaseSelection(path, required or path.exists() or path.is_symlink())
 
 
 def require_existing(path):
@@ -114,9 +150,9 @@ def preferences(args):
 
 def before_update(path, keep, incoming):
     # This entry point runs inside the checkout's installed Python environment.
-    from library import _check_private_file, _trusted_directory
+    from library import _check_private_file
 
-    directory = _trusted_directory(path.parent, create=False)
+    directory = trusted_directory(path.parent, create=False)
     if directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o022:
         raise PermissionError("Use a private library directory.")
     path = directory / path.name
