@@ -6,9 +6,10 @@ import { Download, Copy } from '@lucide/vue'
 const ui = useLibrary()
 const scopes = ref([])
 const permissions = {
-  status: 'Check saved status',
+  status: 'Check saved and rated status',
+  tag_suggestions: 'Search existing tag names',
   details: 'Read rating and comment',
-  rate: 'Set rating',
+  rate: 'Save and rate videos',
   tag: 'Add tags',
   group: 'Add to existing groups',
   progress: 'Read and write playback position',
@@ -62,16 +63,21 @@ function revoke(key) {
       </li>
       <li>Create a browser key below and copy it. Leave all options off for a save-only key.</li>
       <li>
-        Reload YouTube, click <strong>Save to yt-recs</strong> on a video and paste the key once.
+        Reload YouTube. Click <strong>Save to yt-recs</strong> to save or <strong>Rate</strong> to
+        open the panel. Paste the key on the first action.
       </li>
     </ol>
     <details>
       <summary>Optional browser permissions · {{ scopes.length }} selected</summary>
       <p>
-        Each grant applies to saved YouTube videos. Use the userscript manager menu for ratings,
-        comments, tags, groups and resume. Automatic status checks, tracking, completion and offline
-        saves also need opt-in there.
+        For one-click ratings, choose Save and rate videos. Enable status access and turn on Hide
+        rated videos in the YouTube panel to skip videos you have already rated. Search existing tag
+        names lets the companion read matching library tags.
       </p>
+      <div class="actions">
+        <button type="button" @click="scopes = ['rate', 'status']">Quick ratings</button
+        ><button type="button" @click="scopes = []">Save only</button>
+      </div>
       <div class="grid">
         <label v-for="(label, scope) in permissions" :key="scope"
           ><input type="checkbox" v-model="scopes" :value="scope" />{{ label }}</label

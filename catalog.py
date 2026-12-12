@@ -66,6 +66,7 @@ def install(db):
     db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    db.execute("CREATE INDEX mcp_history ON history(id) WHERE operation != 'save_video'")
     db.execute("""CREATE TABLE runtime(
         id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
         metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,
@@ -226,6 +227,9 @@ def channel_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
     return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
+
+
+CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
 
 
 def rule_key(kind, value):

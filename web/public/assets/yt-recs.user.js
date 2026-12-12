@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      2.0.0
-// @description  Save the current video to your local yt-recs library on click.
+// @version      2.1.0
+// @description  Save, rate and organize YouTube videos in your local yt-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
 // @match        https://m.youtube.com/*
@@ -127,7 +127,9 @@
         return false
       discard()
       for (const name of Object.keys(options)) GM_setValue(name, false)
+      rated.clear()
       GM_setValue('browserKey', key)
+      activeKey = key
     }
     return true
   }
@@ -203,7 +205,19 @@
       }[status] || 'Check yt-recs is running'
     )
   }
+  // The userscript manager shares credentials across tabs. Keep per-video
+  // progress and status tied to the library that supplied them.
+  let activeKey = keyNow()
+  function syncPairing() {
+    if (activeKey !== keyNow()) {
+      activeKey = keyNow()
+      rated.clear()
+      current?.host.remove()
+      render()
+    }
+  }
   async function menu(name) {
+    syncPairing()
     const id = currentVideoId(),
       key = keyNow()
     if (!id || !portOf(key)) return alert('Open a video and connect yt-recs first.')
@@ -217,7 +231,8 @@
     if (name === 'rate') {
       const rating = prompt('Rating · like, neutral or dislike')?.trim().toLowerCase()
       if (!rating) return
-      values = { rating }
+      values = { rating, title: titleFor(id) }
+      name = 'save_rate'
     }
     if (name === 'tag') {
       const tags = prompt('Tags separated by commas')
@@ -233,9 +248,21 @@
       values = { group }
     }
     if (currentVideoId() !== id || key !== keyNow()) return
+    const manual = name === 'resume' || name === 'restart'
+    if (manual) {
+      if (state.manual) return
+      state.manual = true
+    }
     try {
+      if (manual && state.updating) await state.updating
+      if (current !== state || keyNow() !== key || currentVideoId() !== id) return
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
       if (id !== currentVideoId() || key !== keyNow() || current !== state) return
+      if (name === 'save_rate') {
+        if (result?.ok !== true) throw 502
+        hideRated(state, key)
+        return
+      }
       if (name === 'status') return alert(result.saved ? 'Already saved' : 'Not saved')
       if (name === 'details')
         return alert((result.rating || 'Unrated') + '\n' + (result.comment || 'No comment'))
@@ -245,21 +272,27 @@
           return alert('No saved position or player unavailable.')
         video.currentTime = name === 'restart' ? 0 : result.seconds
         state.resolved = true
+        state.pendingResume = false
+        state.position = name === 'restart' ? 0 : undefined
         state.button.textContent = '✓ Already saved'
         return
       }
       alert('Updated in yt-recs')
     } catch (status) {
       alert(notice(status))
+    } finally {
+      if (manual) state.manual = false
     }
   }
   async function playback(ended = false, eventTarget = null) {
+    syncPairing()
     const id = currentVideoId(),
       key = keyNow()
     if (!portOf(key) || (!enabled('progress') && !enabled('watched'))) return
     const node = player(id)
     const state = current
-    if (!node || !state || state.id !== id || (eventTarget && eventTarget !== node)) return
+    if (!node || !state || state.manual || state.id !== id || (eventTarget && eventTarget !== node))
+      return
     if (ended && !node.ended) return
     if (!ended && (node.ended || node.currentTime < 1 || !Number.isFinite(node.duration))) return
     const seconds = ended ? 0 : Math.floor(node.currentTime)
@@ -311,6 +344,7 @@
     }
   }
   function resultId(anchor) {
+    if (!anchor) return null
     try {
       const url = new URL(anchor.href)
       if (url.origin === location.origin) return currentVideoId(url)
@@ -324,15 +358,17 @@
       'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
     for (const card of document.querySelectorAll(selector)) {
       if (card.parentElement?.closest(selector)) continue
-      const anchor = card.querySelector(
-        'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
-      )
-      const id = anchor && resultId(anchor)
+      const anchor = () =>
+        card.querySelector(
+          'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
+        )
+      const id = resultId(anchor())
       const old = card.querySelector(':scope > .yt-recs-card')
       if (old && old.dataset.id === id) continue
       old?.remove()
       if (!id) continue
       const button = document.createElement('button')
+      let rejected
       button.className = 'yt-recs-card'
       button.type = 'button'
       button.dataset.id = id
@@ -342,10 +378,12 @@
       button.addEventListener('click', async (event) => {
         event.stopPropagation()
         event.preventDefault()
-        if (!event.isTrusted || button.disabled || !anchor.isConnected || resultId(anchor) !== id)
+        if (!event.isTrusted || button.disabled || !card.isConnected || resultId(anchor()) !== id)
           return
-        const key = portOf(keyNow()) ? keyNow() : connect()
-        if (!key || resultId(anchor) !== id) return
+        const stored = keyNow()
+        const key = stored === rejected || !portOf(stored) ? connect() : stored
+        if (!key || resultId(anchor()) !== id) return
+        rejected = undefined
         button.disabled = true
         try {
           const title = card.querySelector('#video-title,#video-title-link,h3')?.textContent || ''
@@ -353,6 +391,7 @@
             await save(key, id, Array.from(title.trim()).slice(0, 250).join('')),
           )
         } catch (status) {
+          if (status === 401) rejected = key
           button.textContent = notice(status) + ' · Retry'
         } finally {
           button.disabled = false
@@ -362,52 +401,351 @@
     }
   }
 
+  // Remember successful ratings in this tab when automatic lookups are off.
+  const rated = new Set()
+  function hideRated(state, key) {
+    if (key !== keyNow()) return
+    rated.add(state.id)
+    if (rated.size > 500) rated.delete(rated.values().next().value)
+    if (current === state) {
+      state.panel.hidden = true
+      state.host.hidden = true
+    }
+  }
+  function element(type, text) {
+    const node = document.createElement(type)
+    if (text) node.textContent = text
+    return node
+  }
+
+  function movable(state, bar) {
+    const { host, panel } = state
+    let drag,
+      preventClick = false
+    let position = GM_getValue('barPosition', null)
+    const bound = (v, size, available) => Math.max(6, Math.min(v, available - size - 6))
+    function layout() {
+      if (host.hidden) return
+      if (Number.isFinite(position?.x) && Number.isFinite(position?.y)) {
+        host.style.left = bound(position.x, host.offsetWidth, innerWidth) + 'px'
+        host.style.top = bound(position.y, host.offsetHeight, innerHeight) + 'px'
+        host.style.right = host.style.bottom = 'auto'
+      } else {
+        host.style.left = host.style.top = host.style.bottom = host.style.right = ''
+      }
+      if (panel.hidden) return
+      const r = bar.getBoundingClientRect()
+      const above = r.top > innerHeight - r.bottom
+      panel.style.maxHeight = Math.max(60, (above ? r.top : innerHeight - r.bottom) - 16) + 'px'
+      panel.style.left = bound(r.right - panel.offsetWidth, panel.offsetWidth, innerWidth) + 'px'
+      panel.style.top = (above ? r.top - panel.offsetHeight - 7 : r.bottom + 7) + 'px'
+    }
+    bar.addEventListener('pointerdown', (e) => {
+      if (!e.isTrusted || e.button !== 0 || !e.isPrimary) return
+      const rect = host.getBoundingClientRect()
+      preventClick = false
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top }
+      e.target.setPointerCapture(e.pointerId)
+    })
+    bar.addEventListener('pointermove', (e) => {
+      if (drag?.id !== e.pointerId) return
+      const dx = e.clientX - drag.x,
+        dy = e.clientY - drag.y
+      if (!preventClick && Math.hypot(dx, dy) < 6) return
+      preventClick = true
+      position = { x: drag.left + dx, y: drag.top + dy }
+      layout()
+    })
+    function finish(e) {
+      if (drag?.id !== e.pointerId) return
+      drag = null
+      if (preventClick) GM_setValue('barPosition', { x: host.offsetLeft, y: host.offsetTop })
+    }
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      bar.addEventListener(event, finish)
+    bar.addEventListener(
+      'click',
+      (e) => {
+        if (preventClick && e.detail) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+        }
+        preventClick = false
+      },
+      true,
+    )
+    state.reset = () => {
+      position = null
+      layout()
+    }
+    const observer = new ResizeObserver(layout)
+    observer.observe(bar)
+    observer.observe(panel)
+    window.addEventListener('resize', layout)
+    state.cleanup = () => {
+      observer.disconnect()
+      window.removeEventListener('resize', layout)
+    }
+    state.layout = layout
+    layout()
+  }
+
+  function tagEditor(state, container, run) {
+    const input = element('input'),
+      matches = element('div'),
+      hint = element('small')
+    input.placeholder = 'Tags, separated by commas'
+    input.setAttribute('aria-label', 'Tags')
+    input.autocomplete = 'off'
+    matches.className = 'options'
+    let timer,
+      revision = 0
+    const tags = () =>
+      input.value
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    function clear() {
+      revision++
+      clearTimeout(timer)
+      matches.replaceChildren()
+      hint.textContent = ''
+    }
+    input.addEventListener('input', () => {
+      clear()
+      const prefix = input.value.split(',').at(-1).trim()
+      const key = keyNow(),
+        version = revision
+      if (!prefix || prefix.length > 60 || !portOf(key)) return
+      const valid = () =>
+        revision === version &&
+        state === current &&
+        state.id === currentVideoId() &&
+        key === keyNow() &&
+        !state.panel.hidden
+      timer = setTimeout(async () => {
+        if (!valid()) return
+        try {
+          const result = await send(key, 'action', { action: 'tag_suggestions', prefix })
+          if (!valid()) return
+          const previous = input.value
+            .split(',')
+            .slice(0, -1)
+            .map((t) => t.trim())
+            .filter(Boolean)
+          for (const tag of result.tags) {
+            if (previous.some((t) => t.toLowerCase() === tag.toLowerCase())) continue
+            const chip = element('button', tag)
+            chip.addEventListener('click', (e) => {
+              if (!e.isTrusted || !valid()) return
+              input.value = [...previous, tag, ''].join(', ')
+              clear()
+              input.focus()
+            })
+            matches.append(chip)
+          }
+        } catch (status) {
+          if (valid())
+            hint.textContent =
+              status === 403 ? 'Enable Search existing tag names for suggestions.' : notice(status)
+        }
+      }, 180)
+    })
+    const add = element('button', 'Add tags')
+    function submit(e) {
+      if (!e.isTrusted || !tags().length) return
+      clear()
+      const draft = input.value
+      run(async (key) => {
+        await action(key, state.id, 'tag', { tags: tags() })
+        if (input.value === draft) input.value = ''
+        return 'Tags added'
+      })
+    }
+    add.addEventListener('click', submit)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) submit(e)
+    })
+    container.append(input, matches, hint, add)
+    state.clearTags = clear
+  }
+
+  function controls(state, root) {
+    const { host, id, button, panel } = state
+    const bar = element('div'),
+      toggle = element('button', 'Rate ▴')
+    bar.className = 'bar'
+    bar.title = 'Drag to move'
+    toggle.setAttribute('aria-label', 'Ratings and actions')
+    toggle.setAttribute('aria-expanded', 'false')
+    bar.append(button, toggle)
+    panel.hidden = true
+    panel.className = 'panel'
+    panel.setAttribute('role', 'group')
+    panel.setAttribute('aria-label', 'Video actions')
+    const title = element('strong', titleFor(id) || id)
+    const message = element('small')
+    message.setAttribute('role', 'status')
+    const ratings = element('div'),
+      tools = element('div'),
+      tags = element('div')
+    ratings.className = 'ratings'
+    tools.className = 'options'
+    panel.append(title, ratings, tools, tags, message)
+    function show(open) {
+      panel.hidden = !open
+      toggle.setAttribute('aria-expanded', String(open))
+      if (open) title.textContent = titleFor(id) || id
+      else state.clearTags()
+      state.layout()
+    }
+    toggle.addEventListener('click', (e) => {
+      if (e.isTrusted) show(panel.hidden)
+    })
+    root.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        show(false)
+        toggle.focus()
+      }
+    })
+    state.busy = (on) => {
+      panel.setAttribute('aria-busy', String(on))
+      for (const action of root.querySelectorAll('button')) action.disabled = on
+    }
+    const run = async (fn) => {
+      if (button.disabled || current !== state || currentVideoId() !== id) return
+      const key = portOf(keyNow()) ? keyNow() : connect()
+      if (!key || current !== state || currentVideoId() !== id) return
+      state.busy(true)
+      message.textContent = 'Saving…'
+      try {
+        message.textContent = await fn(key)
+      } catch (status) {
+        message.textContent = notice(status)
+      } finally {
+        state.busy(false)
+      }
+    }
+    function add(parent, text, fn) {
+      const node = element('button', text)
+      node.addEventListener('click', (e) => {
+        if (e.isTrusted && !button.disabled && current === state && id === currentVideoId()) fn()
+      })
+      parent.append(node)
+      return node
+    }
+    for (const label of ['Like', 'Neutral', 'Dislike']) {
+      add(ratings, label, () =>
+        run(async (key) => {
+          const result = await action(key, id, 'save_rate', {
+            rating: label.toLowerCase(),
+            title: titleFor(id),
+          })
+          if (result?.ok !== true) throw 502
+          if (enabled('offline') && key === keyNow()) GM_deleteValue(pending(id))
+          hideRated(state, key)
+          return 'Rated'
+        }),
+      )
+    }
+    add(tools, 'Watched', () =>
+      run(async (key) => {
+        await action(key, id, 'watched')
+        return 'Marked watched'
+      }),
+    )
+    for (const [actionName, caption] of [
+      ['group', 'Group'],
+      ['details', 'Rating & comment'],
+      ['resume', 'Resume'],
+    ]) {
+      add(tools, caption, () => menu(actionName))
+    }
+    tagEditor(state, tags, run)
+    const visibility = add(panel, 'Hide rated videos', () => {
+      if (!portOf(keyNow()) && !connect()) return
+      toggleOption('status')
+    })
+    visibility.setAttribute('aria-pressed', String(enabled('status')))
+    add(panel, 'Dismiss', () => {
+      host.hidden = true
+      show(false)
+    })
+    root.append(bar, panel)
+    movable(state, bar)
+    state.show = show
+  }
+
   let current
   let lastUrl
   const label = 'Save to yt-recs'
-  function render() {
+  function render(force = false) {
     lastUrl = location.href
     const id = currentVideoId()
-    if (current?.id === id && current.host.isConnected) return
+    if (current?.id === id && current.host.isConnected && force !== true) return
+    current?.cleanup()
     current?.host.remove()
     current = null
     if (!id) return
-
-    const host = document.createElement('div')
+    const host = element('div')
     host.id = 'yt-recs-companion'
     const root = host.attachShadow({ mode: 'closed' })
-    const style = document.createElement('style')
+    const style = element('style')
     style.textContent = `
-      :host { all: initial; position: fixed; right: 16px; bottom: max(74px, env(safe-area-inset-bottom)); z-index: 2147483646; }
-      button { display: flex; align-items: center; gap: 8px; padding: 11px 16px; border: 1px solid #ffffff50;
-        border-radius: 24px; background: #116448; color: white; box-shadow: 0 3px 16px #0003;
-        font: 600 14px/1.4 system-ui, sans-serif; cursor: pointer; max-width: calc(100vw - 32px); }
-      button:hover { background: #0b5039; }
-      button:focus-visible { outline: 3px solid #65d9b5; outline-offset: 3px; }
-      button:disabled { cursor: progress; }
-      button[data-error] { background: #922b20; }
+      :host { all:initial;position:fixed;right:16px;bottom:max(74px,env(safe-area-inset-bottom));z-index:2147483646;color:#17292a;font:14px/1.4 system-ui,sans-serif }
+      :host([hidden]),[hidden]{display:none!important}
+      *{box-sizing:border-box}
+      .bar,.panel{box-shadow:0 5px 20px #10182836;border:1px solid #ffffff60}
+      .bar{display:flex;max-width:calc(100vw - 28px);border-radius:24px;overflow:hidden;background:#105e47;touch-action:none;user-select:none}
+      button,input{font:inherit}
+      button{padding:8px 10px;font-weight:600;border:0;background:#edf2f1;color:#153b35;border-radius:12px;cursor:pointer;overflow-wrap:anywhere}
+      .bar button{background:#105e47;color:white;padding:11px 15px;border-radius:0;touch-action:none}
+      .bar button:last-child{background:#0c4939;white-space:nowrap}
+      button:hover{filter:brightness(.9)}
+      button:focus-visible{outline:3px solid #53cdb2;outline-offset:-3px}
+      button:disabled{cursor:progress}
+      .bar button[data-error]{background:#922b20}
+      .panel{position:fixed;width:min(320px,calc(100vw - 16px));padding:14px;background:white;border-radius:18px;overflow:auto;overscroll-behavior:contain}
+      strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+      .ratings,.options{display:flex;gap:5px;flex-wrap:wrap;margin:9px 0}
+      .ratings button{flex:auto}
+      .ratings button:first-child,button[aria-pressed=true]{background:#116448;color:white}
+      .ratings button:last-child{background:#ffe3dd;color:#912d21}
+      .options button,.panel>button{font-size:12px}
+      .panel>button{margin:10px 4px 0 0}
+      .panel>button[aria-pressed=true]:before{content:"✓ "}
+      .panel[aria-busy] button{opacity:.65}
+      input{width:100%;border:1px solid #95a9a5;border-radius:9px;padding:8px}
+      small:not(:empty){display:block;margin:7px 0}
     `
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.textContent = label
+    const button = element('button', label)
     button.setAttribute('aria-live', 'polite')
-    root.append(style, button)
-    document.body.append(host)
-    current = { host, id, button }
+    root.append(style)
     const key = keyNow()
-    if (enabled('status') && portOf(key)) {
+    const checking = enabled('status') && portOf(key) && force !== true
+    host.hidden = Boolean(checking || (!enabled('status') && rated.has(id) && force !== true))
+    document.body.append(host)
+    const state = (current = { host, id, button, panel: element('div') })
+    controls(state, root)
+    if (force === true) state.show(true)
+    if (checking) {
+      const valid = () => current === state && keyNow() === key && id === currentVideoId()
       action(key, id, 'status')
         .then((result) => {
-          if (
-            current?.host === host &&
-            keyNow() === key &&
-            result.saved &&
-            button.textContent === label
-          )
-            button.textContent = '✓ Already saved'
+          if (!valid()) return
+          if (result.rated === true) {
+            hideRated(state, key)
+            return
+          }
+          rated.delete(id)
+          if (result.saved) button.textContent = '✓ Already saved'
+          host.hidden = false
         })
         .catch((status) => {
-          if (status === 403 && button.textContent === label) button.textContent = notice(status)
+          if (!valid()) return
+          host.hidden = rated.has(id)
+          if (status === 403) button.textContent = notice(status)
         })
     }
     let reconnect = false
@@ -419,7 +757,7 @@
       const key = reconnect || !portOf(stored) ? connect() : stored
       if (!key || id !== currentVideoId()) return
       reconnect = false
-      button.disabled = true
+      state.busy(true)
       button.removeAttribute('data-error')
       button.textContent = 'Saving…'
       try {
@@ -434,7 +772,7 @@
             ? 'Save failed · Retry'
             : 'Check yt-recs is running · Retry'
       } finally {
-        button.disabled = false
+        state.busy(false)
       }
     })
   }
@@ -461,29 +799,36 @@
   })) {
     GM_registerMenuCommand('yt-recs · ' + caption, () => menu(name))
   }
+  GM_registerMenuCommand('yt-recs · Show video controls', () => render(true))
+  GM_registerMenuCommand('yt-recs · Reset button position', () => {
+    GM_setValue('barPosition', null)
+    current?.reset()
+  })
   for (const [name, caption] of Object.entries(options)) {
-    GM_registerMenuCommand('yt-recs · ' + caption, () => {
-      if (!portOf(keyNow())) return alert('Connect yt-recs first.')
-      const on = enabled(name)
-      if (
-        !confirm(
-          (on ? 'Disable ' : 'Enable ') +
-            caption +
-            '? ' +
-            (name === 'offline'
-              ? 'Stores up to 100 video IDs and titles in this browser. Retries while YouTube is open. Disabling discards pending saves.'
-              : 'Sends opened video IDs to your local app automatically. Requires the corresponding key permission.'),
-        )
+    GM_registerMenuCommand('yt-recs · ' + caption, () => toggleOption(name))
+  }
+  function toggleOption(name) {
+    const caption = name === 'status' ? 'check saved status and hide rated videos' : options[name]
+    if (!portOf(keyNow())) return alert('Connect yt-recs first.')
+    const on = enabled(name)
+    if (
+      !confirm(
+        (on ? 'Disable ' : 'Enable ') +
+          caption +
+          '? ' +
+          (name === 'offline'
+            ? 'Stores up to 100 video IDs and titles in this browser. Retries while YouTube is open. Disabling discards pending saves.'
+            : 'Sends opened video IDs to your local app automatically. Requires the corresponding key permission.'),
       )
-        return
-      if (name === 'offline') {
-        if (on) discard()
-        else GM_setValue('queueId', crypto.randomUUID())
-      }
-      GM_setValue(name, !on)
-      current?.host.remove()
-      render()
-    })
+    )
+      return
+    if (name === 'offline') {
+      if (on) discard()
+      else GM_setValue('queueId', crypto.randomUUID())
+    }
+    GM_setValue(name, !on)
+    current?.host.remove()
+    render()
   }
   GM_registerMenuCommand('yt-recs · Retry queued saves', () => {
     retryAt = 0
@@ -514,6 +859,7 @@
   }
   // Some Shorts and Music routes change the URL without a navigation event.
   setInterval(() => {
+    syncPairing()
     if (lastUrl !== location.href || (current && !current.host.isConnected)) render()
   }, 1000)
 })()

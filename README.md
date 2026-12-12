@@ -285,14 +285,28 @@ yt-recs key** removes the local copy. SQLite restore clears browser keys.
 ### Optional companion features
 
 Use **Library tools → YouTube companion → Optional browser permissions** to
-create a dedicated key. Each checkbox grants one operation across saved
-YouTube videos. Revoke the old key after changing keys. The save-only option
+create a dedicated key. Each checkbox grants a limited capability. Revoke the old key after changing keys. The save-only option
 also works on supported search and channel result cards.
+
+Drag either side of the floating control to move it. The manager remembers
+the position. Use **Reset button position** to restore the default.
+
+- Choose **Quick ratings** before creating a key to grant rating and status
+  access. In YouTube, open **Rate** and choose **Like**, **Neutral** or
+  **Dislike**. This saves and rates the current video in one transaction.
+  The control disappears after confirmation. Failed ratings stay visible.
+- Select **Hide rated videos** in the panel to check each opened video ID
+  with the local app. The button stays hidden for previously rated videos.
+  Use **Show video controls** in the manager menu to change a rating.
+- For a saved video, grant **Add tags** and **Search existing tag names**
+  to see matching tags as you type. Tag search is a separate permission.
+  You can also use the panel to mark a video watched, assign it to an existing
+  group, view its rating and comment or resume playback with the relevant grants.
 
 In the userscript manager menu on YouTube, choose Check saved status, Show
 rating and comment, Rate video, Add tags, Add to group or Resume playback.
 Enter an existing group name. Resume uses the saved position. It requires the
-playback permission. Each automatic feature also requires a menu opt-in.
+playback permission. Automatic features require separate opt-in.
 
 - Automatic status checks send the opened video ID to the local app.
 - Tracking sends positions every 15 seconds and on pause for recognized
@@ -605,6 +619,9 @@ Vue and the Node runtime. yt-dlp uses the local Node runtime with pinned
 EJS scripts. Diagnostics do not send requests to YouTube.
 
 ### Organizing a library
+
+Start typing a tag in Add tags, Add links or bulk Tag. Select a match by click
+or use the arrow keys and Enter. Type a comma to keep a new tag.
 
 Use Filters to combine required, alternative and excluded tags (comma-separated).
 Save the current rules as a smart group or a search shortcut. Both refresh on

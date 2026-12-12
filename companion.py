@@ -13,11 +13,13 @@ SAVE_PATH = "/companion/videos"
 
 
 ACTION_PATH = "/companion/action"
-Scope = Literal["status", "details", "rate", "tag", "group", "progress", "watched"]
+Scope = Literal[
+    "tag_suggestions", "status", "details", "rate", "tag", "group", "progress", "watched"
+]
 
 
 class BrowserKey(Group):
-    scopes: list[Scope] = Field(default_factory=list, max_length=7)
+    scopes: list[Scope] = Field(default_factory=list, max_length=8)
 
 
 class Target(BaseModel):
@@ -32,6 +34,18 @@ class Lookup(Target):
 class Rate(Target):
     action: Literal["rate"]
     rating: Literal["like", "dislike", "neutral"]
+
+
+class SaveRating(Target):
+    action: Literal["save_rate"]
+    rating: Literal["like", "dislike", "neutral"]
+    title: str = Field(default="", max_length=250)
+
+
+class TagSuggestions(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["tag_suggestions"]
+    prefix: str = Field(min_length=1, max_length=60)
 
 
 class Tag(Target):
@@ -49,7 +63,10 @@ class Progress(Target):
     seconds: int = Field(ge=0, le=31536000, strict=True)
 
 
-Action = Annotated[Lookup | Rate | Tag | Assign | Progress, Field(discriminator="action")]
+Action = Annotated[
+    Lookup | Rate | SaveRating | TagSuggestions | Tag | Assign | Progress,
+    Field(discriminator="action"),
+]
 
 
 def apply(db, body):
@@ -57,7 +74,7 @@ def apply(db, body):
         "SELECT id,rating,user_comment,status FROM items WHERE youtube_id=?", (body.video_id,)
     ).fetchone()
     if body.action == "status":
-        return {"saved": bool(row)}
+        return {"saved": bool(row), "rated": bool(row and row["rating"] is not None)}
     if not row:
         raise HTTPException(404, "Save this video first.")
     item = row["id"]
@@ -71,7 +88,7 @@ def apply(db, body):
             "INSERT INTO playback VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds",
             (item, body.seconds),
         )
-    elif isinstance(body, Rate):
+    elif isinstance(body, (Rate, SaveRating)):
         with record_edit(db, "rate", [item]):
             db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
     elif isinstance(body, Tag):
@@ -112,14 +129,23 @@ def routes(app, library):
             name = access.companion_name(db, header)
             if not name or name != access.identity.get():
                 raise HTTPException(401, "Reconnect the YouTube companion.")
-            scope = "progress" if body.action == "resume" else body.action
+            scope = {"resume": "progress", "save_rate": "rate"}.get(body.action, body.action)
             if not db.execute(
                 """SELECT 1 FROM browser_grants JOIN credentials ON credential_id=id
               WHERE name=? AND scope=?""",
                 (name, scope),
             ).fetchone():
                 raise HTTPException(403, "Browser key lacks this permission.")
-            result = apply(db, body)
+            if isinstance(body, TagSuggestions):
+                result = {"tags": [r["name"] for r in library.list_tags(body.prefix, 12, 0)]}
+            else:
+                if isinstance(body, SaveRating):
+                    library.insert(
+                        [(WATCH_PREFIX + body.video_id, body.title.strip(), "")],
+                        source="owner",
+                        skip_known=True,
+                    )
+                result = apply(db, body)
             access.record(db, "browser_" + body.action, "ok")
             return result
 

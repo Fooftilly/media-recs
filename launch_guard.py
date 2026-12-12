@@ -92,10 +92,6 @@ def before_update(path, keep, incoming):
             check_schema(copy)
         os.link(stage, target)
     print(f"Verified backup saved to {target}", flush=True)
-    if incoming.strip() != Path("schema.version").read_text().strip():
-        raise ValueError(
-            "Incoming database format differs. Update stopped before changing the checkout."
-        )
     backups = sorted(
         (
             p
@@ -108,6 +104,10 @@ def before_update(path, keep, incoming):
     )
     for old in backups[keep - 1 :]:
         old.unlink()
+    if incoming.strip() != Path("schema.version").read_text().strip():
+        raise ValueError(
+            "Incoming database format differs. Update stopped before changing the checkout."
+        )
 
 
 def status():

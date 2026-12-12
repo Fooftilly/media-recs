@@ -116,3 +116,53 @@ class DiscoveryTests(LibraryCase):
             [r["title"] for r in self.owner.get("/path?topic=science").json()],
             ["Lesson 0", "Lesson 5", "Lesson 4", "Lesson 3", "Lesson 2"],
         )
+
+    def test_patterns_keep_creator_identities_and_negative_feedback(self):
+        one, two, three = ["UC" + letter * 22 for letter in "abc"]
+        with self.db.connect() as db:
+            for i, (key, name, rating) in enumerate(
+                [
+                    (one, "Old name", "like"),
+                    (one, "Lab", "like"),
+                    (two, "Lab", "dislike"),
+                    (three, None, "like"),
+                    (None, "My Lab", "like"),
+                    (None, " my   LAB ", "like"),
+                ]
+            ):
+                db.execute(
+                    """INSERT INTO items(youtube_id,kind,title,reason,source,channel_id_hint,channel_hint,rating,feedback)
+                    VALUES(?,'video','A tutorial','','owner',?,?,?,'["Practical examples"]')""",
+                    (f"{i:011}", key, name, rating),
+                )
+        result = self.call("get_taste_analysis")["patterns"]
+        self.assertEqual(sorted(r["likes"] for r in result["creators"]), [0, 1, 2, 2])
+        self.assertEqual(result["formats"][0]["dislikes"], 1)
+        creators = {row["creator"]: row for row in result["creators"]}
+        self.assertEqual(len(creators), 4)
+        self.assertEqual(creators["id:" + one]["likes"], 2)
+        self.assertEqual(creators["id:" + two]["dislikes"], 1)
+        self.assertEqual(creators["id:" + three]["likes"], 1)
+        self.assertEqual(creators["name:my lab"]["likes"], 2)
+
+    def test_cooldown_uses_corrected_creator_in_preview_and_save(self):
+        old, new = "UC" + "a" * 22, "UC" + "b" * 22
+        self.call("recommend_videos", videos=[pick(1, "Wrong", "Science", channel_id=old)])
+        self.owner.put("/discovery?revision=0", json={"channel_days": 2}).raise_for_status()
+        with self.db.connect() as db:
+            db.execute(
+                "UPDATE items SET corrections=json_object('channel','Actual','channel_id',?)",
+                (new,),
+            )
+        candidates = [
+            pick(2, "Wrong", "Art", channel_id=old),
+            pick(3, "Actual", "Science", channel_id=new),
+        ]
+        self.assertEqual(
+            [r["status"] for r in self.call("check_candidates", videos=candidates)["result"]],
+            ["eligible", "blocked"],
+        )
+        self.assertEqual(
+            [r["inserted"] for r in self.call("recommend_videos", videos=candidates)["result"]],
+            [True, False],
+        )

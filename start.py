@@ -306,12 +306,21 @@ def main():
         "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
     )
     args = parser.parse_args()
-    os.chdir(ROOT)
-    lock = checkout_lock()
     from launch_guard import preferences
 
     os.environ.pop("YT_RECS_STATUS", None)
     database, keep, remember = preferences(args)
+    # Keep the resolved path on launcher re-exec as well as the first run.
+    if args.database is not None:
+        for i, value in enumerate(sys.argv):
+            if value == "--database":
+                sys.argv[i + 1] = str(database)
+                break
+            if value.startswith("--database="):
+                sys.argv[i] = "--database=" + str(database)
+                break
+    os.chdir(ROOT)
+    lock = checkout_lock()
     if args.chatgpt:
         if args.offline:
             parser.error("--chatgpt needs network access. Omit --offline.")

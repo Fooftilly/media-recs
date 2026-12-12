@@ -47,7 +47,11 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
-The public userscript contains no per-user data. Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
+The public userscript contains no per-user data. The rate grant allows
+an atomic save_rate action. The status grant reads saved and rated flags only.
+The tag_suggestions grant reads up to 12 matching labels per nonempty prefix.
+Check playback state per active key. Wait for automatic writes before restart.
+ Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
 checks its browser key before dispatch. Each action rechecks the key and any required scope under
 the same lock as the operation and history event. Browser grants reference credentials and playback references items. Both cascade on deletion.
 Browser credentials use a youtube: prefix on the stored digest so the MCP

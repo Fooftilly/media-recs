@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import catalog
 import semantics
-from taste import profile_state
+from taste import REASONS, profile_state
 
 
 class Controls(BaseModel):
@@ -66,8 +66,7 @@ class Batch:
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
               AND (channel_key({catalog.channel_field("channel")}) IN names OR
-                   channel_key({catalog.channel_field("channel_id")}) IN names OR
-                   channel_key(channel_hint) IN names OR channel_key(channel_id_hint) IN names) LIMIT 1""",
+                   channel_key({catalog.channel_field("channel_id")}) IN names) LIMIT 1""",
                 (json.dumps(sorted(channels)), self.last, f"-{c.channel_days} days"),
             ).fetchone()
         ):
@@ -145,6 +144,7 @@ def content_format(kind, title, meta):
 def analysis(db):
     buckets = defaultdict(lambda: defaultdict(Counter))
     feedback = Counter()
+    creators = {}
     total = 0
     for (
         rating,
@@ -152,15 +152,17 @@ def analysis(db):
         kind,
         title,
         channel,
+        identity,
         meta,
         tags,
-    ) in db.execute(f"""SELECT rating,feedback,kind,title,{catalog.channel_field("channel")},
+    ) in db.execute(f"""SELECT rating,feedback,kind,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
       json_patch(metadata,corrections),(SELECT json_group_array(tag_key) FROM item_tags WHERE item_id=items.id)
-      FROM items WHERE rating IS NOT NULL OR feedback!='[]'"""):
+      FROM items WHERE rating IS NOT NULL OR feedback!='[]' ORDER BY id DESC"""):
         total += 1
         meta = json.loads(meta)
         reasons = json.loads(raw)
         feedback.update(reasons)
+        complaints = set(REASONS["What missed"]).intersection(reasons)
         fmt = content_format(kind, title or meta.get("title") or "", meta)
         duration = meta.get("duration_seconds")
         length = None
@@ -175,15 +177,18 @@ def analysis(db):
                 else "60+ min"
             )
 
-        def observe(group, value, negative, rating=rating, reasons=reasons):
+        def observe(group, value, negative, rating=rating, complaints=complaints):
             if value and rating:
                 # A targeted complaint is evidence for that dimension only.
                 signal = rating
-                if rating == "dislike" and reasons and not negative.intersection(reasons):
+                if rating == "dislike" and complaints and not negative.intersection(complaints):
                     signal = "other_reason"
                 buckets[group][value][signal] += 1
 
-        observe("creators", channel, {"Dislike creator"})
+        if identity != "name:":
+            if channel:
+                creators.setdefault(identity, catalog.normalize_phrase(channel))
+            observe("creators", identity, {"Dislike creator"})
         observe("formats", fmt, {"Poor presentation", "Clickbait", "Repetitive", "Too theoretical"})
         observe("lengths", length, {"Too long"})
         for tag in json.loads(tags):
@@ -197,7 +202,8 @@ def analysis(db):
     for group, values in buckets.items():
         ranked = [
             dict(
-                label=k,
+                label=creators.get(k, k[3:]) if group == "creators" else k,
+                **({"creator": k} if group == "creators" else {}),
                 likes=c["like"],
                 dislikes=c["dislike"],
                 neutral=c["neutral"],

@@ -160,13 +160,13 @@ class CompanionTests(LibraryCase):
             )
 
         reader = issue("status")
-        self.assertEqual(act(reader, "status").json(), {"saved": False})
+        self.assertEqual(act(reader, "status").json(), {"saved": False, "rated": False})
         self.assertEqual(act(self.headers, "status").status_code, 403)
         self.assertEqual(act(reader, "details").status_code, 403)
         writer = issue("rate", "tag", "group")
         self.assertEqual(act(writer, "rate", rating="like").status_code, 404)
         self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
-        self.assertEqual(act(reader, "status").json(), {"saved": True})
+        self.assertEqual(act(reader, "status").json(), {"saved": True, "rated": False})
         self.owner.post("/groups", json={"name": "Demo"}).raise_for_status()
         self.owner.put(
             "/items/1/comment", json={"user_comment": "Useful", "edit_version": 0}
@@ -198,3 +198,44 @@ class CompanionTests(LibraryCase):
         self.assertEqual(act(progress, "resume").status_code, 401)
         with self.db.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM browser_grants").fetchone()[0], 0)
+
+    def test_quick_rating_requires_permission_and_preserves_existing_links(self):
+        def act(headers, **body):
+            return self.owner.post("/companion/action", headers=headers, json=body)
+
+        def grant(name, scopes):
+            key = self.owner.post(KEYS, json={"name": name, "scopes": scopes}).json()["token"]
+            return {"Authorization": "Bearer " + key}
+
+        writer = grant("ratings", ["rate", "tag"])
+        status = grant("visibility", ["status"])
+        search = grant("labels", ["tag_suggestions"])
+        rate = dict(BODY, action="save_rate", rating="neutral")
+        self.assertEqual(act(self.headers, **rate).status_code, 403)
+        self.assertEqual(act(status, **rate).status_code, 403)
+        self.assertEqual(self.db.items(), [])
+        act(writer, **rate).raise_for_status()
+        target = dict(video_id=BODY["video_id"])
+        self.assertEqual(
+            act(status, action="status", **target).json(), {"saved": True, "rated": True}
+        )
+        self.assertEqual(self.db.items()[0]["rating"], "neutral")
+        act(writer, action="tag", tags=["Routing", "DNS"], **target).raise_for_status()
+        act(writer, **dict(rate, title="Replacement", rating="dislike")).raise_for_status()
+        (item,) = self.db.items()
+        self.assertEqual(
+            (item["title"], item["rating"], item["tags"]),
+            (BODY["title"], "dislike", ["DNS", "Routing"]),
+        )
+        self.assertEqual(act(writer, action="tag_suggestions", prefix="ro").status_code, 403)
+        self.assertEqual(
+            act(search, action="tag_suggestions", prefix="RO").json(), {"tags": ["Routing"]}
+        )
+        self.assertEqual(act(search, action="tag_suggestions", prefix=" ").status_code, 422)
+        self.assertEqual(act(search, action="tag", tags=["Hidden"], **target).status_code, 403)
+        with self.db.connect() as db:
+            db.execute(
+                """CREATE TRIGGER no_rating BEFORE INSERT ON history WHEN NEW.operation='browser_save_rate' BEGIN SELECT RAISE(ABORT,'offline'); END"""
+            )
+        self.assertEqual(act(writer, **dict(rate, video_id="12345678901")).status_code, 409)
+        self.assertEqual(len(self.db.items()), 1)
