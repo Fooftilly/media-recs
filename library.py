@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import stat
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -219,10 +220,43 @@ def _check_private_file(path: Path):
         )
 
 
-def prepare_database(path: Path):
-    """Create the database privately before SQLite opens it or derives sidecar modes."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _trusted_directory(path: Path) -> Path:
+    """Walk from the root so each directory entry is protected before we use it."""
+    current = Path(path.anchor)
+    pending = deque(path.parts)
+    links = 0
+    while pending:
+        part = pending.popleft()
+        if part == "..":
+            current = current.parent
+            continue
+        candidate = current / part
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            candidate.mkdir(mode=0o700, exist_ok=True)
+            info = candidate.lstat()
+        if info.st_uid not in (0, os.geteuid()):
+            raise PermissionError(f"Untrusted owner in database path: {candidate}")
+        if stat.S_ISLNK(info.st_mode):
+            links += 1
+            if links > 40:
+                raise ValueError("Too many symbolic links in database path")
+            pending.extendleft(reversed(candidate.readlink().parts))
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(candidate)
+        # A sticky directory (e.g. /tmp) protects entries owned by us or root.
+        if info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX:
+            raise PermissionError(f"Group or public write access in database path: {candidate}")
+        current = candidate
+    return current
+
+
+def prepare_database(path: Path) -> Path:
+    """Create the database privately and pin the resolved directory for every connection."""
     if os.name == "posix":
+        path = _trusted_directory(path.parent) / path.name
         directory = path.parent.stat()
         if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
             raise PermissionError(
@@ -233,18 +267,20 @@ def prepare_database(path: Path):
                 _check_private_file(Path(str(path) + suffix))
             except FileNotFoundError:
                 continue
+    else:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         path.touch(mode=0o600, exist_ok=False)
     except FileExistsError:
         if os.name == "posix":
             _check_private_file(path)
+    return path
 
 
 class Library:
     def __init__(self, path=DEFAULT_DB):
         self._transaction = ContextVar("library_transaction", default=None)
-        self.path = Path(path).absolute()
-        prepare_database(self.path)
+        self.path = prepare_database(Path(path).absolute())
         with self.connect() as db:
             initialize(db)
 

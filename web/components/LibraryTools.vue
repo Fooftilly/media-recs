@@ -43,8 +43,9 @@ function importFile() {
       ))
   )
     return
+  const api = ui.api
   ui.run(async () => {
-    const result = await ui.api('/import', 'POST', {
+    const result = await api('/import', 'POST', {
       mode,
       format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json',
       text: await file.text(),

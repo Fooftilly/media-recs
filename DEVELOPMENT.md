@@ -42,9 +42,14 @@ calls. An operation already inside its transaction can finish.
 ## SQLite invariants
 
 `library.prepare_database` creates a private file exclusively before SQLite
-opens it. On POSIX it checks the parent directory and existing database and
-sidecar files. Use SQLite URI mode `rw` for subsequent connections so they
-cannot recreate a missing file with default permissions.
+opens it. On POSIX it checks the directory chain from the root, resolves
+trusted directory links and retains the checked path for later connections.
+Only the current user and root may own path components. Reject shared write
+access except on sticky ancestors with protected children. The immediate
+directory must belong to the current user and exclude shared writes. Check
+existing database and sidecar files before opening. Use SQLite URI mode `rw`
+for subsequent connections so they cannot recreate a missing file with
+default permissions.
 
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
@@ -109,6 +114,11 @@ archive can resume manual work. Ordinary imports clear that marker.
   tabs after changes. Keep the overview marked stale across cancelled reads
   or rejected edits until a current GET /library succeeds. Keys stay in
   per-tab session storage.
+- A change of owner key ends the previous session. Abort its requests,
+  stop polling, clear pending selections and drafts, and discard the cached
+  page and overview. Route downloads through the same session API. Capture
+  it before asynchronous file reads so imports cannot switch credentials.
+  Ignore stale responses, including late authentication failures.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
 

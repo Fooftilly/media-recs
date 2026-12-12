@@ -1,20 +1,15 @@
-import { request } from './api'
-
 export const thumbnail = {
-  mounted(el, { value }) {
+  mounted(el, { value: { id, api } }) {
     const controller = new AbortController()
     let loading = false
     const observer = new IntersectionObserver(async (entries) => {
       if (!entries.at(-1)?.isIntersecting || loading || controller.signal.aborted) return
       loading = true
       try {
-        const blob = await request(
-          sessionStorage.getItem('owner'),
-          '/items/' + value + '/thumbnail',
-          'GET',
-          undefined,
-          { signal: controller.signal, binary: true },
-        )
+        const blob = await api('/items/' + id + '/thumbnail', 'GET', undefined, {
+          signal: controller.signal,
+          binary: true,
+        })
         if (controller.signal.aborted) return
         if (blob) {
           el.src = URL.createObjectURL(blob)

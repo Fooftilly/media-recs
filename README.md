@@ -22,7 +22,9 @@ python app.py
 Open [your library](http://127.0.0.1:8793). Paste the owner key from
 the terminal. It changes when the server restarts. The browser keeps it
 in session storage. Use **Lock library** to clear it from the current tab.
-Keep this key private.
+Locking the library, changing keys or receiving an authentication failure
+clears selections, unsaved drafts and cached links in that tab. Select
+links again after signing in. Keep this key private.
 
 - **Add links** accepts up to 200 URLs, one per line. Choose one rating
   for the batch. Use separate batches for likes and dislikes. Add a title
@@ -289,9 +291,14 @@ Set `YT_RECS_DB` to an absolute file path to change storage. Override
 Port 8791 is reserved. The three ports must be distinct.
 
 On POSIX systems, use a trusted directory you own. Other users may
-traverse it but must have no write access. New databases and SQLite
-backups use mode `0600`. SQLite derives journal, WAL and shared-memory
-permissions from the database. Startup rejects unsafe permissions, foreign
+traverse it but must have no write access. The entire path, including
+directory links and their targets, must be owned by you or root. A shared
+writable ancestor is allowed only if it has the sticky bit, as on a typical
+`/tmp`. Use a private subdirectory there. Keep these permissions in place
+while any server or client is running.
+
+New databases and SQLite backups use mode `0600`. SQLite derives journal,
+WAL and shared-memory permissions from the database. Startup rejects unsafe permissions, foreign
 ownership and symbolic links on the database or these companion files.
 It leaves existing files intact. Stop all clients and servers before
 correcting permissions on trusted files, or choose a new private path.

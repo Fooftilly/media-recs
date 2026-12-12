@@ -8,6 +8,7 @@ import RatingControls from './components/RatingControls.vue'
 import BulkControls from './components/BulkControls.vue'
 import { createLibrary, libraryKey } from './useLibrary'
 import { thumbnail } from './thumbnail'
+import { request } from './api'
 
 function render(component, ui, props = {}) {
   return mount(component, { props, global: { provide: { [libraryKey]: ui } } })
@@ -77,7 +78,7 @@ test('idle tab lazy-loads through the authenticated owner endpoint after a pause
   const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetch)
   const el = document.createElement('img')
-  thumbnail.mounted(el, { value: 7 })
+  thumbnail.mounted(el, { value: { id: 7, api: request.bind(null, 'owner') } })
   expect(fetch).not.toHaveBeenCalled()
   await visible([{ isIntersecting: true }])
   expect(fetch).toHaveBeenCalledWith(
@@ -216,7 +217,7 @@ test('a transient thumbnail failure retries on re-entry and releases the image',
     .mockResolvedValueOnce(new Response('image'))
   vi.stubGlobal('fetch', fetch)
   const el = document.createElement('img')
-  thumbnail.mounted(el, { value: 2 })
+  thumbnail.mounted(el, { value: { id: 2, api: request.bind(null, 'owner') } })
   await notify([{ isIntersecting: true }])
   expect(el.hidden).toBe(false)
   expect(disconnect).not.toHaveBeenCalled()
@@ -275,5 +276,72 @@ test('a clamped page becomes the current query without a duplicate browse', asyn
   } finally {
     wrapper.unmount()
     vi.useRealTimers()
+  }
+})
+
+test('expired downloads clear all owner state and late results stay in their original session', async () => {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  const snapshot = {
+    items: [{ id: 1, edit_version: 0, title: 'Original' }],
+    settings: { automatic: false, days: 7 },
+    groups: [],
+    scope: null,
+    page: 1,
+  }
+  const late = Promise.withResolvers()
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(Response.json({ detail: 'Expired' }, { status: 401 }))
+    .mockResolvedValueOnce(
+      Response.json({ ...snapshot, items: [{ id: 1, edit_version: 0, title: 'New' }] }),
+    )
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      return () => null
+    },
+  })
+  try {
+    ui.ownerKey = 'first'
+    await ui.refresh()
+    ui.toggle(ui.info.items[0], true)
+    expect(ui.checked).toEqual([1])
+    ui.query = 'private'
+    ui.settings.days = 42
+    ui.filters.tag = 'old'
+    const oldApi = ui.api
+    const download = oldApi('/export/json', 'GET', undefined, { binary: true })
+    await expect(
+      oldApi('/items/1/thumbnail', 'GET', undefined, { binary: true }),
+    ).rejects.toMatchObject({ status: 401 })
+    expect(ui.open).toBe(false)
+    expect(ui.checked).toEqual([])
+    expect(ui.versions).toEqual({})
+    expect(ui.settings).toEqual({})
+    expect(ui.filters).toEqual({})
+    expect(ui.query).toBe('')
+    expect(ui.info.items).toEqual([])
+    expect(ui.loadedQuery).toBeNull()
+    expect(sessionStorage.getItem('owner')).toBeNull()
+    ui.ownerKey = 'next'
+    await ui.refresh()
+    late.resolve(Response.json({ detail: 'Old error' }, { status: 401 }))
+    await expect(download).rejects.toMatchObject({ status: 401 })
+    await expect(oldApi('/import', 'POST', {})).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(ui.open).toBe(true)
+    expect(ui.info.items[0].title).toBe('New')
+    expect(sessionStorage.getItem('owner')).toBe('next')
+  } finally {
+    wrapper.unmount()
   }
 })

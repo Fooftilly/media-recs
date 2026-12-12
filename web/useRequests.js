@@ -33,6 +33,15 @@ export function useRequests(ui, api, getQuery, broadcast) {
   function stop() {
     cancel()
     ui.open = false
+    overviewDirty = syncNeeded = false
+    failures = 0
+    pollError = ''
+  }
+  function expire(error) {
+    sessionStorage.removeItem('owner')
+    ui.open = false
+    ui.ownerKey = ''
+    ui.error = error.message
   }
   function needsPage() {
     return ui.loadedQuery !== getQuery()
@@ -112,10 +121,7 @@ export function useRequests(ui, api, getQuery, broadcast) {
     } catch (error) {
       if (version !== generation) return
       if (error.status === 401) {
-        sessionStorage.removeItem('owner')
-        ui.open = false
-        ui.ownerKey = ''
-        ui.error = error.message
+        expire(error)
       } else if (mode === 'poll' || mode === 'sync') {
         failures = Math.min(4, failures + 1)
         if (!ui.error || ui.error === pollError) ui.error = pollError = error.message
@@ -134,5 +140,5 @@ export function useRequests(ui, api, getQuery, broadcast) {
       }
     }
   }
-  return { run, cancel, stop, sync }
+  return { run, cancel, stop, sync, expire }
 }

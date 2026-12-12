@@ -92,3 +92,38 @@ class StorageTests(unittest.TestCase):
         target = self.shared / "snapshot"
         backup(lib, target)
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_reject_writable_ancestor_above_private_directory(self):
+        private = self.shared / "private"
+        private.mkdir(mode=0o700)
+        path = private / "library.sqlite3"
+        for mode in (0o775, 0o777):
+            with self.subTest(mode=mode):
+                self.shared.chmod(mode)
+                with self.assertRaises(PermissionError):
+                    Library(path)
+                self.assertFalse(path.exists())
+
+    def test_sticky_ancestor_allows_private_directory_but_not_direct_storage(self):
+        self.shared.chmod(0o1777)
+        path = self.shared / "private" / "library.sqlite3"
+        self.assertEqual(Library(path).items(), [])
+        with self.assertRaises(PermissionError):
+            Library(self.path)
+
+    def test_directory_alias_uses_checked_target_for_later_connections(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.shared.name, target_is_directory=True)
+        lib = Library(alias / self.path.name)
+        alias.unlink()
+        self.assertEqual(lib.items(), [])
+        self.shared.chmod(0o777)
+        alias.symlink_to(self.shared / "private", target_is_directory=True)
+        with self.assertRaises(PermissionError):
+            Library(alias / self.path.name)
+
+    def test_symlink_loop_stops_before_database_creation(self):
+        alias = self.home / "loop"
+        alias.symlink_to(alias)
+        with self.assertRaisesRegex(ValueError, "Too many symbolic links"):
+            Library(alias / self.path.name)

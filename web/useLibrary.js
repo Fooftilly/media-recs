@@ -1,6 +1,6 @@
 import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
-import { request } from './api'
+import { sessionApi } from './api'
 
 export const libraryKey = Symbol('library')
 export const useLibrary = () => inject(libraryKey)
@@ -29,14 +29,12 @@ export function pageQuery(ui) {
   return '?' + params
 }
 
-export function createLibrary() {
-  const ui = reactive({
-    ownerKey: sessionStorage.getItem('owner') || '',
+function initialState() {
+  return {
     open: false,
     writing: false,
     loadingPage: false,
     loadedQuery: null,
-    pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     error: '',
     notice: '',
     info: { items: [], groups: [], total: 0 },
@@ -51,27 +49,48 @@ export function createLibrary() {
     page: 1,
     size: 25,
     sort: 'Newest',
+  }
+}
+
+export function createLibrary() {
+  const ui = reactive({
+    ...initialState(),
+    ownerKey: sessionStorage.getItem('owner') || '',
+    pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
     pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.size))),
     show: null,
   })
-  let channel
-  const api = (...args) => request(ui.ownerKey, ...args)
-  const { run, stop, cancel, sync } = useRequests(
+  let channel, debounce
+  const { run, stop, cancel, sync, expire } = useRequests(
     ui,
-    api,
+    (...args) => ui.api(...args),
     () => pageQuery(ui),
     () => channel?.postMessage('changed'),
+  )
+  watch(
+    () => ui.ownerKey,
+    (key, previous, onCleanup) => {
+      if (previous !== undefined) {
+        stop()
+        clearTimeout(debounce)
+        sessionStorage.removeItem('owner')
+        Object.assign(ui, initialState())
+      }
+      const session = new AbortController()
+      onCleanup(() => session.abort())
+      ui.api = sessionApi(key, session.signal, expire)
+    },
+    { immediate: true, flush: 'sync' },
   )
   const refresh = () => run()
   const change = (path, method, body) =>
     run(async () => {
-      await api(path, method, body)
+      await ui.api(path, method, body)
       ui.notice = 'Changes saved'
     })
   function lock() {
-    stop()
-    sessionStorage.removeItem('owner')
+    ui.ownerKey = ''
     location.reload()
   }
   function toggle(item, on) {
@@ -85,8 +104,7 @@ export function createLibrary() {
     ui.checked = []
     ui.versions = {}
   }
-  Object.assign(ui, { api, run, refresh, change, lock, toggle, clearSelection })
-  let debounce
+  Object.assign(ui, { run, refresh, change, lock, toggle, clearSelection })
   function reload() {
     if (!ui.open || ui.writing) return
     cancel()

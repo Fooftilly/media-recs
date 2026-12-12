@@ -50,7 +50,7 @@ function remove(item) {
       v-if="info.settings.automatic && item.youtube_id"
       class="thumbnail"
       alt=""
-      v-thumbnail="item.id"
+      v-thumbnail="{ id: item.id, api: ui.api }"
     />
     <div v-else class="icon" :class="item.kind">{{ item.kind === 'video' ? '▶' : '▤' }}</div>
     <div class="entry">

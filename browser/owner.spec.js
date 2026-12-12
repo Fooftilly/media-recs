@@ -196,3 +196,61 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   await page.getByText('↻ Refresh').click()
   expect(new URL((await next).url()).searchParams.get('page')).toBe('1')
 })
+
+test('re-login at the same origin requires a fresh selection even with matching IDs and versions', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const result = await request.post('/items', {
+    headers,
+    data: { urls: ['https://example.org/session'], title: 'Original link', rating: 'like' },
+  })
+  const [{ id }] = await result.json()
+  const snapshot = await (await request.get('/library', { headers })).json()
+  const original = snapshot.items.find((item) => item.id === id)
+  const replacement = { ...original, title: 'New library link', url: 'https://example.org/new' }
+  let restarted = false
+  await page.route('**/library?*', async (route) => {
+    const key = route.request().headers().authorization
+    if (restarted && key !== 'Bearer next-owner')
+      return route.fulfill({ status: 401, json: { detail: 'Expired' } })
+    return route.fulfill({
+      json: { ...snapshot, items: [restarted ? replacement : original], total: 1 },
+    })
+  })
+  const submitted = []
+  await page.route('**/bulk', (route) => {
+    submitted.push(route.request().postDataJSON())
+    return route.fulfill({ json: {} })
+  })
+  await login(page)
+  const select = page.getByLabel('Select item ' + id, { exact: true })
+  await select.check()
+  await page.getByLabel('Bulk action').selectOption('delete')
+  await page.getByText('Metadata queue', { exact: true }).click()
+  await page.getByLabel('Refresh after days').fill('99')
+  restarted = true
+  await page.getByText('↻ Refresh').click()
+  await expect(page.getByRole('alert')).toHaveText('Expired')
+  await page.locator('input[type=password]').fill('next-owner')
+  await page.getByText('Open library').click()
+  await expect(page.locator('article a')).toContainText('New library link')
+  await expect(select).not.toBeChecked()
+  await expect(page.getByLabel('Bulk action')).toHaveCount(0)
+  await expect(page.getByLabel('Refresh after days')).toHaveCount(0)
+  await page.getByText('Metadata queue', { exact: true }).click()
+  await expect(page.getByLabel('Refresh after days')).toHaveValue(String(snapshot.settings.days))
+  expect(submitted).toEqual([])
+  await select.check()
+  await page.getByLabel('Bulk rating').selectOption('neutral')
+  await page.getByText('Apply to 1', { exact: true }).click()
+  await expect(page.getByText('Selection updated')).toBeVisible()
+  expect(submitted).toEqual([
+    expect.objectContaining({
+      ids: [id],
+      versions: { [id]: original.edit_version },
+      action: 'rate',
+    }),
+  ])
+})

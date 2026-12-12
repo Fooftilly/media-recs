@@ -19,3 +19,20 @@ export async function request(key, path, method = 'GET', body, { signal, binary 
   if (response.status === 204) return null
   return binary ? response.blob() : response.json()
 }
+
+// Bind credentials once. A delayed file read must never submit under a later key.
+export function sessionApi(key, session, expire) {
+  return async (path, method, body, options = {}) => {
+    session.throwIfAborted()
+    const signal = options.signal ? AbortSignal.any([session, options.signal]) : session
+    try {
+      const result = await request(key, path, method, body, { ...options, signal })
+      session.throwIfAborted()
+      return result
+    } catch (error) {
+      // Binary downloads run outside the page lifecycle and its 401 handler.
+      if (options.binary && error.status === 401 && !signal.aborted) expire(error)
+      throw error
+    }
+  }
+}
