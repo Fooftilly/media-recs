@@ -516,6 +516,19 @@ for (const delayed of [false, true]) {
   )
 }
 
+async function shareStorage(tab) {
+  // Shared userscript storage, with synchronous reads and writes in each tab.
+  await tab.evaluate(() => {
+    window.GM_getValue = (k, fallback) =>
+      JSON.parse(localStorage.getItem(k)) ?? window.store[k] ?? fallback
+    window.GM_setValue = (k, v) => localStorage.setItem(k, JSON.stringify(v))
+    window.GM_listValues = () => Object.keys(localStorage)
+    window.currentSettings = () =>
+      window.GM_getValue('optIns:' + window.GM_getValue('pairingId', 'initial'), {})
+    window.GM_deleteValue = (k) => localStorage.removeItem(k)
+  })
+}
+
 for (const option of ['Track playback position', 'Queue offline saves locally']) {
   test(
     'a stale confirmation cannot change another library · ' + option,
@@ -523,16 +536,7 @@ for (const option of ['Track playback position', 'Queue offline saves locally'])
       const other = await context.newPage()
       for (const tab of [page, other]) {
         await fixture(tab, request, 'watch?v=' + first)
-        // Shared userscript storage, with synchronous reads and writes in each tab.
-        await tab.evaluate(() => {
-          window.GM_getValue = (k, fallback) =>
-            JSON.parse(localStorage.getItem(k)) ?? window.store[k] ?? fallback
-          window.GM_setValue = (k, v) => localStorage.setItem(k, JSON.stringify(v))
-          window.GM_listValues = () => Object.keys(localStorage)
-          window.currentSettings = () =>
-            window.GM_getValue('optIns:' + window.GM_getValue('pairingId', 'initial'), {})
-          window.GM_deleteValue = (k) => localStorage.removeItem(k)
-        })
+        await shareStorage(tab)
       }
       const offline = option === 'Queue offline saves locally'
       if (offline) await menu(page, option)
@@ -624,3 +628,57 @@ for (const change of ['library', 'pairing', 'video']) {
     },
   )
 }
+
+test('deferred completion cannot cross a new pairing with the same library key', async ({
+  page,
+  request,
+  context,
+}) => {
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await fixture(tab, request, 'watch?v=' + first, {}, async ({ body }) => {
+      if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
+      if (body.seconds === 50) await held
+      return { ok: true, revision: body.revision + 1 }
+    })
+    await shareStorage(tab)
+  }
+  async function enablePlayback() {
+    await menu(other, 'Track playback position')
+    await menu(other, 'Mark completed videos watched')
+  }
+  await enablePlayback()
+  await page.evaluate(() => {
+    const send = window.GM_xmlhttpRequest
+    window.GM_xmlhttpRequest = async (options) => {
+      await send(options)
+      if (JSON.parse(options.data).seconds === 50) setTimeout(() => (window.finished = true), 0)
+    }
+  })
+  await pause(page, 50)
+  await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+  await finish(page)
+  try {
+    await other.evaluate(
+      (keys) => {
+        for (const key of keys) {
+          window.prompt = () => key
+          window.commands['Connect media-recs']()
+        }
+      },
+      [replacement, original],
+    )
+    await enablePlayback()
+  } finally {
+    release()
+  }
+  await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
+  expect(await sent(page)).toEqual(['resume', 'progress'])
+  // A new event must resolve its own position before sending either write.
+  await finish(page)
+  await expect
+    .poll(() => sent(page))
+    .toEqual(['resume', 'progress', 'resume', 'progress', 'watched'])
+})
