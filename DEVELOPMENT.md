@@ -54,7 +54,11 @@ only after a successful build. Remove this file to force a rebuild.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Either
-child exiting stops the other. The tunnel uses explicit flags in the checkout
+child exiting stops the other. Stop the tunnel first. Signal the owner
+with SIGTERM and hold the checkout lock until the owner has joined its
+worker and exited. The short cancellation deadline for setup commands
+and the tunnel would interrupt cleanup of separately supervised lookups.
+The tunnel uses explicit flags in the checkout
 root and starts only `agents.py`. Keep the environment small, including
 `YT_RECS_DB` when set. Pass the runtime key only to the tunnel client's
 doctor and run commands. Strip it before executing the stdio agent.

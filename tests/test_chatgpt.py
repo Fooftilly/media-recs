@@ -153,9 +153,89 @@ class ChatGPTSetupTests(unittest.TestCase):
             response.status = 503
             self.assertFalse(setup.connected(path))
 
+    def launch_supervisor(self):
+        entry = f"""
+import sys, signal
+sys.path.insert(0, {str(start.ROOT)!r})
+import start, chatgpt_setup
+start.PYTHON = sys.executable
+signal.signal(signal.SIGINT, start.interrupted)
+signal.signal(signal.SIGTERM, start.interrupted)
+chatgpt_setup.configure = lambda *args: ([sys.executable, 'tunnel.py'], {{'CONTROL_PLANE_API_KEY':'test'}})
+start.chatgpt(start.checkout_lock(), False)
+"""
+        return subprocess.Popen(
+            [sys.executable, "-c", entry],
+            env={k: v for k, v in os.environ.items() if k != setup.KEY},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+    def test_interrupt_drains_active_metadata_before_unlocking(self):
+        from library import Library
+        from tests.support import VIDEO
+
+        library = Library(self.root / "library.sqlite3")
+        library.insert([(VIDEO, "Example", "")], source="owner")
+        # Run the actual owner lifespan and queue. Replace only the external lookup.
+        Path("app.py").write_text(f"""
+import sys
+sys.path.insert(0, {str(start.ROOT)!r})
+import metadata, uvicorn
+from app import owner_app
+from library import Library
+
+def fetch(item):
+    result = metadata.run_bounded([sys.executable, "lookup.py"], timeout=10)
+    result.check_returncode()
+    return {{"title": result.stdout.strip()}}
+
+metadata.fetch = fetch
+uvicorn.run(owner_app(Library("library.sqlite3"), "test"), port=0)
+""")
+        Path("lookup.py").write_text("""
+import os, time
+from pathlib import Path
+Path("lookup.pid").write_text(str(os.getpid()))
+while not Path("release").exists():
+    time.sleep(0.02)
+print("Completed")
+""")
+        Path("tunnel.py").write_text("import signal; signal.pause()")
+        with self.launch_supervisor() as supervisor:
+            interrupted = False
+            try:
+                pid_file = Path("lookup.pid")
+                deadline = time.monotonic() + 10
+                while not pid_file.exists() or not pid_file.stat().st_size:
+                    if supervisor.poll() is not None or time.monotonic() > deadline:
+                        self.fail("Metadata lookup did not start")
+                    time.sleep(0.02)
+                lookup_pid = int(pid_file.read_text())
+                self.assertEqual(os.getsid(lookup_pid), lookup_pid)
+                supervisor.send_signal(signal.SIGINT)
+                interrupted = True
+                # Keep the separate lookup alive past the setup-command kill deadline.
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    supervisor.wait(timeout=2.5)
+                with self.assertRaisesRegex(SystemExit, "already running"):
+                    start.checkout_lock()
+            finally:
+                Path("release").touch()
+                if not interrupted and supervisor.poll() is None:
+                    supervisor.terminate()
+                supervisor.wait(timeout=10)
+        self.assertEqual(supervisor.returncode, 128 + signal.SIGINT)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(lookup_pid, 0)
+        self.assertEqual(library.items()[0]["metadata"]["title"], "Completed")
+        with library.connect() as db:
+            self.assertIsNone(db.execute("SELECT active FROM runtime").fetchone()[0])
+        os.close(start.checkout_lock())
+
     def test_owner_and_tunnel_stop_together_and_release_lock(self):
         # Exercise real process groups for an unexpected failure and SIGTERM.
-        Path(".venv/bin/python").symlink_to(sys.executable)
         program = """
 import os, pathlib, signal, sys, time
 role = pathlib.Path(sys.argv[0]).stem
@@ -167,25 +247,8 @@ sys.exit(5)
 """
         for name in ("app", "tunnel"):
             Path(name + ".py").write_text(program)
-        entry = f"""
-import sys, signal, os
-sys.path.insert(0, {str(start.ROOT)!r})
-import start, chatgpt_setup
-signal.signal(signal.SIGTERM, start.interrupted)
-chatgpt_setup.configure = lambda *args: ([sys.executable, 'tunnel.py'], {{'CONTROL_PLANE_API_KEY':'test'}})
-start.chatgpt(start.checkout_lock(), False)
-"""
         for failure in ("app", "tunnel", None):
-            with (
-                self.subTest(failure=failure),
-                subprocess.Popen(
-                    [sys.executable, "-c", entry],
-                    env={k: v for k, v in os.environ.items() if k != setup.KEY},
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                ) as supervisor,
-            ):
+            with self.subTest(failure=failure), self.launch_supervisor() as supervisor:
                 files = [Path("app.pid"), Path("tunnel.pid")]
                 try:
                     until = time.monotonic() + 5

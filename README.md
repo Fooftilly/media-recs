@@ -202,7 +202,9 @@ Run this in an interactive terminal on the PC that has your library.
 The tunnel starts `agents.py` directly. Anyone with access can read the
 library and add entries, groups and tags. The owner UI stays local.
 There is no per-user credential or revocation in this mode. Stop both
-processes with Ctrl+C. Remove tunnel access in OpenAI to revoke it.
+processes with Ctrl+C. The tunnel closes first. The owner finishes any
+active metadata lookup before it exits. Wait for the terminal prompt
+before restarting. Remove tunnel access in OpenAI to revoke it.
 For per-agent credentials use [named agents](#named-agents-and-optional-remote-mcp).
 
 The health listener uses an available loopback port. If polling fails,

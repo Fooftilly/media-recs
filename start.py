@@ -169,6 +169,21 @@ def prepare_ui(lock):
     stamp.write_text(inputs + fingerprint(dist))
 
 
+@contextmanager
+def owner_service(lock):
+    # The owner joins its worker, which reaps lookups in their own sessions.
+    # Keep the lock until that shutdown finishes, as in standalone mode.
+    with subprocess.Popen([PYTHON, "app.py"], pass_fds=(lock,), start_new_session=True) as owner:
+        try:
+            yield owner
+        finally:
+            if owner.poll() is None:
+                owner.terminate()
+                with suppress(OSError):  # The terminal may have closed on SIGHUP.
+                    print("Stopping the owner UI. Waiting for any active metadata lookup…")
+                owner.wait()
+
+
 def chatgpt(lock, prepare):
     import chatgpt_setup
 
@@ -179,7 +194,7 @@ def chatgpt(lock, prepare):
     with tempfile.TemporaryDirectory() as folder:
         url = Path(folder) / "health.url"
         with (
-            process(lock, PYTHON, "app.py") as owner,
+            owner_service(lock) as owner,
             process(lock, *cmd, "--health.url-file", url, env=env) as tunnel,
         ):
             verified = False
