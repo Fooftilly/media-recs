@@ -176,6 +176,9 @@ archive can resume manual work. Ordinary imports clear that marker.
   view once the write ends. Only a matching response may adjust the page
   number. Never repeat the write. Literal owner search
   preserves substring and URL matching. MCP search uses FTS5 prefix matching.
+  Use catalog.criteria for shared duration, language, broadcast and caption
+  filters. Apply owner corrections before filtering and limit hydration to
+  matching rows. Only an explicit transcript filter scans saved caption text.
 - GET /queue returns status without links. Poll every five seconds while work
   is active or due, and every 60 seconds while idle, including when automatic
   requests are paused. A changed metadata counter triggers a page read.
@@ -194,6 +197,13 @@ archive can resume manual work. Ordinary imports clear that marker.
   Ignore stale responses, including late authentication failures.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
+
+## Candidate checks
+
+Preview and insertion use the same group validation, canonical video IDs,
+topic normalization and exclusion logic. A preview has no reservation.
+Only earlier eligible items count toward in-batch duplicates. Always check
+the save result again. Tag counts describe label use only.
 
 ## Extending and verifying
 

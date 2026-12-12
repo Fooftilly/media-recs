@@ -125,7 +125,8 @@ web search and MCP search include the selected labels.
   remembers the choice.
 
 - **Filters** combines rating, topic, tag, source, content type, channel,
-  metadata state, added dates and review status. Sort by date added,
+  metadata state, added or publication dates, language, duration, broadcast
+  status, saved transcript text and review status. Sort by date added,
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
 - Use **pending**, **watched** and **dismissed** independently of the
   rating. Dismissing a video keeps its record for duplicate detection.
@@ -354,6 +355,17 @@ cloudflared tunnel --config "$HOME/yt-recs-tunnel.yml" run
 
 See [Cloudflare tunnel configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
 
+### Check candidates without saving
+
+Use `list_tags` to reuse existing labels. Supply an optional literal
+`prefix`, `offset` and `limit` (1–100). Counts include every saved link.
+Call `check_candidates` with the same 1–25 video records and optional
+`group_id` that you plan to send to `recommend_videos`. It returns
+`eligible`, `blocked`, `known` or `repeated` in input order. These checks
+use only the local library. Verify availability and channel details
+separately. Never resubmit a blocked pick with different labels to evade a
+rule. The save checks current rules and duplicates again.
+
 ### Recommendation workflow
 
 Try asking **“Use yt-recs to find three new videos on networking. Explain
@@ -385,6 +397,19 @@ this procedure as project instructions:
    the item’s `id` as `item_id` and a list of up to 25 labels.
    Shared `tags` are independent of publisher tags in `metadata.tags`.
    Return the new videos and reasons in chat. Report any failed saves accurately.
+
+The UI and MCP share these optional filters:
+
+- `min_minutes` and `max_minutes` are inclusive whole minutes from 1 to
+  1440. A maximum of 10 minutes excludes a 601-second video.
+- `language` matches a case-insensitive language code and its variants.
+  For example, `en` matches `en-GB`. Missing metadata cannot match a
+  duration, language, publication date or broadcast constraint.
+- `live_status` uses `not_live`, `is_live`, `is_upcoming`, `was_live` or
+  `post_live` from the most recent saved metadata.
+- `captions` accepts `saved` or `missing`. `transcript_text` searches a
+  literal phrase in saved captions, ignoring case. No external requests
+  run during search. Duration, broadcast and caption filters select videos.
 
 Use `search_library` for SQLite FTS5 word-prefix search over titles,
 descriptions, channels, comments, reasons, tags and saved transcripts.

@@ -5,6 +5,10 @@ import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
 const names = { kind: 'Content', status: 'Status', source: 'Source', metadata_status: 'Metadata' }
+function setCaptions(value) {
+  ui.filters.captions = value
+  if (value === 'missing') ui.filters.transcript_text = ''
+}
 function reset() {
   Object.assign(ui, { filters: {}, query: '', filter: 'all', group: null })
 }
@@ -20,12 +24,68 @@ function reset() {
     @update:model-value="filters[key] = $event"
     :options="[{ id: '', label: 'All' }, ...values]"
   />
+  <ChoiceButtons
+    label="Date"
+    show-label
+    :model-value="filters.date_field || ''"
+    :options="[{ id: '', label: 'Added' }, 'published']"
+    @update:model-value="filters.date_field = $event"
+  />
   <div class="grid">
     <label>Channel<input v-model.trim="filters.channel" /></label>
     <label>Tag<input v-model.trim="filters.tag" /></label>
-    <label>Added from<input type="date" v-model="filters.since" /></label>
-    <label>Added through<input type="date" v-model="filters.until" /></label>
+    <label
+      >{{ filters.date_field === 'published' ? 'Published' : 'Added' }} from<input
+        type="date"
+        v-model="filters.since"
+    /></label>
+    <label
+      >{{ filters.date_field === 'published' ? 'Published' : 'Added' }} through<input
+        type="date"
+        v-model="filters.until"
+    /></label>
   </div>
+  <ChoiceButtons
+    label="Broadcast"
+    show-label
+    :model-value="filters.live_status || ''"
+    :options="[
+      { id: '', label: 'All' },
+      { id: 'not_live', label: 'Regular videos' },
+      { id: 'is_live', label: 'Live' },
+      { id: 'is_upcoming', label: 'Upcoming' },
+      { id: 'was_live', label: 'Replays' },
+      { id: 'post_live', label: 'Processing' },
+    ]"
+    @update:model-value="filters.live_status = $event"
+  />
+  <ChoiceButtons
+    label="Transcript"
+    show-label
+    :model-value="filters.captions || ''"
+    :options="[{ id: '', label: 'All' }, 'saved', 'missing']"
+    @update:model-value="setCaptions"
+  />
+  <div class="grid">
+    <label
+      >Min minutes<input type="number" min="1" max="1440" v-model="filters.min_minutes"
+    /></label>
+    <label
+      >Max minutes<input type="number" min="1" max="1440" v-model="filters.max_minutes"
+    /></label>
+    <label
+      >Language code<input v-model.trim="filters.language" maxlength="64" placeholder="en or en-GB"
+    /></label>
+    <label
+      >Saved transcript contains<input
+        v-model.trim="filters.transcript_text"
+        maxlength="200"
+        :disabled="filters.captions === 'missing'"
+    /></label>
+  </div>
+  <p>
+    Duration, broadcast and transcript filters apply to videos. Search reads saved captions only.
+  </p>
   <div
     class="choices scroll-choices"
     v-if="ui.info.tags.length"
