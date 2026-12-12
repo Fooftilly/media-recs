@@ -7,7 +7,32 @@ ratings or delete entries.
 
 ## Start the web app
 
-Use Python 3.12, Node.js 24 and npm. From a checkout on Linux or macOS, run:
+On Linux, install Git, Python 3, uv, Node.js and npm. From your checkout, run:
+
+```sh
+./start.py
+```
+
+The launcher checks `origin/main` and runs your local checkout. It creates
+`.venv` with Python 3.12 if needed, installs and checks the pinned Python
+packages, and builds the web interface on first use. Later launches skip
+npm if the sources, lockfile, build configuration and built assets match.
+It runs `manage.py doctor` before starting the owner server. Stop it with
+Ctrl+C. MCP stays separate.
+
+| Command | Behaviour |
+| --- | --- |
+| `./start.py --update` | Fast-forward a clean `main` from `origin/main` and start. Stop other processes using this checkout first. |
+| `./start.py --prepare` | Run setup and diagnostics, then exit. Combine with `--update` to install updates without starting. |
+| `./start.py --offline` | Skip Git and use local package caches for setup. The app's metadata request settings still apply. |
+
+If Git cannot reach the remote, a normal launch continues with local
+files. An explicit update stops. Setup follows the repository's dependency
+versions. It does not upgrade system packages or run `npm audit fix`.
+
+### Manual setup
+
+For manual setup on Linux or macOS, use Python 3.12, Node.js 24 and npm:
 
 ```sh
 python3 -m venv .venv
@@ -18,6 +43,8 @@ npm run build
 python manage.py doctor
 python app.py
 ```
+
+### Sign in
 
 Open [your library](http://127.0.0.1:8793). Paste the owner key from
 the terminal. It changes when the server restarts. The browser keeps it

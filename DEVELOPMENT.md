@@ -1,12 +1,14 @@
 # Development
 
-Use Python 3.12 and Node 24. Follow the [setup steps](README.md#start-the-web-app)
-and activate the virtual environment. Use a separate development database.
+Use Python 3.12, uv, Node 24 and npm. Set a separate development database
+before setup. The Linux launcher creates a virtual environment without
+bundling pip. Use uv to manage packages in that environment.
 
 ```sh
 export YT_RECS_DB="$PWD/dev.sqlite3"
-python -m pip install -r requirements-dev.txt
-npm run build
+./start.py --prepare
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+. .venv/bin/activate
 python app.py
 ```
 
@@ -20,6 +22,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 
 | Module | Responsibility |
 | --- | --- |
+| start.py | Linux owner launcher, optional Git fast-forward, environment setup, UI build checks and diagnostics |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
@@ -38,6 +41,16 @@ owner key with an agent. A named credential authenticates MCP and is checked
 again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
+
+The launcher uses the Python standard library before the virtual environment
+exists. Setup commands, launcher self-updates and the owner server share
+the same checkout lock. On interruption the launcher stops the active
+setup process group and waits for its direct child before exiting.
+An unchanged launch needs only the built UI. If you add a Vite input outside
+`web/`, include it in `prepare_ui` alongside the package manifests and Vite
+config. The launcher records input and output hashes in `.venv/ui-build`
+only after a successful build. Remove this file to force a rebuild.
+Launcher tests use local Git repositories and need no GitHub access.
 
 Use `ChoiceButtons.vue` for a single choice among fixed values. Keep
 numeric group IDs and page sizes typed. Buttons inside a form must not
@@ -142,7 +155,7 @@ state in the component, submit through the shared request lifecycle and
 cover success, stale data and errors.
 
 ```sh
-python -m pip check
+uv pip check --python .venv/bin/python
 ruff check .
 ruff format --check .
 npm run lint
