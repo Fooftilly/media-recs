@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
 test('save a dynamic group and recover a queued link', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer test-owner' }
@@ -181,4 +182,52 @@ test('merge suggestions preserve the spelling of a 60-character Unicode tag', as
   await button('Rename or merge').click()
   await expect(button(target + ' · 2')).toBeVisible()
   await expect(button(source + ' · 1')).toHaveCount(0)
+})
+
+test('portable replacement warns before sending the archive and respects cancellation', async ({
+  page,
+}) => {
+  let requests = 0
+  await page.route('**/import', (route) => {
+    requests++
+    return route.fulfill({ json: { added: 0, existing: 0 } })
+  })
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Library tools').click()
+  await page
+    .getByLabel('Choose archive')
+    .setInputFiles({ name: 'saved.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await button('Replace from archive').click()
+  const warning = page.getByRole('alert').filter({ hasText: 'full SQLite backup' })
+  await expect(warning).toBeVisible()
+  const message = await warning.innerText()
+  for (const phrase of [
+    'saved searches',
+    'smart groups',
+    'queue and its order',
+    'recycle bin',
+    'JSON and CSV',
+    'Manual lookups',
+  ]) {
+    expect(message).toContain(phrase)
+  }
+  const submit = async (accept) => {
+    const dialog = page.waitForEvent('dialog')
+    const click = button('Import file').click()
+    const prompt = await dialog
+    const text = prompt.message()
+    const sent = requests
+    if (accept) await prompt.accept()
+    else await prompt.dismiss()
+    await click
+    expect(text).toContain(message)
+    expect(sent).toBe(0)
+  }
+  await submit(false)
+  expect(requests).toBe(0)
+  await submit(true)
+  await expect.poll(() => requests).toBe(1)
 })

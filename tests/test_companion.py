@@ -180,13 +180,21 @@ class CompanionTests(LibraryCase):
             act(issue("details"), "details").json(), {"rating": "like", "comment": "Useful"}
         )
         progress = issue("progress")
-        self.assertEqual(act(progress, "resume").json(), {"seconds": 0, "revision": 0})
-        self.assertEqual(act(progress, "progress", seconds=91).status_code, 409)
-        act(progress, "progress", seconds=91, revision=0).raise_for_status()
-        self.assertEqual(act(progress, "progress", seconds=83, revision=0).status_code, 409)
-        self.assertEqual(act(progress, "progress", seconds=0, revision=0).status_code, 409)
-        self.assertEqual(act(progress, "progress", seconds=0).status_code, 409)
-        self.assertEqual(act(progress, "resume").json(), {"seconds": 91, "revision": 1})
+        self.assertEqual(
+            act(progress, "resume").json(), {"seconds": 0, "revision": 0, "item_id": 1}
+        )
+        self.assertEqual(act(progress, "progress", item_id=1, seconds=91).status_code, 409)
+        act(progress, "progress", item_id=1, seconds=91, revision=0).raise_for_status()
+        self.assertEqual(
+            act(progress, "progress", item_id=1, seconds=83, revision=0).status_code, 409
+        )
+        self.assertEqual(
+            act(progress, "progress", item_id=1, seconds=0, revision=0).status_code, 409
+        )
+        self.assertEqual(act(progress, "progress", item_id=1, seconds=0).status_code, 409)
+        self.assertEqual(
+            act(progress, "resume").json(), {"seconds": 91, "revision": 1, "item_id": 1}
+        )
         self.assertEqual(act(reader, "resume").status_code, 403)
         act(issue("watched"), "watched").raise_for_status()
         row = self.db.items()[0]
@@ -196,7 +204,9 @@ class CompanionTests(LibraryCase):
         self.owner.post(
             "/recycle/" + str(self.owner.get("/recycle").json()[0]["id"])
         ).raise_for_status()
-        self.assertEqual(act(progress, "resume").json(), {"seconds": 91, "revision": 1})
+        self.assertEqual(
+            act(progress, "resume").json(), {"seconds": 91, "revision": 2, "item_id": 1}
+        )
         path = self.db.path.with_suffix(".backup")
         manage.backup(self.db, path)
         manage.restore(self.db, path)
@@ -244,3 +254,54 @@ class CompanionTests(LibraryCase):
             )
         self.assertEqual(act(writer, **dict(rate, video_id="12345678901")).status_code, 409)
         self.assertEqual(len(self.db.items()), 1)
+
+    def test_progress_is_bound_to_video_lifetime_including_recycle_and_portable_restore(self):
+        token = self.owner.post(KEYS, json={"name": "Tracking", "scopes": ["progress"]}).json()[
+            "token"
+        ]
+        headers = {"Authorization": "Bearer " + token}
+
+        def action(op, **fields):
+            return self.owner.post(
+                "/companion/action",
+                headers=headers,
+                json=dict(video_id=BODY["video_id"], action=op, **fields),
+            )
+
+        def resume():
+            return action("resume").json()
+
+        def write(position, seconds):
+            return action(
+                "progress",
+                item_id=position["item_id"],
+                revision=position["revision"],
+                seconds=seconds,
+            )
+
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        initial = resume()
+        self.owner.delete("/items/1").raise_for_status()
+        change = self.owner.get("/recycle").json()[0]
+        self.owner.post(f"/recycle/{change['id']}").raise_for_status()
+        self.assertEqual(write(initial, 930).status_code, 409)
+        write(resume(), 900).raise_for_status()
+        old = resume()
+        self.owner.delete("/items/1").raise_for_status()
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        write(resume(), 5).raise_for_status()
+        write(resume(), 10).raise_for_status()
+        new = resume()
+        self.assertEqual(new["revision"], old["revision"])
+        self.assertNotEqual(new["item_id"], old["item_id"])
+        self.assertEqual(write(old, 930).status_code, 409)
+        self.assertEqual(write(old, 0).status_code, 409)
+        self.assertEqual(resume(), new)
+        archive = self.owner.get("/export/json").text
+        self.owner.post(
+            "/import", json=dict(mode="restore", format="json", text=archive)
+        ).raise_for_status()
+        restored = resume()
+        self.assertNotEqual(restored["item_id"], new["item_id"])
+        self.assertEqual(write(new, 930).status_code, 409)
+        self.assertEqual(resume(), restored)
