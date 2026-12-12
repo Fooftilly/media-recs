@@ -148,3 +148,37 @@ test('open smart group follows tag rename and undo across tabs until filters cha
   await expect(rules).toHaveValue('manual-override')
   await expect(page.locator('article')).toHaveCount(0)
 })
+
+test('merge suggestions preserve the spelling of a 60-character Unicode tag', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const prefix = 'Straße ' + 'x'.repeat(52)
+  const source = prefix + 'a'
+  const target = prefix + 'B'
+  for (const tag of [source, target]) {
+    const response = await request.post('/items', {
+      headers,
+      data: {
+        urls: ['https://example.org/unicode-suggestion/' + tag.at(-1)],
+        rating: 'like',
+        tags: [tag],
+      },
+    })
+    expect(response.ok()).toBeTruthy()
+  }
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Organize').click()
+  await button('Tags').click()
+  await page.getByPlaceholder('Search tags').fill(prefix)
+  await button(target).click()
+  await expect(page.getByPlaceholder('New or existing tag')).toHaveValue(target)
+  page.once('dialog', (d) => d.accept())
+  await button('Rename or merge').click()
+  await expect(button(target + ' · 2')).toBeVisible()
+  await expect(button(source + ' · 1')).toHaveCount(0)
+})
