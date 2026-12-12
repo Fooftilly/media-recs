@@ -84,6 +84,73 @@ class LibraryTest(unittest.TestCase):
             },
         )
 
+    def test_history_failure_rolls_back_mutations_and_preserves_read_results(self):
+        self.call("create_group", name="Existing")
+        with self.db.connect() as db:
+            db.execute("""CREATE TRIGGER reject_history BEFORE INSERT ON history
+                          BEGIN SELECT RAISE(ABORT, 'history unavailable'); END""")
+        for name, args in [
+            ("recommend_videos", {"videos": [PICK]}),
+            ("create_group", {"name": "New"}),
+        ]:
+            result = self.rpc("tools/call", name=name, arguments=args)
+            self.assertTrue(result["isError"])
+        self.assertEqual(self.db.items(), [])
+        self.assertEqual(self.call("list_groups")["result"], [{"id": 1, "name": "Existing"}])
+        error = self.rpc("tools/call", name="get_item", arguments={"item_id": 123})
+        self.assertIn("Unknown item", error["content"][0]["text"])
+
+    def test_rule_identity_across_updates_and_restore(self):
+        channel_id = "UC" + "A" * 22
+        for kind, value, preference in [
+            ("channel", "École Réseau", "exclude"),
+            ("channel", "école réseau", "prefer"),
+            ("channel", channel_id, "exclude"),
+            ("topic", "CAFÉ   Science", "exclude"),
+            ("topic", "cafe\u0301 science", "exclude"),
+            ("video", "abcdefghijK", "exclude"),
+        ]:
+            self.owner.post(
+                "/rules", json={"kind": kind, "value": value, "preference": preference}
+            ).raise_for_status()
+        archive = self.owner.get("/export/json").json()
+        self.assertEqual(len(archive["rules"]), 4)
+        archive["rules"].insert(
+            0, {"kind": "channel", "value": "ÉCOLE RÉSEAU", "preference": "exclude"}
+        )
+        self.owner.post(
+            "/import", json={"mode": "restore", "format": "json", "text": json.dumps(archive)}
+        ).raise_for_status()
+        self.assertEqual(len(self.call("preferences")["result"]), 4)
+        pick = dict(PICK, channel="École Réseau", channel_id=channel_id[:-1] + "a")
+        blocked = dict(pick, channel_id=channel_id)
+        self.assertIn("blocked", self.call("recommend_videos", videos=[blocked])["result"][0])
+        self.assertTrue(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
+        self.assertFalse(self.db.items()[0]["excluded"])
+
+    @patch("http.client.HTTPSConnection")
+    def test_idle_tab_thumbnail_checks_saved_setting(self, connect):
+        self.call("recommend_videos", videos=[PICK])
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET next_refresh=unixepoch()+3600,metadata_status='ready'")
+        tab = self.owner.get("/library").json()
+        self.assertTrue(tab["settings"]["automatic"])
+        self.assertFalse(tab["due"] or tab["manual"] or tab["active"])
+        path = f"/items/{tab['items'][0]['id']}/thumbnail"
+        self.assertEqual(
+            self.owner.get(path, headers={"Authorization": "Bearer agent"}).status_code, 401
+        )
+        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
+        self.assertEqual(self.owner.get(path).status_code, 204)
+        connect.assert_not_called()
+        self.owner.patch("/settings", json={"automatic": True}).raise_for_status()
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = "image/jpeg"
+        response.read.return_value = b"jpeg"
+        self.assertEqual(self.owner.get(path).content, b"jpeg")
+        connect.return_value.request.assert_called_once_with("GET", "/vi/abcdefghijk/mqdefault.jpg")
+
     def test_pending_and_duplicate(self):
         self.call("recommend_videos", videos=[PICK])
         self.assertEqual(self.call("sample_preferences")["result"], [])
