@@ -32,6 +32,7 @@ class AccessTests(LibraryCase):
                 "sample_preferences",
                 "create_group",
                 "list_groups",
+                "list_recommendation_sessions",
                 "recommend_videos",
                 "add_to_group",
                 "list_tags",
@@ -56,6 +57,7 @@ class AccessTests(LibraryCase):
             result = self.rpc("tools/call", name=name, arguments=args)
             self.assertTrue(result["isError"])
         self.assertEqual(self.db.items(), [])
+        self.assertEqual(self.owner.get("/export/json").json()["sessions"], [])
         self.assertEqual(self.call("list_groups")["result"], [{"id": 1, "name": "Existing"}])
         error = self.rpc("tools/call", name="get_item", arguments={"item_id": 123})
         self.assertIn("Unknown item", error["content"][0]["text"])

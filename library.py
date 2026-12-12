@@ -163,10 +163,10 @@ def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
         db.execute("""SELECT items.youtube_id, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
-                      items.status, items.corrections, items.transcript, items.agent,
+                      items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
-                      FROM items, rules, runtime, credentials, library_fts, taste LIMIT 0""")
+                      FROM items, rules, runtime, credentials, library_fts, taste, recommendation_sessions LIMIT 0""")
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -183,6 +183,11 @@ def initialize(db):
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT UNIQUE COLLATE NOCASE NOT NULL
     )""")
+    db.execute("""CREATE TABLE recommendation_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        brief TEXT NOT NULL, mode TEXT NOT NULL, signals TEXT NOT NULL, model TEXT NOT NULL,
+        created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )""")
     db.execute("""CREATE TABLE items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         youtube_id TEXT UNIQUE,
@@ -196,6 +201,8 @@ def initialize(db):
         feedback TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
         agent TEXT,
+        session_id INTEGER REFERENCES recommendation_sessions(id)
+            CHECK(session_id IS NULL OR (source='agent' AND kind='video')),
         channel_hint TEXT,
         channel_id_hint TEXT,
         corrections TEXT NOT NULL DEFAULT '{}',
@@ -211,6 +218,12 @@ def initialize(db):
         CHECK((kind='video' AND youtube_id IS NOT NULL AND length(youtube_id)=11 AND url IS NULL)
            OR (kind='page' AND youtube_id IS NULL AND url IS NOT NULL))
     )""")
+    db.execute("CREATE INDEX by_session ON items(session_id,id)")
+    db.execute("""CREATE TRIGGER remove_empty_session AFTER DELETE ON items
+        WHEN OLD.session_id IS NOT NULL BEGIN
+        DELETE FROM recommendation_sessions WHERE id=OLD.session_id
+        AND NOT EXISTS(SELECT 1 FROM items WHERE session_id=OLD.session_id);
+        END""")
     db.execute("CREATE INDEX refresh_order ON items(next_refresh)")
     db.execute("""CREATE TABLE memberships (
         item_id INTEGER REFERENCES items ON DELETE CASCADE,
@@ -524,7 +537,7 @@ class Library:
             "*"
             if full
             else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
-            feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
+            feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
