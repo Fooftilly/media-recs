@@ -39,7 +39,7 @@
         <button class="primary" @click="show('links')">＋ Add links</button>
       </header>
       <div class="tools">
-        <input type="search" placeholder="Search titles, URLs and reasons" aria-label="Search" v-model="query">
+        <input type="search" placeholder="Search links, comments and tags" aria-label="Search" v-model="query">
         <button @click="refresh">↻ Refresh</button>
         <button v-if="topic" class="danger" @click="deleteGroup">Delete group</button>
       </div>
@@ -67,10 +67,19 @@
             <p v-if="item.metadata.tags?.length">{{item.metadata.tags.join(', ')}}</p>
             <button @click="refreshMetadata(item)">Refresh metadata</button>
           </details>
-          <p v-if="item.reason">{{item.reason}}</p>
+          <p v-if="item.reason">Agent reason · {{item.reason}}</p>
+          <p class="feedback" v-if="item.user_comment"><small>Your comment</small>{{item.user_comment}}</p>
+          <div class="tags" v-if="item.tags.length">
+            <button v-for="tag in item.tags" :key="tag" @click="removeTag(item,tag)"
+                    :aria-label="'Remove tag ' + tag" title="Remove tag">{{tag}} ×</button>
+          </div>
           <div class="actions">
             <button v-for="r in ratings" :class="r.id" :aria-pressed="item.rating===r.id"
                     @click="rate(item,r.id)">{{r.label}}</button>
+            <button v-if="item.kind==='video'" @click="show('comment',item)">
+              {{item.user_comment ? 'Edit comment' : 'Add comment'}}
+            </button>
+            <button @click="show('tags',item)">Add tags</button>
             <button @click="editGroups(item)">Groups ({{item.groups.length}})</button>
             <button class="danger" @click="remove(item)">Delete</button>
           </div>
@@ -101,14 +110,33 @@
           </label>
           <p>Existing links get the selected rating. The app contacts YouTube or the linked site to retrieve metadata.</p>
         </template>
+        <template v-else-if="mode==='comment'">
+          <h2>Your comment</h2>
+          <p>{{selected.title || selected.metadata.title || selected.url}}</p>
+          <label>What should your assistant learn from this video?
+            <textarea rows="5" maxlength="2000" v-model="comment"
+                      placeholder="I liked the topic but prefer shorter, hands-on examples."></textarea>
+          </label>
+          <p>Connected agents can read this even without a rating. Clear the text and save to remove it.</p>
+        </template>
+        <template v-else-if="mode==='tags'">
+          <h2>Add tags</h2>
+          <p>{{selected.title || selected.metadata.title || selected.url}}</p>
+        </template>
         <template v-else>
           <h2>New group</h2>
           <label>Topic name<input v-model.trim="name" maxlength="80" required></label>
         </template>
+        <label v-if="mode==='links' || mode==='tags'">Tags, separated by commas
+          <input v-model="tagText" placeholder="Networking, tutorials" :required="mode==='tags'">
+          <span>Up to 25 tags, 60 characters each. {{mode==='links' ? 'Applies to all links.' : ''}}</span>
+        </label>
         <p role="alert" v-if="error">{{error}}</p>
         <div class="actions">
           <button type="button" @click="$refs.dialog.close()">Cancel</button>
-          <button class="primary" :disabled="saving">{{mode==='links'?'Save links':'Create group'}}</button>
+          <button class="primary" :disabled="saving || (mode==='tags' && !tags.length)">
+            {{ {links:'Save links', topic:'Create group', comment:'Save comment', tags:'Save tags'}[mode] }}
+          </button>
         </div>
       </form>
     </dialog>
