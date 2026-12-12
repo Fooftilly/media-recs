@@ -56,14 +56,29 @@ Vue.createApp({
         (this.filter === 'all' || (i.rating || 'pending') === this.filter) &&
         [i.title, i.reason, i.url, i.user_comment, ...i.tags, i.metadata.title, i.metadata.channel,
           i.metadata.author, i.metadata.description, ...(i.metadata.tags || [])].some(s => s?.toLowerCase().includes(term)))
-      if (this.sort==='Oldest') return result.reverse()
-      if (this.sort==='Newest') return result
+      if (this.sort === 'Oldest' || this.sort === 'Newest') {
+        const direction = this.sort === 'Oldest' ? 1 : -1
+        return result.sort((a, b) => direction * (a.created.localeCompare(b.created) || a.id - b.id))
+      }
       const key = i => this.sort==='Title' ? i.title || i.metadata.title || i.url :
         this.sort==='Channel' ? i.metadata.channel || '' : i.metadata.published || ''
       return result.sort((a,b) => key(a).localeCompare(key(b)) * (this.sort==='Published' ? -1 : 1))
     },
   },
   methods: {
+    saveSettings() {
+      const changes = {}
+      for (const field of ['automatic', 'days', 'retry_hours']) {
+        if (this.settings[field] !== this.info.settings[field]) changes[field] = this.settings[field]
+      }
+      return this.run(async () => {
+        if (Object.keys(changes).length) {
+          await this.api('/settings', 'PATCH', changes)
+          Object.assign(this.info.settings, changes)
+        }
+        this.notice = 'Settings saved'
+      })
+    },
     change(path, method, body) {
       return this.run(async () => {
         await this.api(path, method, body)
@@ -131,7 +146,7 @@ Vue.createApp({
     importFile() {
       const file = this.$refs.upload.files[0]
       const mode = this.importMode
-      if (!file || (mode === 'restore' && !confirm('Replace ALL links, groups and rules from this archive? Export your current library first.'))) return
+      if (!file || (mode === 'restore' && !confirm('Replace ALL links, groups and rules? Manual lookups in the archive will resume even if automatic requests are paused. Export your current library first.'))) return
       this.run(async () => {
         const result = await this.api('/import', 'POST', {
           mode, format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json', text: await file.text(),
@@ -179,8 +194,17 @@ Vue.createApp({
     async load(version) {
       const data = await this.api('/library')
       if (version !== this.generation) return
+      if (data.settings) {
+        data.settings.automatic = Boolean(data.settings.automatic)
+        const previous = this.info.settings
+        if (!this.settings) this.settings = {}
+        for (const field of ['automatic', 'days', 'retry_hours']) {
+          if (!previous || this.settings[field] === previous[field]) {
+            this.settings[field] = data.settings[field]
+          }
+        }
+      }
       this.info = data
-      if (!this.settings && data.settings) this.settings = { ...data.settings, automatic: Boolean(data.settings.automatic) }
       const ids = new Set(data.items.map(i=>i.id))
       this.checked = (this.checked || []).filter(id=>ids.has(id))
       this.groups = data.groups
