@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import getpass
 import hashlib
 import io
@@ -17,6 +18,7 @@ from unittest.mock import Mock, patch
 
 import chatgpt_setup as setup
 import start
+from launch_guard import write_json
 
 ID = "tunnel_" + "a" * 32
 
@@ -230,6 +232,53 @@ class ChatGPTSetupTests(unittest.TestCase):
             start.chatgpt(3, False)
         ui.assert_called_once()
         return attempts, reports
+
+    def test_status_write_failure_does_not_restart_healthy_children(self):
+        children = []
+        spawn = subprocess.Popen
+        published = []
+        clock = Mock()
+        clock.time.return_value = 100
+        clock.monotonic.side_effect = range(100)
+
+        def launch(args, **kwargs):
+            child = spawn([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+            children.append(child)
+            return child
+
+        def publish(path, state):
+            if state["state"] == "Connected":
+                self.assertEqual([child.poll() for child in children], [None, None])
+                if state["last_success"] < 100:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+            write_json(path, state)
+            published.append(json.loads(path.read_text()))
+
+        with (
+            tempfile.TemporaryFile() as lock,
+            patch("start.time", clock),
+            patch("start.subprocess.Popen", launch),
+            patch("chatgpt_setup.configure", return_value=(["test-tunnel"], {})),
+            patch("chatgpt_setup.instructions"),
+            patch(
+                "chatgpt_setup.poll_health",
+                side_effect=[
+                    setup.PollHealth(98),
+                    setup.PollHealth(99),
+                    setup.PollHealth(100),
+                    SystemExit("finished"),
+                ],
+            ),
+            patch("launch_guard.write_json", publish),
+            contextlib.redirect_stderr(io.StringIO()) as warnings,
+            self.assertRaisesRegex(SystemExit, "finished"),
+        ):
+            start.chatgpt(lock.fileno(), False)
+        self.assertEqual(len(children), 2)
+        self.assertEqual([s["state"] for s in published], ["Starting", "Connecting", "Connected"])
+        self.assertEqual(published[-1]["attempts"], 1)
+        self.assertEqual(published[-1]["last_success"], 100)
+        self.assertEqual(warnings.getvalue().count("No space left on device"), 1)
 
     def test_rate_limits_allow_scheduled_retry_and_poll_to_finish(self):
         def timestamp(t):
