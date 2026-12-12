@@ -253,7 +253,9 @@ new links wait until the web server starts. Imports and ratings work offline.
   request may finish. Explicit refreshes, playlist imports and transcript
   requests still contact their sources. The owner server checks the saved setting
   before each thumbnail request to i.ytimg.com, including requests from
-  idle tabs. It does not store the images.
+  idle tabs. It does not store the images. Each owner server allows four
+  concurrent thumbnail downloads. The five-second deadline includes queue
+  time, DNS and the full response. Images are limited to 512 KiB.
 - Open **Metadata → Edit title and metadata** for persistent overrides.
   Remove a correction to resume using the fetched value. Use **Transcript**
   on a video to explicitly request available captions for a language code.
@@ -285,6 +287,15 @@ Set `YT_RECS_DB` to an absolute file path to change storage. Override
 `YT_RECS_OWNER_PORT` (8793), `YT_RECS_MCP_PORT` (8792) and
 `YT_RECS_REMOTE_PORT` (8794) consistently for all commands and clients.
 Port 8791 is reserved. The three ports must be distinct.
+
+On POSIX systems, use a trusted directory you own. Other users may
+traverse it but must have no write access. New databases and SQLite
+backups use mode `0600`. SQLite derives journal, WAL and shared-memory
+permissions from the database. Startup rejects unsafe permissions, foreign
+ownership and symbolic links on the database or these companion files.
+It leaves existing files intact. Stop all clients and servers before
+correcting permissions on trusted files, or choose a new private path.
+On other systems, restrict access through the operating system.
 
 This project is pre-production. Development commits may change the
 schema, API and file formats without backward compatibility. The app

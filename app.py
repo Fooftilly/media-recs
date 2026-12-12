@@ -25,6 +25,7 @@ from agents import build_mcp
 from library import Library
 from manage import diagnostics
 from metadata import worker
+from thumbnails import Thumbnails
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
@@ -72,6 +73,8 @@ def protect(app, key, port, public_ui=False, library=None):
 
 
 def owner_app(db, key):
+    thumbnails = Thumbnails(db)
+
     @asynccontextmanager
     async def lifespan(app):
         stop = Event()
@@ -82,10 +85,11 @@ def owner_app(db, key):
         finally:
             stop.set()
             thread.join()
+            await thumbnails.client.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan)
 
-    owner_routes.routes(app, db)
+    owner_routes.routes(app, db, thumbnails)
     transfer.routes(app, db)
 
     @app.exception_handler(sqlite3.IntegrityError)

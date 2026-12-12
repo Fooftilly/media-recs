@@ -12,6 +12,7 @@ class TransferTests(LibraryCase):
         import manage
 
         path = self.db.path.with_name("different.sqlite3")
+        path.touch(mode=0o600, exist_ok=False)
         db = sqlite3.connect(path)
         with db:
             db.execute("CREATE TABLE items(id INTEGER PRIMARY KEY, url TEXT)")

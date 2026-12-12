@@ -204,39 +204,6 @@ def public_connection(parts):
     return connection
 
 
-class ThumbnailUnavailable(Exception):
-    """A later attempt may succeed."""
-
-
-def thumbnail(library, item_id):
-    # Even an idle tab must check the current setting before a new lookup.
-    with library.connect() as db:
-        row = db.execute(
-            """SELECT youtube_id FROM items WHERE id=? AND kind='video'
-               AND (SELECT automatic FROM settings WHERE id=1)""",
-            (item_id,),
-        ).fetchone()
-    if not row or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0]):
-        return None
-
-    client = http.client.HTTPSConnection("i.ytimg.com", timeout=5)
-    try:
-        client.request("GET", f"/vi/{row[0]}/mqdefault.jpg")
-        response = client.getresponse()
-        if response.status in (408, 429) or response.status >= 500:
-            raise ThumbnailUnavailable
-        if response.status == 200 and response.getheader("Content-Type") == "image/jpeg":
-            limit = 512 * 1024
-            data = response.read(limit + 1)
-            if 0 < len(data) <= limit:
-                return data
-    except (OSError, http.client.HTTPException) as exc:
-        raise ThumbnailUnavailable from exc
-    finally:
-        client.close()
-    return None
-
-
 def page_metadata(url):
     for _ in range(4):
         url, kind = normalize(url)

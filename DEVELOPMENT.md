@@ -26,7 +26,8 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
-| metadata.py | Worker claims, bounded subprocesses, web-page extraction and thumbnail retrieval |
+| metadata.py | Worker claims, bounded subprocesses, web-page extraction |
+| thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
 | transfer.py, manage.py | Portable imports and exports, explicit playlist and caption requests, offline snapshots and diagnostics |
 | web/App.vue, web/components | Application shell, feature panels, item controls and dialogs |
 | web/api.js, web/useRequests.js | Authenticated fetch, stale response checks, cancellation, retry and polling |
@@ -39,6 +40,11 @@ access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
 ## SQLite invariants
+
+`library.prepare_database` creates a private file exclusively before SQLite
+opens it. On POSIX it checks the parent directory and existing database and
+sidecar files. Use SQLite URI mode `rw` for subsequent connections so they
+cannot recreate a missing file with default permissions.
 
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
@@ -78,6 +84,10 @@ archive can resume manual work. Ordinary imports clear that marker.
   requeue changes the item revision. Late results must match both. Shutdown
   signals the worker and joins it. On POSIX a timeout kills the subprocess
   group. Pausing prevents new automatic work and thumbnail requests.
+- Thumbnail downloads use an async HTTP client closed at owner shutdown.
+  Acquire a slot before checking the saved setting and video ID. Close the
+  database connection before HTTP. Keep the queue and stream under one
+  deadline. Return 503 on transient failure and 204 for ineligible images.
 - The UI sends the item edit version for rating, status, comment, details,
   deletion and selected rows. A mismatch rejects the entire edit. Refresh and
   review the new values before resubmitting. Additive tags and memberships

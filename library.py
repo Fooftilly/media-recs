@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -209,11 +210,41 @@ def initialize(db):
     catalog.install(db)
 
 
+def _check_private_file(path: Path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise PermissionError(
+            f"Expected a private regular file owned by the current user: {path}. "
+            "Stop all clients and check ownership and permissions, or set YT_RECS_DB to a new path."
+        )
+
+
+def prepare_database(path: Path):
+    """Create the database privately before SQLite opens it or derives sidecar modes."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix":
+        directory = path.parent.stat()
+        if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+            raise PermissionError(
+                f"Choose a directory you own without group or public write access: {path.parent}"
+            )
+        for suffix in ("-journal", "-wal", "-shm"):
+            try:
+                _check_private_file(Path(str(path) + suffix))
+            except FileNotFoundError:
+                continue
+    try:
+        path.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        if os.name == "posix":
+            _check_private_file(path)
+
+
 class Library:
     def __init__(self, path=DEFAULT_DB):
         self._transaction = ContextVar("library_transaction", default=None)
-        self.path = Path(path)
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.path = Path(path).absolute()
+        prepare_database(self.path)
         with self.connect() as db:
             initialize(db)
 
@@ -235,7 +266,7 @@ class Library:
         if current is not None:
             yield current
             return
-        db = sqlite3.connect(self.path)
+        db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
         db.row_factory = sqlite3.Row
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(

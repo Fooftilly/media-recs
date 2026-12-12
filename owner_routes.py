@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field
 
 import access
 import management
-import metadata
 from browse import Browse, browse, queue
 from catalog import Rule
 from library import Group, tag_name, upsert_rule
@@ -24,6 +23,7 @@ from management import (
     retry,
     settings,
 )
+from thumbnails import ThumbnailUnavailable
 
 Rating = Literal["like", "neutral", "dislike"]
 
@@ -50,12 +50,12 @@ class Feedback(BaseModel):
     rating: Rating | None
 
 
-def routes(app, db):
+def routes(app, db, thumbnails):
     @app.get("/items/{item_id}/thumbnail")
-    def thumbnail(item_id: int):
+    async def thumbnail(item_id: int):
         try:
-            data = metadata.thumbnail(db, item_id)
-        except metadata.ThumbnailUnavailable:
+            data = await thumbnails.get(item_id)
+        except ThumbnailUnavailable:
             return Response(status_code=503)
         return Response(data, media_type="image/jpeg") if data else Response(status_code=204)
 

@@ -7,29 +7,6 @@ from tests.support import PAGE, PICK, VIDEO, LibraryCase
 
 
 class MetadataTests(LibraryCase):
-    @patch("http.client.HTTPSConnection")
-    def test_idle_tab_thumbnail_checks_saved_setting(self, connect):
-        self.call("recommend_videos", videos=[PICK])
-        with self.db.connect() as db:
-            db.execute("UPDATE items SET next_refresh=unixepoch()+3600,metadata_status='ready'")
-        tab = self.owner.get("/library").json()
-        self.assertTrue(tab["settings"]["automatic"])
-        self.assertFalse(tab["due"] or tab["manual"] or tab["active"])
-        path = f"/items/{tab['items'][0]['id']}/thumbnail"
-        self.assertEqual(
-            self.owner.get(path, headers={"Authorization": "Bearer agent"}).status_code, 401
-        )
-        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
-        self.assertEqual(self.owner.get(path).status_code, 204)
-        connect.assert_not_called()
-        self.owner.patch("/settings", json={"automatic": True}).raise_for_status()
-        response = connect.return_value.getresponse.return_value
-        response.status = 200
-        response.getheader.return_value = "image/jpeg"
-        response.read.return_value = b"jpeg"
-        self.assertEqual(self.owner.get(path).content, b"jpeg")
-        connect.return_value.request.assert_called_once_with("GET", "/vi/abcdefghijk/mqdefault.jpg")
-
     def test_metadata_cache_and_retry(self):
         self.call("recommend_videos", videos=[PICK])
         self.owner.patch("/items/1", json={"rating": "neutral"}).raise_for_status()
@@ -288,18 +265,3 @@ class MetadataTests(LibraryCase):
             metadata.worker(self.db, stop)
         self.assertEqual(process.call_count, 2)
         self.assertEqual(stop.wait.call_count, 2)
-
-    @patch("http.client.HTTPSConnection")
-    def test_thumbnail_transient_failure_is_distinct_from_ineligible(self, connect):
-        self.call("recommend_videos", videos=[PICK])
-        response = connect.return_value.getresponse.return_value
-        for status in (429, 503):
-            response.status = status
-            self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 503)
-        response.status = 404
-        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 204)
-        connect.return_value.request.side_effect = TimeoutError
-        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 503)
-        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
-        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 204)
-        self.assertEqual(connect.call_count, 4)
