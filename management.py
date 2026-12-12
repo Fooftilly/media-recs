@@ -1,14 +1,16 @@
 """Owner-only edits. Each bulk request commits all changes together."""
 
+import http.client
 import json
 import re
 from typing import Literal
 
+from fastapi import Response
 from pydantic import BaseModel, Field
 
 import access
-from catalog import Rule, normalize_phrase, rules
-from library import Group, insert_tags, normalize, tag_name
+from catalog import Rule, rules
+from library import Group, insert_tags, tag_name, upsert_rule
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
 
@@ -72,6 +74,33 @@ def dashboard(library):
 
 
 def routes(app, library):
+    @app.get("/items/{item_id}/thumbnail")
+    def thumbnail(item_id: int):
+        # Even an idle tab must check the current setting before a new lookup.
+        with library.connect() as db:
+            row = db.execute(
+                """SELECT youtube_id FROM items WHERE id=? AND kind='video'
+                   AND (SELECT automatic FROM settings WHERE id=1)""",
+                (item_id,),
+            ).fetchone()
+        if not row or not re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0]):
+            return Response(status_code=204)
+
+        client = http.client.HTTPSConnection("i.ytimg.com", timeout=5)
+        try:
+            client.request("GET", f"/vi/{row[0]}/mqdefault.jpg")
+            response = client.getresponse()
+            if response.status == 200 and response.getheader("Content-Type") == "image/jpeg":
+                limit = 512 * 1024
+                data = response.read(limit + 1)
+                if 0 < len(data) <= limit:
+                    return Response(data, media_type="image/jpeg")
+        except (OSError, http.client.HTTPException):
+            return Response(status_code=502)
+        finally:
+            client.close()
+        return Response(status_code=204)
+
     @app.post("/bulk")
     def bulk(body: Bulk):
         with library.connect() as db:
@@ -145,24 +174,8 @@ def routes(app, library):
 
     @app.post("/rules")
     def save_rule(body: Rule):
-        value = normalize_phrase(body.value) if body.kind == "topic" else body.value
-        if body.kind != "channel" and body.preference != "exclude":
-            raise ValueError("Only channels support prefer and avoid.")
-        if body.kind == "video" and not re.fullmatch(r"[a-zA-Z0-9_-]{11}", value):
-            value, kind = normalize(value)
-            if kind != "video":
-                raise ValueError("Enter a video link or ID.")
         with library.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if body.kind != "video":
-                db.execute(
-                    "DELETE FROM rules WHERE kind=? AND value=? COLLATE NOCASE", (body.kind, value)
-                )
-            db.execute(
-                """INSERT INTO rules(kind,value,preference) VALUES(?,?,?)
-                ON CONFLICT DO UPDATE SET preference=excluded.preference""",
-                (body.kind, value, body.preference),
-            )
+            upsert_rule(db, body)
 
     @app.delete("/rules/{rule_id}")
     def remove_rule(rule_id: int):
