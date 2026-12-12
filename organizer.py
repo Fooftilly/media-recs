@@ -244,8 +244,9 @@ def undo(db, key):
                     ).fetchone()
                     if current and dict(current) == record:
                         continue
-                if table == "items":
+                if table in ("items", "playback"):
                     record["revision"] += 1
+                if table == "items":
                     record["edit_version"] += 1
                 if (
                     table == "watch_later"

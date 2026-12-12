@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      2.1.3
+// @version      2.1.4
 // @description  Save, rate and organize YouTube videos in your local yt-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -130,6 +130,7 @@
       rated.clear()
       GM_setValue('browserKey', key)
       activeKey = key
+      queueMicrotask(cards)
       // An unpaired panel can finish the action that prompted first setup.
       if (current && !portOf(current.key)) current.key = key
     }
@@ -216,6 +217,7 @@
     if (activeKey !== key || (current && current.key !== key)) {
       activeKey = key
       rated.clear()
+      cards()
       current?.host.remove()
       render()
     }
@@ -261,10 +263,10 @@
       if (name === 'restart') {
         // A new, deliberate restart may supersede another tab. Bind the
         // confirmation to the revision observed before the user agrees.
-        const { revision } = await action(key, id, 'resume')
+        const { item_id, revision } = await action(key, id, 'resume')
         if (!active() || keyNow() !== key || !player(id)) return
         if (!confirm('Clear the saved position and play from the start?')) return
-        values = { seconds: 0, revision }
+        values = { seconds: 0, item_id, revision }
       }
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
       if (id !== currentVideoId() || key !== keyNow() || !active()) return
@@ -282,6 +284,7 @@
         if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw 502
         if (name === 'resume' && (!Number.isSafeInteger(result.seconds) || result.seconds < 0))
           throw 502
+        session.itemId = result.item_id
         session.revision = result.revision
         if (name === 'restart') video.currentTime = 0
         else if (result.seconds > 0) video.currentTime = result.seconds
@@ -347,25 +350,28 @@
           current.button.textContent = notice(status)
       }
     }
-    const update = (async () => {
-      if (previous) await previous
-      if (!ended && progress && !session.resolved) {
-        if (session.pendingResume) return
+    async function track() {
+      if (session.pendingResume || key !== keyNow() || !enabled('progress')) return
+      if (!session.resolved) {
         try {
-          const { seconds: saved, revision } = await action(key, id, 'resume')
+          const { seconds: saved, revision, item_id } = await action(key, id, 'resume')
           if (
-            current?.playback !== session ||
+            (!ended && current?.playback !== session) ||
             session.resolved ||
             key !== keyNow() ||
             !enabled('progress')
           )
             return
-          if (saved > 0) {
+          // An end before our first poll may only initialize an empty record.
+          // Never re-read and retry a stale completion against a newer revision.
+          if (saved > 0 || (ended && revision !== 0)) {
             session.pendingResume = true
-            current.button.textContent = 'Saved · Choose Resume or Restart in menu'
+            if (current?.playback === session)
+              current.button.textContent = 'Saved · Choose Resume or Restart in menu'
             return
           }
           if (saved !== 0) return
+          session.itemId = item_id
           session.revision = revision
           session.resolved = true
         } catch (status) {
@@ -374,10 +380,12 @@
           return
         }
       }
-      // Before the first poll, only an empty playback record may be reset.
-      // Never re-read and retry an old completion after a conflict.
-      if (progress && !session.pendingResume && (ended || seconds !== session.position))
-        await report('progress', { seconds, revision: session.revision ?? 0 })
+      if (ended || seconds !== session.position)
+        await report('progress', { seconds, item_id: session.itemId, revision: session.revision })
+    }
+    const update = (async () => {
+      if (previous) await previous
+      if (progress) await track()
       if (watched) await report('watched')
     })()
     session.updating = update
@@ -396,8 +404,11 @@
       return null
     }
   }
+  // Keep pairing state off the page and discard it with each removed card.
+  const cardKeys = new WeakMap()
   function cards() {
     if (!/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) return
+    const pairing = keyNow()
     const selector =
       'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
     for (const card of document.querySelectorAll(selector)) {
@@ -408,11 +419,12 @@
         )
       const id = resultId(anchor())
       const old = card.querySelector(':scope > .yt-recs-card')
-      if (old && old.dataset.id === id) continue
+      if (old && old.dataset.id === id && cardKeys.get(old) === pairing) continue
       old?.remove()
       if (!id) continue
       const button = document.createElement('button')
       let rejected
+      cardKeys.set(button, pairing)
       button.className = 'yt-recs-card'
       button.type = 'button'
       button.dataset.id = id
@@ -427,18 +439,21 @@
         const stored = keyNow()
         const key = stored === rejected || !portOf(stored) ? connect() : stored
         if (!key || resultId(anchor()) !== id) return
+        cardKeys.set(button, key)
+        const active = () => key === keyNow() && button.isConnected && resultId(anchor()) === id
         rejected = undefined
         button.disabled = true
         try {
           const title = card.querySelector('#video-title,#video-title-link,h3')?.textContent || ''
-          button.textContent = message(
-            await save(key, id, Array.from(title.trim()).slice(0, 250).join('')),
-          )
+          const added = await save(key, id, Array.from(title.trim()).slice(0, 250).join(''))
+          if (active()) button.textContent = message(added)
         } catch (status) {
+          if (!active()) return
           if (status === 401) rejected = key
           button.textContent = notice(status) + ' · Retry'
         } finally {
           button.disabled = false
+          if (key !== keyNow()) cards()
         }
       })
       card.append(button)
@@ -799,11 +814,14 @@
           rated.delete(id)
           if (result.saved) button.textContent = '✓ Already saved'
           host.hidden = false
+          // The bar was hidden during setup. Position it before the first visible frame.
+          state.layout()
         })
         .catch((status) => {
           if (!valid()) return
           host.hidden = rated.has(id)
           if (status === 403) button.textContent = notice(status)
+          state.layout()
         })
     }
     let reconnect = false

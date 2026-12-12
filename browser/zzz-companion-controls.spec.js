@@ -116,9 +116,9 @@ for (const redraw of [null, 'Show video controls', 'Mark completed videos watche
       let release
       const held = new Promise((resolve) => (release = resolve))
       await fixture(page, request, 'watch?v=' + first, { progress: true }, async ({ body }) => {
-        if (body.action === 'resume') return { seconds: 0, revision: 0 }
+        if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
         if (body.seconds === 930) await held
-        return { ok: true, revision: body.revision + 1 }
+        return { ok: true, item_id: 1, revision: body.revision + 1 }
       })
       await pause(page, 930)
       await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
@@ -261,9 +261,9 @@ for (const seconds of [50, 0]) {
         'watch?v=' + first,
         { progress: true, watched: true },
         async ({ body }) => {
-          if (body.action === 'resume') return { seconds: 0, revision: 0 }
+          if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
           if (body.seconds === seconds) await held
-          return { ok: true, revision: body.revision + 1 }
+          return { ok: true, item_id: 1, revision: body.revision + 1 }
         },
       )
       if (seconds) {
@@ -340,27 +340,29 @@ for (const change of ['unpair', 'opt out']) {
       request,
       'watch?v=' + first,
       { progress: true, watched: true },
-      async () => {
+      async ({ body }) => {
+        if (body.action === 'resume') return { seconds: 0, revision: 0, item_id: 1 }
         await held
-        return { ok: true }
+        return { ok: true, item_id: 1, revision: 1 }
       },
     )
     await page.evaluate(() => {
       const send = window.GM_xmlhttpRequest
       window.GM_xmlhttpRequest = async (options) => {
         await send(options)
-        setTimeout(() => (window.finished = true), 0)
+        if (JSON.parse(options.data).action === 'progress')
+          setTimeout(() => (window.finished = true), 0)
       }
     })
     await finish(page)
-    await expect.poll(() => sent(page)).toEqual(['progress'])
+    await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
     await page.evaluate((change) => {
       if (change === 'unpair') window.store.browserKey = ''
       else window.store.watched = false
     }, change)
     release()
     await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
-    expect(await sent(page)).toEqual(['progress'])
+    expect(await sent(page)).toEqual(['resume', 'progress'])
   })
 }
 
@@ -457,7 +459,9 @@ test('two tabs reject delayed completion and restart, then resume from a cleared
   await finish(page)
   await expect.poll(() => page.evaluate(() => window.delayed.length)).toBe(2)
   await pause(other, 975)
-  await expect.poll(read).toEqual({ seconds: 975, revision: baseline.revision + 1 })
+  await expect
+    .poll(read)
+    .toEqual({ seconds: 975, item_id: baseline.item_id, revision: baseline.revision + 1 })
   for (const reset of await page.evaluate(() => window.delayed)) {
     expect(reset.revision).toBe(baseline.revision)
     expect((await post(reset)).status()).toBe(409)
@@ -478,3 +482,33 @@ test('two tabs reject delayed completion and restart, then resume from a cleared
   await pause(page, 55)
   await expect.poll(async () => (await read()).seconds).toBe(55)
 })
+
+for (const delayed of [false, true]) {
+  test(
+    'switching libraries resets ' + (delayed ? 'pending' : 'saved') + ' result cards',
+    async ({ page, request }) => {
+      let release
+      const held = new Promise((resolve) => (release = resolve))
+      await fixture(page, request, 'results?search_query=linux', {}, async ({ headers }) => {
+        if (delayed && headers.Authorization === 'Bearer ' + original) await held
+        return { inserted: true }
+      })
+      const button = page.locator('.yt-recs-card')
+      const label = await button.innerText()
+      await button.click()
+      if (delayed) await expect(button).toBeDisabled()
+      else await expect(button).toContainText('✓ Saved')
+      await page.evaluate((key) => (window.store.browserKey = key), replacement)
+      release()
+      await expect(button).toHaveText(label)
+      await expect(button).toBeEnabled()
+      await button.click()
+      await expect(button).toContainText('✓ Saved')
+      expect(await page.evaluate(() => window.sent.map((r) => r.key))).toEqual([
+        'Bearer ' + original,
+        'Bearer ' + replacement,
+      ])
+      expect(await sent(page)).toEqual(['save', 'save'])
+    },
+  )
+}

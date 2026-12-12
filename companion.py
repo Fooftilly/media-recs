@@ -61,6 +61,7 @@ class Assign(Target):
 class Progress(Target):
     action: Literal["progress"]
     seconds: int = Field(ge=0, le=31536000, strict=True)
+    item_id: int = Field(gt=0, strict=True)
     revision: int | None = Field(default=None, ge=0, strict=True)
 
 
@@ -87,16 +88,19 @@ def apply(db, body):
         ).fetchone()
         seconds, revision = position or (0, 0)
         if body.action == "resume":
-            return {"seconds": seconds, "revision": revision}
+            # Record even a zero baseline so recycle undo can advance every
+            # revision already handed out for this item.
+            if position is None:
+                db.execute("INSERT INTO playback VALUES(?,0,0)", (item,))
+            return {"item_id": item, "seconds": seconds, "revision": revision}
         # A delayed reset can overwrite newer progress just like a delayed seek.
-        if body.revision != revision:
+        if body.item_id != item or position is None or body.revision != revision:
             raise HTTPException(409, "Playback changed. Resume or restart this video.")
         db.execute(
-            """INSERT INTO playback(item_id,seconds,revision) VALUES(?,?,?)
-               ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds,revision=excluded.revision""",
-            (item, body.seconds, revision + 1),
+            "UPDATE playback SET seconds=?,revision=revision+1 WHERE item_id=?",
+            (body.seconds, item),
         )
-        return {"ok": True, "revision": revision + 1}
+        return {"ok": True, "item_id": item, "revision": revision + 1}
     if isinstance(body, (Rate, SaveRating)):
         with record_edit(db, "rate", [item]):
             db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))

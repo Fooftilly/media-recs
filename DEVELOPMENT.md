@@ -55,7 +55,11 @@ Bind drafts to the panel's library. Finish validated playback events for the
 original video after navigation. Recheck pairing and opt-ins before each
 write. Wait for automatic writes before restart. Store a per-item revision in
 playback and return it on resume and every successful write. Every
-position, including zero, must match the current revision inside the write transaction.
+position, including zero, must match the autoincrement item ID and current
+revision inside the write transaction. Resume registers an initial zero
+position if absent. Recycle undo advances the restored playback revision.
+Portable replacement allocates new item IDs. Bind result card labels to the
+current pairing without exposing the key in the document.
 Restart and completion write zero and advance the revision even if no position
 was saved. Confirm restart against a fresh read. Automatic completion uses
 the session revision and must never retry a stale write. Resume at zero
