@@ -73,8 +73,11 @@ Launcher tests use local Git repositories and need no GitHub access.
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
 Give the tunnel client 60 seconds without a healthy check. Extend that window
 for a scheduled retry or active poll through its deadline plus five seconds.
-Use the client's observation time for idle and backpressured states. A
-frozen health response must never advance the watchdog. Display the actual
+Use the client's observation time for idle and backpressured states.
+If the client omits it, use the last successful poll with zero failures.
+Keep the first monotonic deadline for each unchanged observation, even
+across missed probes and clock adjustments. A frozen health response
+must never advance the watchdog. Display the actual
 last successful poll time.
 Restart exited or stalled tunnels with capped backoff and keep the UI running.
 Stop the tunnel first. Signal the owner
@@ -123,6 +126,9 @@ schema, SQLite integrity and foreign keys in a consistent private snapshot.
 Checkouts that share a library lock its backup directory from snapshot
 creation through verification, publication and pruning. Keep this lock
 separate from the checkout lock and from the preferences directory lock.
+Reserve `.yt-recs-stage.sqlite3` and its SQLite sidecars in the private
+backup directory. Clean them under that lock on exit and before each copy
+so an interrupted backup cannot accumulate files or dirty the checkout.
 Initialize the history index on new and existing current-format libraries.
 Keep the schema check read-only.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite

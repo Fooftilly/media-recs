@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sqlite3
 import stat
 import tempfile
 import time
 from collections import deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -176,13 +177,30 @@ def before_update(path, keep, incoming):
         )
 
 
+@contextmanager
+def _snapshot_stage(folder):
+    # The caller holds this library's backup lock. Only these reserved
+    # SQLite names can belong to a writer killed before it could clean up.
+    stage = folder / ".yt-recs-stage.sqlite3"
+
+    def discard():
+        for suffix in ("-journal", "-wal", "-shm", ""):
+            with suppress(FileNotFoundError):
+                os.unlink(str(stage) + suffix)
+
+    discard()
+    try:
+        stage.touch(mode=0o600, exist_ok=False)
+        yield stage
+    finally:
+        discard()
+
+
 def _snapshot_and_prune(path, folder, keep):
     from library import check_schema
 
     target = folder / f"update-{time.time_ns()}.sqlite3"
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        stage = Path(tmp) / "backup"
-        stage.touch(mode=0o600)
+    with _snapshot_stage(folder) as stage:
         with (
             closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as src,
             closing(sqlite3.connect(stage)) as copy,
@@ -226,6 +244,12 @@ def status():
 if __name__ == "__main__":
     import sys
 
+    def cancel(signum, _frame):
+        # Unwind SQLite connections and the staging context on launcher shutdown.
+        signal.signal(signum, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, cancel)
     try:
         before_update(selected_database().path, int(sys.argv[1]), sys.argv[2])
     except (OSError, ValueError, sqlite3.Error) as error:

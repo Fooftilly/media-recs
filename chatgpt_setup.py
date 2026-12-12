@@ -171,11 +171,30 @@ class Rejected(SystemExit):
 @dataclass(frozen=True)
 class PollHealth:
     last_success: float | None = None
-    poll_until: float = 0
+    activity: tuple[str, float, float] | None = None
 
     @property
     def connected(self):
         return self.last_success is not None
+
+
+class PollWatchdog:
+    """Convert a client event to a monotonic deadline once per tunnel process."""
+
+    def __init__(self):
+        self.activity = None
+        self.restart_at = self.active_until = time.monotonic() + 60
+
+    def update(self, health):
+        now = time.monotonic()
+        # Keep the previous event across missing probes. A clock adjustment
+        # must not buy more time for the same frozen response.
+        if health.activity is not None and health.activity != self.activity:
+            self.activity = health.activity
+            _, stamp, window = self.activity
+            self.active_until = now + (stamp + window - time.time())
+            self.restart_at = max(self.restart_at, self.active_until)
+        return health.connected and now < self.active_until
 
 
 def timestamp(value):
@@ -192,8 +211,18 @@ def observation(status, details):
     # Only client activity advances the watchdog. The HTTP response's
     # snapshot time changes even if the polling loop has stopped.
     state = status.get("state")
+    now = time.time()
+    success = timestamp(details.get("last_success"))
+    if (
+        state == "backoff"
+        or details.get("consecutive_failures") != 0
+        or (success is not None and success > now)
+    ):
+        success = None
     if state in ("idle", "backpressured"):
-        stamp = timestamp(status.get("observed_at"))
+        # observed_at is optional. Only a successful client poll can stand
+        # in for it, never the time the HTTP response was received.
+        stamp = timestamp(status["observed_at"]) if "observed_at" in status else success
         window = 60
     elif state in ("backoff", "polling"):
         stamp = timestamp(details.get("next_retry" if state == "backoff" else "last_attempt"))
@@ -205,20 +234,9 @@ def observation(status, details):
     else:
         return PollHealth()
 
-    now = time.time()
-    if stamp is None or stamp > now + (60 if state == "backoff" else 0):
+    if stamp is None or stamp > now + (60 if state == "backoff" else 0) or stamp + window <= now:
         return PollHealth()
-    remaining = stamp + window - now
-    if remaining <= 0:
-        return PollHealth()
-    success = timestamp(details.get("last_success"))
-    if (
-        state == "backoff"
-        or details.get("consecutive_failures") != 0
-        or (success is not None and success > now)
-    ):
-        success = None
-    return PollHealth(success, time.monotonic() + remaining)
+    return PollHealth(success, (state, stamp, window))
 
 
 def poll_health(url_file):

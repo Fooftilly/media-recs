@@ -252,16 +252,14 @@ def chatgpt(lock, prepare):
                     with process(
                         lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
                     ) as tunnel:
-                        restart_at = time.monotonic() + 60
+                        watchdog = chatgpt_setup.PollWatchdog()
                         while tunnel.poll() is None:
                             try:
                                 health = chatgpt_setup.poll_health(url)
                             except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
-                            # Repeated or missing observations cannot renew this deadline.
-                            restart_at = max(restart_at, health.poll_until)
-                            if health.connected:
+                            if watchdog.update(health):
                                 if not announced:
                                     chatgpt_setup.instructions()
                                     announced = True
@@ -269,7 +267,7 @@ def chatgpt(lock, prepare):
                                 report("Connected")
                                 delay = 1
                             else:
-                                if time.monotonic() >= restart_at:
+                                if time.monotonic() >= watchdog.restart_at:
                                     report(
                                         "Retrying", "OpenAI polling stalled. Restarting the tunnel."
                                     )
