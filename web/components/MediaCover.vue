@@ -1,9 +1,14 @@
 <script setup>
-import { FileText, Play } from '@lucide/vue'
+import { FileText, Play, Check } from '@lucide/vue'
 import { useLibrary } from '../useLibrary'
 import { thumbnail as vThumbnail } from '../thumbnail'
 const ui = useLibrary()
-defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ item: { type: Object, required: true } })
+function selectOrOpen(event) {
+  if (!ui.checked.length) return
+  event.preventDefault()
+  ui.toggle(props.item, !ui.checked.includes(props.item.id))
+}
 function duration(seconds) {
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
@@ -18,7 +23,9 @@ function domain(url) {
   <div class="cover" :style="{ '--hue': [214, 163, 259, 16, 193, 327][item.id % 6] }">
     <a
       class="preview"
-      :href="item.url"
+      @click="selectOrOpen"
+      :href="ui.checked.length ? undefined : item.url"
+      :aria-hidden="ui.checked.length ? 'true' : undefined"
       target="_blank"
       rel="noopener noreferrer"
       tabindex="-1"
@@ -41,13 +48,14 @@ function domain(url) {
         duration(item.metadata.duration_seconds)
       }}</span>
     </a>
-    <label class="choose">
+    <label class="choose" :title="ui.checked.includes(item.id) ? 'Deselect' : 'Select'">
       <input
         type="checkbox"
         :checked="ui.checked.includes(item.id)"
         @change="ui.toggle(item, $event.target.checked)"
         :aria-label="'Select item ' + item.id"
       />
+      <span><Check /></span>
     </label>
   </div>
 </template>

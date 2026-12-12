@@ -44,7 +44,12 @@ export function useEditor(ui, dialog) {
     if (mode === 'rename') form.name = item.name
     form.rating = 'like'
     form.target = ui.group
-    nextTick(() => dialog.value.showModal())
+    nextTick(() => {
+      if (!dialog.value) return
+      dialog.value.showModal()
+      dialog.value.scrollTop = 0
+      dialog.value.querySelector('input,textarea')?.focus({ preventScroll: true })
+    })
   }
   async function submit() {
     if (form.saving || ui.writing) {
@@ -62,6 +67,7 @@ export function useEditor(ui, dialog) {
           corrections,
           edit_version: form.selected.edit_version,
         })
+        ui.notice = 'Details saved'
       } else if (form.mode === 'transcript') {
         await ui.api(
           '/items/' +

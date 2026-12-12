@@ -123,6 +123,8 @@ def video_metadata(video_id):
         "description": (info.get("description") or "")[:5000],
         "channel": info.get("channel") or info.get("uploader"),
         "channel_id": info.get("channel_id"),
+        "author": info.get("uploader"),
+        "uploader_id": info.get("uploader_id"),
         "published": date,
         "duration_seconds": info.get("duration"),
         "thumbnail": info.get("thumbnail"),
@@ -130,7 +132,12 @@ def video_metadata(video_id):
         "tags": (info.get("tags") or [])[:80],
         "language": info.get("language"),
         "view_count": info.get("view_count"),
-        "availability": info.get("availability") or "available",
+        "like_count": info.get("like_count"),
+        "comment_count": info.get("comment_count"),
+        "channel_follower_count": info.get("channel_follower_count"),
+        "availability": info.get("availability"),
+        "license": info.get("license"),
+        "live_status": info.get("live_status"),
     }
 
 

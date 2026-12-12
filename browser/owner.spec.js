@@ -309,3 +309,92 @@ test('video cards keep ratings, status and layout independent on desktop and mob
   )
   await expect(like).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('thumbnail selection keeps the grid still and Escape respects the editor', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const result = await request.post('/items', {
+    headers,
+    data: {
+      urls: ['https://example.org/pick/one', 'https://example.org/pick/two'],
+      rating: 'like',
+    },
+  })
+  expect(result.ok()).toBe(true)
+  await login(page)
+  await page.getByLabel('Search', { exact: true }).fill('example.org/pick/')
+  const items = page.locator('article')
+  await expect(items).toHaveCount(2)
+  const first = items.first()
+  const box = await first.boundingBox()
+  await first.getByRole('checkbox').check()
+  await expect(page.getByText('1 selected', { exact: true })).toBeVisible()
+  expect((await first.boundingBox()).y).toBe(box.y)
+  await expect(page.getByLabel('Select page')).toHaveJSProperty('indeterminate', true)
+  await expect(page.getByText('Apply to 1', { exact: true })).toBeDisabled()
+  await items.last().locator('.preview').click()
+  await expect(page.getByLabel('Select page')).toBeChecked()
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+  await page.getByLabel('Minimize actions').click()
+  await expect(page.getByLabel('Bulk rating')).toBeHidden()
+  await first.getByRole('button', { name: 'Edit details' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('Bulk action')).toHaveCount(0)
+  await expect(first.locator('a.preview')).toHaveAttribute('href', /example.org\/pick\//)
+})
+
+test('the mobile editor shows cached metadata and sends only owner changes', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const result = await request.post('/items', {
+    headers,
+    data: { urls: ['https://youtu.be/h9lTjGe7n01'], rating: 'neutral' },
+  })
+  expect(result.ok()).toBe(true)
+  const [{ id }] = await result.json()
+  // Supply a completed lookup without contacting YouTube on CI.
+  await page.route('**/library?*', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const row = data.items.find((i) => i.id === id)
+    if (row)
+      Object.assign(row, {
+        metadata_status: 'ready',
+        metadata: {
+          title: 'Inside the mill',
+          channel: 'Foundry',
+          description: 'Steel production',
+          duration_seconds: 91,
+          comment_count: 0,
+        },
+      })
+    await route.fulfill({ response, json: data })
+  })
+  await page.setViewportSize({ width: 360, height: 740 })
+  await login(page)
+  const item = page.locator('article').filter({ hasText: 'Inside the mill' })
+  await item.getByRole('button', { name: 'Edit details' }).click()
+  const editor = page.getByRole('dialog')
+  await expect(editor.getByLabel('Video title', { exact: true })).toHaveValue('Inside the mill')
+  await expect(editor.getByLabel('Duration (seconds)')).toHaveValue('91')
+  await expect(editor.getByLabel('Description')).toHaveValue('Steel production')
+  await editor.getByLabel('Channel', { exact: true }).fill('New channel')
+  await editor.getByLabel('Reset Channel to source').click()
+  await expect(editor.getByLabel('Channel', { exact: true })).toHaveValue('Foundry')
+  await editor.getByLabel('Description').fill('My correction')
+  await expect(editor.getByText('Save details')).toBeInViewport()
+  expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const save = page.waitForRequest('**/items/' + id + '/details')
+  await editor.getByText('Save details').click()
+  expect((await save).postDataJSON().corrections).toEqual({ description: 'My correction' })
+  await expect(page.getByText('Details saved')).toBeVisible()
+  const row = (await (await request.get('/page?query=h9lTjGe7n01', { headers })).json()).items[0]
+  expect(row.corrections).toEqual({ description: 'My correction' })
+})

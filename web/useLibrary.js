@@ -67,7 +67,18 @@ export function createLibrary() {
     pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.size))),
     show: null,
   })
-  let channel, debounce
+  let channel, debounce, noticeTimer
+  watch(
+    () => [ui.notice, ui.writing],
+    ([text, writing]) => {
+      clearTimeout(noticeTimer)
+      if (text && !writing)
+        noticeTimer = setTimeout(() => {
+          ui.notice = ''
+        }, 5000)
+    },
+    { flush: 'sync' },
+  )
   const { run, stop, cancel, sync, expire } = useRequests(
     ui,
     (...args) => ui.api(...args),
@@ -142,6 +153,7 @@ export function createLibrary() {
   onBeforeUnmount(() => {
     stop()
     clearTimeout(debounce)
+    clearTimeout(noticeTimer)
     channel?.close()
   })
   return ui

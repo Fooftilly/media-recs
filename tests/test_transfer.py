@@ -69,6 +69,26 @@ class TransferTests(LibraryCase):
         )
         self.assertEqual(len(self.db.items()), 2)
 
+    def test_publisher_stats_round_trip_separately_from_owner_feedback(self):
+        self.owner.post("/items", json={"urls": [VIDEO], "rating": "dislike"}).raise_for_status()
+        stats = {
+            "like_count": 300,
+            "comment_count": 0,
+            "channel_follower_count": 100,
+            "license": "Creative Commons",
+            "uploader_id": "@studio",
+        }
+        with patch("metadata.fetch", return_value=stats):
+            self.assertTrue(metadata.process_one(self.db))
+        for fmt in ("json", "csv"):
+            data = self.owner.get("/export/" + fmt).text
+            self.owner.post(
+                "/import", json={"mode": "restore", "format": fmt, "text": data}
+            ).raise_for_status()
+            (row,) = self.db.items()
+            self.assertEqual(row["metadata"], stats)
+            self.assertEqual(row["rating"], "dislike")
+
     def test_takeout_playlist_and_transcript(self):
         self.owner.post(
             "/import",

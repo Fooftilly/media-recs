@@ -432,6 +432,7 @@ class Library:
         item_id=None,
         full=True,
         ids=None,
+        include_defaults=False,
     ):
         filters = filters or catalog.Filters()
         group_id = group_id if group_id is not None else filters.group_id
@@ -509,6 +510,9 @@ class Library:
                     meta["channel"] = meta.get("channel") or row["channel_hint"]
                 if row["channel_id_hint"]:
                     meta["channel_id"] = meta.get("channel_id") or row["channel_id_hint"]
+                # Only corrected fields need a second value for the owner's reset button.
+                if include_defaults and row["corrections"]:
+                    row["defaults"] = {key: meta.get(key) for key in row["corrections"]}
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")

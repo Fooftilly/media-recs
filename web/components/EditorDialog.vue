@@ -1,4 +1,6 @@
 <script setup>
+import MetadataEditor from './MetadataEditor.vue'
+import { X } from '@lucide/vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary, ratings } from '../useLibrary'
 import { computed, ref, toRefs } from 'vue'
@@ -6,16 +8,6 @@ import { useEditor } from '../useEditor'
 const ui = useLibrary()
 const { error } = toRefs(ui)
 const dialog = ref(null)
-const correctionFields = [
-  'title',
-  'channel',
-  'channel_id',
-  'author',
-  'description',
-  'published',
-  'language',
-  'duration_seconds',
-]
 const {
   mode,
   selected,
@@ -36,35 +28,31 @@ const {
   show,
 } = useEditor(ui, dialog)
 const groups = computed(() => ui.info.groups)
+// Refresh the source values without adopting another tab's owner edits or version.
+const currentItem = computed(
+  () =>
+    ui.info.items?.find(
+      (row) => row.id === selected.value.id && row.edit_version === selected.value.edit_version,
+    ) ?? selected.value,
+)
 defineExpose({ show })
 </script>
 <template>
   <dialog
     ref="dialog"
+    :class="{ details: mode === 'edit' }"
     aria-labelledby="editor-heading"
     @cancel="saving && $event.preventDefault()"
     @close="error = ''"
   >
     <form @submit.prevent="submit">
       <fieldset :disabled="saving">
+        <button type="button" class="icon close" aria-label="Close dialog" @click="dialog.close()">
+          <X />
+        </button>
         <template v-if="mode === 'edit'">
           <h2 id="editor-heading">Edit details</h2>
-          <label>Library title<input v-model="title" maxlength="250" /></label>
-          <p>Corrections override fetched values. Clear a field to use the source again.</p>
-          <label v-for="field in correctionFields" :key="field"
-            >{{ field }}
-            <textarea
-              v-if="field === 'description'"
-              v-model="fixes[field]"
-              maxlength="5000"
-            ></textarea>
-            <input
-              v-else
-              v-model="fixes[field]"
-              :type="field === 'duration_seconds' ? 'number' : 'text'"
-              min="0"
-            />
-          </label>
+          <MetadataEditor :item="currentItem" v-model:title="title" v-model:fixes="fixes" />
         </template>
         <template v-else-if="mode === 'transcript'">
           <h2 id="editor-heading">Saved transcript</h2>

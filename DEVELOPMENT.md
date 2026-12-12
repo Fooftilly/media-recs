@@ -75,6 +75,11 @@ stable release, introduce explicit schema versions and tested migrations.
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
 Fetched JSON and owner corrections stay separate. Corrections take precedence.
+Owner pages include `defaults` only for keys with corrections, so the editor
+can reset them without an extra lookup. Keep this out of MCP samples and
+archives. When extending the yt-dlp projection, check the archive field
+types, owner display and compact MCP output. Only explicit input belongs in
+the correction payload. The original edit version stays with the open form.
 A failed fetch preserves the last good metadata. A transcript is fetched only
 on explicit request. Queue times are epoch seconds. Zero means initially due
 and -1 is a manual request that can run during a pause. Restoring a portable

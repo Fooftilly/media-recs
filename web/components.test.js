@@ -452,3 +452,81 @@ test('bulk status and group buttons require a valid choice and clear it when the
   await nextTick()
   expect(disabled()).toBe(true)
 })
+
+test('refreshes fill untouched fields and never promote publisher metadata to owner overrides', async () => {
+  const item = {
+    id: 4,
+    youtube_id: 'abcdefghijk',
+    edit_version: 3,
+    title: '',
+    metadata: {
+      title: 'On steel',
+      channel: 'Local',
+      description: 'First',
+      duration_seconds: 0,
+      view_count: 999,
+    },
+    corrections: { channel: 'Local' },
+    defaults: { channel: 'Publisher' },
+  }
+  const ui = reactive({ info: { items: [item] }, api: vi.fn(), run: (fn) => fn() })
+  const wrapper = render(EditorDialog, ui)
+  const dialog = wrapper.get('dialog').element
+  dialog.showModal = vi.fn()
+  dialog.close = vi.fn()
+  wrapper.vm.show('edit', item)
+  await nextTick()
+  const field = (name) => wrapper.get('#meta-' + name)
+  expect(field('title').element.value).toBe('On steel')
+  expect(field('duration_seconds').element.value).toBe('0')
+  expect(field('channel').element.value).toBe('Local')
+  await wrapper.get('[aria-label="Reset Channel to source"]').trigger('click')
+  expect(field('channel').element.value).toBe('Publisher')
+  await field('description').setValue('My draft')
+  await field('duration_seconds').setValue('27')
+  ui.info.items = [
+    { ...item, metadata: { ...item.metadata, title: 'New title', description: 'Updated' } },
+  ]
+  await nextTick()
+  expect(field('title').element.value).toBe('New title')
+  expect(field('description').element.value).toBe('My draft')
+  ui.info.items = [{ ...item, edit_version: 4 }]
+  await wrapper.get('form').trigger('submit')
+  expect(ui.api).toHaveBeenCalledWith('/items/4/details', 'PUT', {
+    edit_version: 3,
+    title: '',
+    corrections: { description: 'My draft', duration_seconds: 27 },
+  })
+})
+
+test('a partial page selection keeps original edit versions and requires an explicit bulk rating', async () => {
+  const ui = reactive({
+    info: {
+      total: 2,
+      items: [
+        { id: 1, edit_version: 8 },
+        { id: 2, edit_version: 1 },
+      ],
+    },
+    checked: [1, 9],
+    versions: { 1: 4, 9: 7 },
+    sort: 'Newest',
+    pageReady: true,
+    toggle: vi.fn(),
+    run: vi.fn(),
+    clearSelection: vi.fn(),
+  })
+  const wrapper = render(BulkControls, ui)
+  const select = wrapper.get('input[type=checkbox]')
+  expect(select.element.indeterminate).toBe(true)
+  expect(wrapper.text()).toContain('1 off page')
+  await select.setValue(true)
+  expect(ui.toggle).toHaveBeenCalledTimes(1)
+  expect(ui.toggle).toHaveBeenCalledWith(ui.info.items[1], true)
+  expect(wrapper.get('form > button').element.disabled).toBe(true)
+  await wrapper.get('form').trigger('submit')
+  expect(ui.run).not.toHaveBeenCalled()
+  await wrapper.get('[aria-label="Bulk rating"] button').trigger('click')
+  expect(wrapper.get('form > button').element.disabled).toBe(false)
+  wrapper.unmount()
+})

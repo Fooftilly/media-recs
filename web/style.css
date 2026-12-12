@@ -210,12 +210,29 @@ dialog label span,
 }
 dialog .actions {
   justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-top: 1px solid var(--line);
+  margin: 22px 0 0;
+  padding: 14px 0;
 }
 dialog {
   max-height: 90dvh;
+  padding-bottom: 0;
+  scroll-padding-block: 16px 78px;
+  overscroll-behavior: contain;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+dialog.details {
+  width: min(94%, 680px);
+  max-height: 94dvh;
 }
 dialog::backdrop {
-  background: #11131a75;
+  background: #10121a80;
+  backdrop-filter: blur(3px);
 }
 .shell {
   display: grid;
@@ -335,8 +352,7 @@ main {
 .toolbar,
 .heading,
 .pager,
-.tags,
-.bulk {
+.tags {
   flex-wrap: wrap;
 }
 .heading {
@@ -406,20 +422,13 @@ button.filters[aria-pressed='true'] {
 dialog .choices {
   margin: 12px 0;
 }
-.panel .actions input:not([type='checkbox']),
-.bulk input {
+.panel .actions input:not([type='checkbox']) {
   flex: 1 1 200px;
   margin: 0;
 }
 .panel progress {
   width: 100%;
   accent-color: var(--accent);
-}
-.bulk {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: #fafafa;
 }
 .panel .grid {
   display: grid;
@@ -428,9 +437,24 @@ dialog .choices {
   margin: 16px 0;
 }
 .notice {
-  color: #1e674a;
-  justify-content: space-between;
+  position: fixed;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 16px;
+  max-width: calc(100vw - 32px);
+  z-index: 4;
+  border-radius: 12px;
+  padding-left: 16px;
   font-size: 14px;
+  background: #202124;
+  color: white;
+  box-shadow: 0 5px 20px #11131a24;
+}
+.selecting .notice {
+  top: calc(var(--top) + 8px);
+  bottom: auto;
+}
+.notice button.icon:hover {
+  background: #ffffff20;
 }
 .pager {
   border-top: 1px solid var(--line);
@@ -571,6 +595,9 @@ dialog .choices {
   .login {
     padding: 20px;
   }
+  dialog {
+    padding-bottom: 0;
+  }
   .caption {
     width: 100%;
   }
@@ -584,5 +611,38 @@ dialog .choices {
   }
   header .brand {
     font-size: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  .preview,
+  .preview img,
+  .choose span,
+  .metadata summary svg {
+    transition:
+      color 140ms,
+      background-color 140ms,
+      box-shadow 150ms,
+      transform 160ms;
+  }
+  button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  dialog[open],
+  .selection,
+  .notice {
+    animation: reveal 150ms ease-out;
+  }
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .preview:hover img.thumbnail {
+    transform: none;
   }
 }
