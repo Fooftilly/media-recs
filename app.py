@@ -2,7 +2,9 @@
 import os
 import secrets
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event, Thread
 from typing import Literal
 
 import uvicorn
@@ -14,6 +16,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from agents import build_mcp
+from metadata import worker
 from library import Group, Library
 
 OWNER_PORT = 8793
@@ -59,7 +62,18 @@ def protect(app, key, port, public_ui=False):
 
 
 def owner_app(db, key):
-    app = FastAPI(openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app):
+        stop = Event()
+        thread = Thread(target=worker, args=(db, stop), daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=1)
+
+    app = FastAPI(openapi_url=None, lifespan=lifespan)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -84,6 +98,11 @@ def owner_app(db, key):
         title = body.title.strip() if len(body.urls) == 1 else ""
         return db.insert([(url, title, "") for url in body.urls], source="owner",
                          rating=body.rating, group_id=body.group_id)
+
+    @app.post("/items/{item_id}/refresh", status_code=202)
+    def refresh_metadata(item_id: int):
+        db.owner_change("UPDATE items SET metadata_status='queued', next_refresh=-1 WHERE id=?",
+                        (item_id,))
 
     @app.patch("/items/{item_id}")
     def rate(item_id: int, body: Feedback):
