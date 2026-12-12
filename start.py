@@ -238,28 +238,33 @@ def chatgpt(lock, prepare):
                     with process(
                         lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
                     ) as tunnel:
-                        since = time.monotonic()
+                        restart_at = time.monotonic() + 60
                         while tunnel.poll() is None:
                             try:
-                                healthy = chatgpt_setup.connected(url)
+                                health = chatgpt_setup.poll_health(url)
                             except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
-                            if healthy:
+                            if health.connected:
                                 if not announced:
                                     chatgpt_setup.instructions()
                                     announced = True
                                 state["last_success"] = int(time.time())
                                 report("Connected")
-                                since = time.monotonic()
+                                restart_at = max(time.monotonic() + 60, health.poll_until)
                                 delay = 1
-                            elif time.monotonic() - since >= 60:
-                                report("Retrying", "No healthy OpenAI poll for 60 seconds.")
-                                break
-                            elif state["state"] == "Connected":
-                                report("Interrupted", "Tunnel health check failed.")
                             else:
-                                report(state["state"])
+                                # A missing probe must not cancel a previously observed retry.
+                                restart_at = max(restart_at, health.poll_until)
+                                if time.monotonic() >= restart_at:
+                                    report(
+                                        "Retrying", "OpenAI polling stalled. Restarting the tunnel."
+                                    )
+                                    break
+                                if state["state"] == "Connected":
+                                    report("Interrupted", "Tunnel health check failed.")
+                                else:
+                                    report(state["state"])
                             wait(owner, 2)
                         else:
                             report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
@@ -311,15 +316,14 @@ def main():
     os.environ.pop("YT_RECS_STATUS", None)
     selection, keep, remember = preferences(args)
     database = selection.path
-    # Keep the resolved path on launcher re-exec as well as the first run.
+    # Argparse uses the last occurrence. Preserve that selection across
+    # re-exec from the checkout, even when a wrapper supplied a default.
     if args.database is not None:
-        for i, value in enumerate(sys.argv):
+        for i, value in enumerate(sys.argv[1:], start=1):
             if value == "--database":
                 sys.argv[i + 1] = str(database)
-                break
-            if value.startswith("--database="):
+            elif value.startswith("--database="):
                 sys.argv[i] = "--database=" + str(database)
-                break
     os.chdir(ROOT)
     lock = checkout_lock()
     if args.chatgpt:

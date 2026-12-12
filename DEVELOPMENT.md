@@ -64,10 +64,16 @@ An unchanged launch needs only the built UI. If you add a Vite input outside
 `web/`, include it in `prepare_ui` alongside the package manifests and Vite
 config. The launcher records input and output hashes in `.venv/ui-build`
 only after a successful build. Remove this file to force a rebuild.
+Resolve the last explicit `--database` argument before changing directories.
+Preserve that absolute path across re-exec, including repeated options.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
-Retry transient tunnel failures with capped backoff and keep the UI running. Stop the tunnel first. Signal the owner
+Give the tunnel client 60 seconds without a healthy check. Extend that window
+for a scheduled retry or active poll through its deadline plus five seconds.
+Use the client's timestamps so a frozen observation eventually expires.
+Restart exited or stalled tunnels with capped backoff and keep the UI running.
+Stop the tunnel first. Signal the owner
 with SIGTERM and hold the checkout lock until the owner has joined its
 worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
