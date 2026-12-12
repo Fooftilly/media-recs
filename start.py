@@ -9,11 +9,14 @@ import shutil
 import signal
 import subprocess
 import sys
-from contextlib import suppress
+import tempfile
+import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = ".venv/bin/python"
+SHUTDOWN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def checkout_lock():
@@ -33,7 +36,8 @@ def checkout_lock():
     return lock
 
 
-def run(lock, *args, capture=False, timeout=None, env=None):
+@contextmanager
+def process(lock, *args, capture=False, env=None):
     # Keep the lock even if the supervisor dies. Isolate each command so a
     # cancelled npm build also stops the shell and Vite processes it started.
     with subprocess.Popen(
@@ -45,7 +49,7 @@ def run(lock, *args, capture=False, timeout=None, env=None):
         env=env,
     ) as child:
         try:
-            output, _ = child.communicate(timeout=timeout)
+            yield child
         except BaseException:
             with suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGTERM)
@@ -56,6 +60,11 @@ def run(lock, *args, capture=False, timeout=None, env=None):
                 os.killpg(child.pid, signal.SIGKILL)
             child.wait()
             raise
+
+
+def run(lock, *args, capture=False, timeout=None, env=None):
+    with process(lock, *args, capture=capture, env=env) as child:
+        output, _ = child.communicate(timeout=timeout)
         if child.returncode:
             raise subprocess.CalledProcessError(child.returncode, args)
         if capture:
@@ -161,7 +170,57 @@ def prepare_ui(lock):
     stamp.write_text(inputs + fingerprint(dist))
 
 
+@contextmanager
+def owner_service(lock):
+    # The owner joins its worker, which reaps lookups in their own sessions.
+    # Keep the lock until that shutdown finishes, as in standalone mode.
+    with subprocess.Popen([PYTHON, "app.py"], pass_fds=(lock,), start_new_session=True) as owner:
+        try:
+            yield owner
+        finally:
+            if owner.poll() is None:
+                owner.terminate()
+                with suppress(OSError):  # The terminal may have closed on SIGHUP.
+                    print("Stopping the owner UI. Waiting for any active metadata lookup…")
+                owner.wait()
+
+
+def chatgpt(lock, prepare):
+    import chatgpt_setup
+
+    cmd, env = chatgpt_setup.configure(lock, run, prepare)
+    if prepare:
+        return
+    print("Starting the owner UI and private tunnel. Waiting for the first OpenAI poll…")
+    with tempfile.TemporaryDirectory() as folder:
+        url = Path(folder) / "health.url"
+        with (
+            owner_service(lock) as owner,
+            process(lock, *cmd, "--health.url-file", url, env=env) as tunnel,
+        ):
+            verified = False
+            report_at = time.monotonic() + 60
+            while True:
+                for name, child in (("Owner UI", owner), ("Tunnel", tunnel)):
+                    if child.poll() is not None:
+                        sys.exit(f"{name} exited with status {child.returncode}. Stopping both.")
+                if not verified:
+                    if chatgpt_setup.connected(url):
+                        chatgpt_setup.instructions()
+                        verified = True
+                    elif time.monotonic() >= report_at:
+                        print(
+                            "No successful poll yet. Check the tunnel ID, key, access and network."
+                        )
+                        report_at = time.monotonic() + 60
+                time.sleep(0.5)
+
+
 def interrupted(signum, _frame):
+    # The first signal starts unwinding the launcher. Further signals must
+    # not interrupt waits for the tunnel, owner and its metadata worker.
+    for sig in SHUTDOWN_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
     raise SystemExit(128 + signum)
 
 
@@ -175,10 +234,19 @@ def main():
     parser.add_argument(
         "--prepare", action="store_true", help="finish setup without starting the server"
     )
+    parser.add_argument(
+        "--chatgpt", action="store_true", help="guide private tunnel setup and launch with the UI"
+    )
     args = parser.parse_args()
+    if args.chatgpt:
+        if args.offline:
+            parser.error("--chatgpt needs network access. Omit --offline.")
+        if not sys.stdin.isatty():
+            parser.error("--chatgpt requires an interactive terminal.")
+        os.environ.pop("CONTROL_PLANE_API_KEY", None)
     os.chdir(ROOT)
     lock = checkout_lock()
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for signum in SHUTDOWN_SIGNALS:
         signal.signal(signum, interrupted)
     for command in ("uv", "node", "npm"):
         if not shutil.which(command):
@@ -190,7 +258,9 @@ def main():
     prepare_python(lock)
     prepare_ui(lock)
     run(lock, PYTHON, "manage.py", "doctor")
-    if not args.prepare:
+    if args.chatgpt:
+        chatgpt(lock, args.prepare)
+    elif not args.prepare:
         os.execv(PYTHON, [PYTHON, "app.py"])
 
 
@@ -200,5 +270,7 @@ if __name__ == "__main__":
         main()
     except subprocess.CalledProcessError as exc:
         sys.exit(f"Startup stopped. {exc.cmd[0]} exited with status {exc.returncode}.")
+    except subprocess.TimeoutExpired as exc:
+        sys.exit(f"Startup stopped. {exc.cmd[0]} timed out.")
     except OSError as exc:
         sys.exit(f"Startup stopped. {exc}")

@@ -14,7 +14,7 @@ python app.py
 
 The owner process serves the built UI at http://127.0.0.1:8793. In a second
 terminal, run `npm run build -- --watch` and reload after editing Vue files.
-Restart FastAPI for Python changes. Start MCP separately as described in
+Restart FastAPI for Python changes. For MCP use the guided ChatGPT launcher or a separate client as described in
 the README. Deploy the Python modules, requirements and built `dist/` together.
 Node runs yt-dlp scripts. Vite and the browser test tools are build-time dependencies.
 
@@ -23,6 +23,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | Module | Responsibility |
 | --- | --- |
 | start.py | Linux owner launcher, optional Git fast-forward, environment setup, UI build checks and diagnostics |
+| chatgpt_setup.py | Optional tunnel-client installation, guided prompts, stdio configuration and polling checks |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
@@ -51,6 +52,24 @@ An unchanged launch needs only the built UI. If you add a Vite input outside
 config. The launcher records input and output hashes in `.venv/ui-build`
 only after a successful build. Remove this file to force a rebuild.
 Launcher tests use local Git repositories and need no GitHub access.
+
+`--chatgpt` keeps the launcher alive to supervise two process groups. Either
+child exiting stops the other. Stop the tunnel first. Signal the owner
+with SIGTERM and hold the checkout lock until the owner has joined its
+worker and exited. The short cancellation deadline for setup commands
+and the tunnel would interrupt cleanup of separately supervised lookups.
+After the first shutdown signal, ignore repeated interrupts during cleanup.
+The tunnel uses explicit flags in the checkout root and starts only
+`agents.py`. Preserve `YT_RECS_DB` when set. Pass the runtime key and
+proxy and CA settings to the tunnel client's doctor and run commands.
+Strip them before executing the stdio agent. Keep profile, endpoint
+and MCP target overrides out of the tunnel environment.
+Keep config and downloads outside tracked files. Never connect a tunnel
+to the owner port. The tunnel's local readiness probe alone does not prove
+OpenAI accepted a poll. Even a successful poll needs a real tool call to
+confirm plugin access. Tests use fixture archives, simulated health responses
+and real process groups. Use a dedicated private tunnel and disposable
+library for live verification as described in the README.
 
 Use `ChoiceButtons.vue` for a single choice among fixed values. Keep
 numeric group IDs and page sizes typed. Buttons inside a form must not

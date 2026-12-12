@@ -1,0 +1,207 @@
+"""Interactive OpenAI Secure MCP Tunnel setup for the Linux launcher."""
+
+import getpass
+import hashlib
+import http.client
+import io
+import json
+import os
+import platform
+import re
+import sys
+import tempfile
+import warnings
+import zipfile
+from pathlib import Path
+from urllib.request import urlopen
+
+REPO = "openai/tunnel-client"
+MANAGED = Path(".venv/bin/tunnel-client")
+SETTINGS = "https://platform.openai.com/settings/organization/tunnels"
+KEY = "CONTROL_PLANE_API_KEY"
+TRANSPORT = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "CA_BUNDLE")
+# start.py runs in the checkout root, even when the path contains spaces.
+# Keep the runtime key and any proxy credentials out of the stdio child.
+MCP_COMMAND = (
+    "/usr/bin/env "
+    + " ".join(f"-u {name}" for name in (KEY, *TRANSPORT))
+    + " .venv/bin/python agents.py"
+)
+
+
+def download(url, limit):
+    with urlopen(url, timeout=30) as response:
+        if not response.geturl().startswith("https://"):
+            sys.exit("Expected HTTPS for the tunnel client download.")
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        sys.exit("Tunnel client download exceeded its size limit.")
+    return data
+
+
+def replace_file(path, data, mode):
+    # Only publish a complete file. Keep any previous installation on failure.
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / path.name
+        staged.write_bytes(data)
+        staged.chmod(mode)
+        staged.replace(path)
+
+
+def install_client():
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+    if not arch or sys.platform != "linux":
+        sys.exit("Install the official tunnel-client in ~/.local/bin for this platform.")
+    print("Checking the latest OpenAI tunnel-client release…")
+    release = download(f"https://api.github.com/repos/{REPO}/releases/latest", 2_000_000)
+    tag = json.loads(release).get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        sys.exit("Unexpected tunnel-client release tag.")
+    base = f"https://github.com/{REPO}/releases/download/{tag}"
+    name = f"tunnel-client-{tag}-linux-{arch}.zip"
+    print(f"Downloading {name} and checking SHA-256…")
+    sums = download(f"{base}/SHA256SUMS.txt", 3_000_000).decode()
+    matches = re.findall(rf"^([a-f0-9]{{64}})[ \t]+\*?{re.escape(name)}$", sums, re.M)
+    if len(matches) != 1:
+        sys.exit("Expected one published checksum for the tunnel client.")
+    data = download(f"{base}/{name}", 120_000_000)
+    if hashlib.sha256(data).hexdigest() != matches[0]:
+        sys.exit("Tunnel client checksum mismatch. Nothing installed.")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if archive.namelist().count("tunnel-client") != 1:
+            sys.exit("Missing or ambiguous tunnel-client in release.")
+        with archive.open("tunnel-client") as member:
+            binary = member.read(100_000_001)
+    if not 0 < len(binary) <= 100_000_000:
+        sys.exit("Unexpected tunnel-client binary size.")
+    replace_file(MANAGED, binary, 0o700)
+
+
+def choose_client(prepare):
+    for client in (
+        MANAGED,
+        Path.home() / ".local/bin/tunnel-client",
+        Path("/usr/bin/tunnel-client"),
+    ):
+        if client.is_file() and os.access(client, os.X_OK):
+            print(f"Using {client}")
+            if (
+                client == MANAGED
+                and prepare
+                and confirm("Refresh from the latest official release?")
+            ):
+                install_client()
+            return client
+    if not confirm(f"Install OpenAI's tunnel-client from GitHub into {MANAGED}?"):
+        sys.exit("Setup cancelled. Run ./start.py to use the library locally.")
+    install_client()
+    return MANAGED
+
+
+def confirm(question):
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def tunnel_id(previous):
+    print(f"Open {SETTINGS}")
+    print("Create a dedicated yt-recs tunnel and associate your private ChatGPT workspace.")
+    print("Anyone with access to this tunnel can read your library and add recommendations.")
+    while True:
+        default = f" [Enter to reuse {previous}]" if previous else ""
+        value = input(f"Tunnel ID{default}: ").strip() or previous
+        if re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", value):
+            return value
+        print("Copy the complete ID starting with tunnel_ from OpenAI.")
+
+
+def runtime_key():
+    print("Open https://platform.openai.com/settings/organization/api-keys")
+    print("Use a runtime key with Tunnels Read and Use. Keep the owner key private.")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            key = getpass.getpass("Runtime API key (hidden, never saved): ").strip()
+        except getpass.GetPassWarning:
+            sys.exit("Cannot hide key input. Run setup in an interactive terminal.")
+    if not key.startswith("sk-") or not key.isascii() or not key.isprintable() or " " in key:
+        sys.exit("Expected an OpenAI runtime key starting with sk- and no spaces.")
+    return key
+
+
+def configure(lock, run, prepare):
+    print("\nChatGPT setup • Ctrl+C to cancel")
+    try:
+        client = choose_client(prepare)
+        path = Path.home() / ".config/yt-recs/tunnel-id"
+        previous = path.read_text().strip() if path.is_file() else ""
+        selected = tunnel_id(previous)
+        # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
+        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", *TRANSPORT)
+        env = {k: os.environ[k] for k in allowed if k in os.environ}
+        env[KEY] = runtime_key()
+    except EOFError:
+        sys.exit("Setup cancelled. Run ./start.py --chatgpt in a terminal.")
+    except (ValueError, zipfile.BadZipFile, http.client.HTTPException) as error:
+        sys.exit(f"Could not read setup data. {error}")
+    options = [
+        "--control-plane.tunnel-id",
+        selected,
+        "--health.listen-addr",
+        "127.0.0.1:0",
+        "--mcp.command",
+        MCP_COMMAND,
+    ]
+    run(lock, client, "doctor", "--explain", *options, env=env, timeout=45)
+    if previous != selected:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        replace_file(path, (selected + "\n").encode(), 0o600)
+    print("Local configuration checked. A live ChatGPT tool call still needs testing.")
+    if prepare:
+        print("Run ./start.py --chatgpt to start both processes.")
+    return [client, "run", *options], env
+
+
+def connected(url_file):
+    # The client can report readiness before the first successful OpenAI poll.
+    try:
+        url = url_file.read_text().strip()
+    except FileNotFoundError:
+        return False
+    match = re.fullmatch(r"http://127\.0\.0\.1:([0-9]{1,5})", url)
+    if not match or not 1 <= int(match[1]) <= 65535:
+        return False
+    for path in ("/readyz", "/health/control-plane"):
+        connection = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=1)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            if response.status != 200:
+                return False
+            if path == "/health/control-plane":
+                status = json.load(response)
+                details = status.get("details") if isinstance(status, dict) else None
+                if not isinstance(details, dict):
+                    return False
+                if details.get("http_status") in (401, 403, 404):
+                    sys.exit(
+                        "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
+                    )
+                return (
+                    bool(details.get("last_success")) and details.get("consecutive_failures") == 0
+                )
+        except (OSError, http.client.HTTPException, ValueError):
+            return False
+        finally:
+            connection.close()
+
+
+def instructions():
+    print("""
+OpenAI polling confirmed. Keep this terminal running.
+1. Open https://chatgpt.com/plugins and choose + → Add custom MCP server.
+2. Name it yt-recs. Select Tunnel and choose your dedicated tunnel.
+3. Choose No authentication for stdio. Keep the plugin private, create it and install it.
+4. In ChatGPT, select @yt-recs and ask it to call list_groups without making changes.
+5. Verify list_groups under Agents → Latest operations in the owner UI (actor stdio).
+Press Ctrl+C here to stop the tunnel and owner UI.
+""")

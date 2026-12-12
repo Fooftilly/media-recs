@@ -18,12 +18,14 @@ The launcher checks `origin/main` and runs your local checkout. It creates
 packages, and builds the web interface on first use. Later launches skip
 npm if the sources, lockfile, build configuration and built assets match.
 It runs `manage.py doctor` before starting the owner server. Stop it with
-Ctrl+C. MCP stays separate.
+Ctrl+C. By default, the launcher starts only the owner UI.
 
 | Command | Behaviour |
 | --- | --- |
 | `./start.py --update` | Fast-forward a clean `main` from `origin/main` and start. Stop other processes using this checkout first. |
 | `./start.py --prepare` | Run setup and diagnostics, then exit. Combine with `--update` to install updates without starting. |
+| `./start.py --chatgpt` | [Guide ChatGPT setup](#chatgpt-web), then run the UI and private tunnel together. |
+| `./start.py --chatgpt --prepare` | Check the local ChatGPT configuration and offer to refresh a managed client. Exit without starting either service. |
 | `./start.py --offline` | Skip Git and use local package caches for setup. The app's metadata request settings still apply. |
 
 If Git cannot reach the remote, a normal launch continues with local
@@ -163,7 +165,54 @@ replacing the live database. Issue new keys after restoring. Keep backups outsid
 ## Connect an assistant
 
 Choose one transport. Run it under the same OS account as the UI.
-The UI can be closed while the agent works.
+The browser tab can be closed while the agent works.
+
+### ChatGPT web
+
+Run this in an interactive terminal on the PC that has your library.
+
+```sh
+./start.py --chatgpt
+```
+
+1. The launcher prepares the app. It looks for OpenAI's `tunnel-client` in
+   `.venv/bin`, `~/.local/bin` and `/usr/bin`. If missing, it asks before
+   installing the latest [official release](https://github.com/openai/tunnel-client/releases/latest)
+   in `.venv/bin` on Linux x86-64 or ARM64. It checks the archive against
+   the published SHA-256 checksum. No sudo or separate search project is needed.
+2. In [OpenAI Tunnels](https://platform.openai.com/settings/organization/tunnels),
+   create a dedicated tunnel. Associate your personal organization and private
+   ChatGPT workspace. Paste its ID in the terminal. Use a single running
+   client per tunnel. Never share this tunnel with other users.
+3. Enter an [OpenAI runtime key](https://platform.openai.com/settings/organization/api-keys)
+   with Tunnels Read and Use at the hidden prompt. Keep keys out of chat.
+   The launcher saves only the ID in `~/.config/yt-recs/tunnel-id` after
+   local checks. On later runs press Enter to reuse it or paste a replacement.
+   Enter the runtime key each time. Neither the owner key nor an agent key is needed.
+4. Wait for the first successful OpenAI poll. In [ChatGPT Plugins](https://chatgpt.com/plugins),
+   select **+ → Add custom MCP server**. Name it **yt-recs**, select **Tunnel**,
+   choose your tunnel and select **No authentication** for the stdio server.
+   Create and install the private plugin. If these options are missing, check
+   [tunnel and workspace permissions](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
+5. In ChatGPT, select `@yt-recs` and ask it to call `list_groups` without
+   changing anything. Check **Agents → Latest operations** for a successful
+   `stdio` call. To verify a preference, save a unique comment in the UI
+   and ask ChatGPT to sample that item's tag and report the comment.
+
+The tunnel starts `agents.py` directly. Anyone with access can read the
+library and add entries, groups and tags. The owner UI stays local.
+There is no per-user credential or revocation in this mode. Stop both
+processes with Ctrl+C. The tunnel closes first. Further interrupts are
+ignored while the owner finishes any active metadata lookup. Wait for the
+terminal prompt before restarting. Remove tunnel access in OpenAI to revoke it.
+For per-agent credentials use [named agents](#named-agents-and-optional-remote-mcp).
+
+The tunnel client uses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and
+`CA_BUNDLE` if set. The health listener uses an available loopback port.
+If polling fails, check the tunnel ID, runtime key and workspace association.
+Setup-only checks cannot confirm account access. Use `--chatgpt --prepare` to refresh
+the managed binary. Update external installations separately. The ordinary
+`--update` flag applies to the Git checkout. Omit `--offline` in ChatGPT mode.
 
 ### Local stdio client
 
