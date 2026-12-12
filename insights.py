@@ -57,6 +57,7 @@ def recommendation_stats(db, report):
     where = " WHERE " + " AND ".join(tests)
     totals = db.execute(f"SELECT {COUNTS} FROM items" + where, args).fetchone()
     source = "items"
+    identity = ""
     order = "picks DESC, bucket"
     if report.breakdown == "tag":
         source = "items JOIN item_tags ON items.id=item_tags.item_id"
@@ -69,8 +70,9 @@ def recommendation_stats(db, report):
         channel_id = channel_field("channel_id")
         key = f"coalesce('id:'||{channel_id}, 'name:'||channel_key({name}))"
         label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
+        identity = f"min({channel_id}) AS channel_id,"
     rows = db.execute(
-        f"""SELECT {key} AS bucket, {label} AS label, {COUNTS} FROM {source}
+        f"""SELECT {key} AS bucket, {label} AS label, {identity} {COUNTS} FROM {source}
             {where} GROUP BY bucket ORDER BY {order} LIMIT ?""",
         [*args, report.limit],
     )

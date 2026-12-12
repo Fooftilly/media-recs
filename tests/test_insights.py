@@ -68,7 +68,11 @@ class InsightTests(LibraryCase):
         )
         with self.db.connect() as db:
             db.execute("UPDATE items SET created='2002-01-01 12:30:00' WHERE id=1")
-        self.assertEqual(len(self.owner.get("/insights").json()["rows"]), 2)
+        for report in (self.owner.get("/insights").json(), self.call("get_recommendation_stats")):
+            self.assertCountEqual(
+                [(row["label"], row["channel_id"]) for row in report["rows"]],
+                [("Name", "UC" + char * 22) for char in ("a", "A")],
+            )
         self.assertEqual(self.owner.get("/insights?days=30").json()["totals"]["picks"], 1)
         report = self.owner.get("/insights?breakdown=month&limit=1").json()
         self.assertEqual(len(report["rows"]), 1)
@@ -102,6 +106,7 @@ class InsightTests(LibraryCase):
         ).raise_for_status()
         (row,) = self.owner.get("/insights").json()["rows"]
         self.assertEqual((row["bucket"], row["label"]), ("name:corrected", "Corrected"))
+        self.assertIsNone(row["channel_id"])
         self.owner.put(
             "/items/1/details",
             json={"title": "Example", "corrections": {"channel": "", "channel_id": ""}},

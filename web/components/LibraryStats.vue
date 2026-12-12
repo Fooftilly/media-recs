@@ -107,6 +107,9 @@ watch(
     <div class="comparison" v-for="row in report.rows" :key="row.bucket">
       <div>
         <b>{{ row.label }}</b> · {{ row.picks }} {{ row.picks === 1 ? 'pick' : 'picks' }}
+        <span v-if="breakdown === 'channel' && row.channel_id !== row.label" class="channel-id">
+          {{ row.channel_id || 'No channel ID' }}
+        </span>
       </div>
       <div class="track"><div :style="{ width: (row.like_pct || 0) + '%' }"></div></div>
       <span>{{ percent(row.like_pct) }} · {{ row.liked }} likes from {{ row.rated }} ratings</span>
@@ -142,6 +145,10 @@ watch(
   align-items: center;
   padding-block: 12px;
   border-bottom: 1px solid var(--line);
+}
+.channel-id {
+  display: block;
+  overflow-wrap: anywhere;
 }
 .track,
 .track div {
