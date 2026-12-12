@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      1.0.0
+// @version      1.0.1
 // @description  Save the current video to your local yt-recs library on click.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -66,14 +66,22 @@
   }
 
   function save(key, id) {
+    const timeout = 8000
+    let timer, request
+    let expired = false
     return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
+      // Some managers ignore the native timeout in fetch mode.
+      timer = setTimeout(() => {
+        expired = true
+        reject()
+      }, timeout)
+      request = GM_xmlhttpRequest({
         method: 'POST',
         url: 'http://127.0.0.1:' + portOf(key) + '/companion/videos',
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
         anonymous: true,
         redirect: 'error',
-        timeout: 8000,
+        timeout,
         data: JSON.stringify({ video_id: id, title: titleFor(id) }),
         onerror: () => reject(),
         onabort: () => reject(),
@@ -89,6 +97,10 @@
           }
         },
       })
+    }).finally(() => {
+      clearTimeout(timer)
+      // Settle first so synchronous abort callbacks and late replies cannot change the result.
+      if (expired) request?.abort?.()
     })
   }
 

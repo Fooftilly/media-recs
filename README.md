@@ -253,9 +253,12 @@ keep their rating, comments, review status and source. Metadata uses the
 regular queue and respects your pause setting. Click **Refresh** in the
 library to see the item immediately.
 
-If the app is stopped, start it and click the button again. There is no
-background upload queue. The userscript manager remembers the browser key
-across restarts. Use **Revoke browser key** in Library tools to disconnect
+If a save stalls, the button offers **Retry** after eight seconds. Check
+that the app is running and click again. Retrying a saved video keeps its
+existing entry. There is no background upload queue. The userscript manager
+remembers the browser key across restarts.
+
+Use **Revoke browser key** in Library tools to disconnect
 a browser. To switch libraries or owner ports, create a new key and choose
 **Connect yt-recs** in the userscript manager menu on YouTube. **Forget
 yt-recs key** removes the local copy. SQLite restore clears browser keys.
