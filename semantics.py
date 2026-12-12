@@ -19,16 +19,50 @@ def install(db):
         coordinate INTEGER NOT NULL, weight REAL NOT NULL,
         PRIMARY KEY(item_id,coordinate)) WITHOUT ROWID""")
     db.execute("CREATE INDEX embedding_context ON embedding_weights(coordinate,item_id,weight)")
-    for table, key, events in (
-        ("items", "id", ("INSERT", "DELETE", "UPDATE OF title,metadata,corrections")),
-        ("item_tags", "item_id", ("INSERT", "DELETE", "UPDATE")),
-    ):
-        for event in events:
-            alias = "OLD" if event == "DELETE" else "NEW"
-            db.execute(f"""CREATE TRIGGER embed_{table}_{event.split()[0]} AFTER {event} ON {table}
+    for table, key in (("items", "id"), ("item_tags", "item_id")):
+        for event, alias in (("INSERT", "NEW"), ("DELETE", "OLD")):
+            db.execute(f"""CREATE TRIGGER embed_{table}_{event} AFTER {event} ON {table}
               BEGIN DELETE FROM embeddings WHERE item_id={alias}.{key};
               UPDATE discovery SET generation=generation+1;
               UPDATE discovery SET indexed=NULL WHERE indexed IS NOT NULL; END""")
+    ensure_update_triggers(db)
+
+
+def metadata_text(row):
+    effective = f"json_patch({row}.metadata,{row}.corrections)"
+    return f"""coalesce(json_extract({effective},'$.title'),'')||' '||
+            substr(coalesce(json_extract({effective},'$.description'),''),1,1600)"""
+
+
+def ensure_update_triggers(db):
+    # Maintain these derived index definitions on open as well as on creation.
+    # Assigning metadata alone says nothing about whether the corpus changed.
+    for table, key, columns, condition in (
+        (
+            "items",
+            "id",
+            "title,metadata,corrections",
+            f"OLD.title IS NOT NEW.title OR ({metadata_text('OLD')}) IS NOT ({metadata_text('NEW')})",
+        ),
+        (
+            "item_tags",
+            "item_id",
+            "item_id,tag_key",
+            "OLD.item_id IS NOT NEW.item_id OR OLD.tag_key IS NOT NEW.tag_key",
+        ),
+    ):
+        name = f"embed_{table}_UPDATE"
+        sql = f"""CREATE TRIGGER {name} AFTER UPDATE OF {columns} ON {table}
+              WHEN {condition}
+              BEGIN DELETE FROM embeddings WHERE item_id IN (OLD.{key},NEW.{key});
+              UPDATE discovery SET generation=generation+1;
+              UPDATE discovery SET indexed=NULL WHERE indexed IS NOT NULL; END"""
+        current = db.execute(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?", (name,)
+        ).fetchone()
+        if not current or current[0] != sql:
+            db.execute(f"DROP TRIGGER IF EXISTS {name}")
+            db.execute(sql)
 
 
 def status(db):
@@ -77,10 +111,9 @@ def build(library):
         generation = db.execute("SELECT generation FROM discovery").fetchone()[0]
         documents = {
             key: tokens(text)
-            for key, text in db.execute("""SELECT id,
+            for key, text in db.execute(f"""SELECT id,
             title||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
-            ' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')||' '||
-            substr(coalesce(json_extract(json_patch(metadata,corrections),'$.description'),''),1,1600)
+            ' '||{metadata_text("items")}
             FROM items ORDER BY id""")
         }
     vectors = list(encode(documents))

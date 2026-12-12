@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, Validat
 import catalog
 import discovery
 import organizer
+import semantics
 from launch_guard import trusted_directory
 
 HTTP = TypeAdapter(HttpUrl)
@@ -194,6 +195,7 @@ def initialize(db):
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
         check_schema(db)
         catalog.ensure_history_index(db)
+        semantics.ensure_update_triggers(db)
         return
     db.execute("""CREATE TABLE topics (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
