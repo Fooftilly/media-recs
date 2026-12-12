@@ -21,10 +21,10 @@ def pick(i, channel, topic, title="Example", **options):
 class DiscoveryTests(LibraryCase):
     def test_limits_and_cooldown(self):
         picks = [
-            pick(1, "Lab", "Art"),
-            pick(2, "lab", "Nature"),
-            pick(3, "Else", "art"),
-            pick(4, "Else", "Nature"),
+            pick(1, "Lab", "Art", channel_id="UC" + "a" * 22),
+            pick(2, "lab", "Nature", channel_id="UC" + "a" * 22),
+            pick(3, "Else", "art", channel_id="UC" + "b" * 22),
+            pick(4, "Else", "Nature", channel_id="UC" + "b" * 22),
         ]
         opts = dict(channel_limit=1, topic_limit=1, channel_days=1, topic_days=1)
         self.owner.put("/discovery?revision=0", json=opts).raise_for_status()
@@ -37,7 +37,10 @@ class DiscoveryTests(LibraryCase):
             [r["inserted"] for r in self.call("recommend_videos", videos=picks)["result"]],
             [True, False, False, True],
         )
-        more = [pick(5, "lab", "Other"), pick(6, "Other", "Art")]
+        more = [
+            pick(5, "lab", "Other", channel_id="UC" + "a" * 22),
+            pick(6, "Other", "Art", channel_id="UC" + "c" * 22),
+        ]
         self.assertEqual(
             [r["blocked"] for r in self.call("recommend_videos", videos=more)["result"]],
             ["Channel cooldown", "Topic cooldown"],
@@ -47,6 +50,53 @@ class DiscoveryTests(LibraryCase):
         self.assertTrue(
             all(r["inserted"] for r in self.call("recommend_videos", videos=more)["result"])
         )
+
+    def test_channel_limit_rejects_partial_identities_before_counting(self):
+        self.owner.put("/discovery?revision=0", json={"channel_limit": 1}).raise_for_status()
+        channel_id = "UC" + "a" * 22
+        picks = [
+            pick(1, "Lab", "Art"),
+            pick(2, None, "Art", channel_id=channel_id),
+            pick(3, "Lab", "Art", channel_id="@Lab"),
+            pick(4, "Lab", "Art", channel_id=channel_id),
+            pick(5, "Renamed", "Art", channel_id=channel_id),
+        ]
+        for tool in ("check_candidates", "recommend_videos"):
+            rows = self.call(tool, videos=picks)["result"]
+            self.assertEqual(
+                [r.get("blocked") for r in rows],
+                ["Supply channel and a valid channel_id for diversity checks"] * 3
+                + [None, "Channel batch limit"],
+            )
+        self.assertEqual(
+            [r["url"] for r in self.db.items()], ["https://www.youtube.com/watch?v=00000000004"]
+        )
+
+    def test_channel_cooldown_for_partial_history_and_new_picks(self):
+        channel_id = "UC" + "a" * 22
+        # Without channel controls, a name-only record is valid history.
+        self.assertTrue(
+            self.call("recommend_videos", videos=[pick(1, "Lab", "Art")])["result"][0]["inserted"]
+        )
+        self.owner.put("/discovery?revision=0", json={"channel_days": 1}).raise_for_status()
+        picks = [
+            pick(2, None, "Art", channel_id=channel_id),
+            pick(3, "Lab", "Art", channel_id=channel_id),
+        ]
+        for tool in ("check_candidates", "recommend_videos"):
+            rows = self.call(tool, videos=picks)["result"]
+            self.assertEqual(
+                [r.get("blocked") for r in rows],
+                ["Supply channel and a valid channel_id for diversity checks", "Channel cooldown"],
+            )
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET created=datetime('now','-2 days')")
+        for tool in ("check_candidates", "recommend_videos"):
+            rows = self.call(tool, videos=picks)["result"]
+            self.assertEqual(
+                [r.get("blocked") for r in rows],
+                ["Supply channel and a valid channel_id for diversity checks", None],
+            )
 
     def test_patterns_evidence_paths_and_minimum_feedback(self):
         self.owner.post(

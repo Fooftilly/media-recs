@@ -276,6 +276,38 @@ class MediaTests(LibraryCase):
                 self.owner.get("/page", params={"creator": "id:" + key}).json()["total"], count
             )
 
+    def test_blank_imported_credit_keeps_author_reports_and_exclusions(self):
+        text = "url,title,creator,rating\nhttps://example.org/grid,Grid,   ,like\n"
+        self.owner.post(
+            "/import", json=dict(mode="merge", format="csv", text=text)
+        ).raise_for_status()
+        self.assertEqual(self.db.items()[0]["creator"], "")
+        self.owner.post("/items/1/refresh").raise_for_status()
+        with patch("metadata.fetch", return_value={"author": "Blocked author"}):
+            self.assertTrue(metadata.process_one(self.db))
+        self.owner.post(
+            "/rules", json={"kind": "channel", "value": "Blocked author"}
+        ).raise_for_status()
+
+        def check():
+            profile = self.call("get_channel_profile", creator="Blocked author")
+            self.assertEqual(profile["creator"], "name:blocked author")
+            self.assertEqual(self.db.items()[0]["excluded"], "Excluded channel")
+            self.assertEqual(self.owner.get("/path?topic=grid").json(), [])
+
+        check()
+        archive = self.owner.get("/export/json").json()
+        archive["items"][0]["creator"] = "\t\u00a0 "
+        self.owner.post(
+            "/import", json=dict(mode="restore", format="json", text=json.dumps(archive))
+        ).raise_for_status()
+        self.assertEqual(self.db.items()[0]["creator"], "")
+        check()
+        # Effective credits also ignore a blank value already in storage.
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET creator=?", (" \t\u00a0",))
+        check()
+
     def test_restored_page_author_in_reports_and_filters(self):
         legacy = dict(
             version="yt-recs/1",
@@ -392,6 +424,28 @@ class MediaTests(LibraryCase):
         check("Blocked author", {"author": "Other"}, "", False)
         check("Other", {"author": "Blocked author"}, "", True)
         check("Blocked author", {}, "Other", False)
+
+    def test_channel_controls_use_the_link_kind_for_mixed_media(self):
+        self.add()
+        self.owner.put("/discovery?revision=0", json={"channel_limit": 1}).raise_for_status()
+        picks = [
+            dict(FILM, url=VIDEO, channel="Grid Media"),
+            dict(FILM, creator="", channel_id="UC" + "a" * 22),
+            FILM,
+            dict(FILM, url="https://example.org/talk", creator="", channel="Grid Media"),
+        ]
+        for tool in ("check_media_candidates", "recommend_media"):
+            rows = self.call(tool, items=picks)["result"]
+            self.assertEqual(
+                [r.get("blocked") for r in rows],
+                [
+                    "Supply channel and a valid channel_id for diversity checks",
+                    "Supply a creator or publisher for diversity checks",
+                    None,
+                    None,
+                ],
+            )
+        self.assertEqual([r["inserted"] for r in rows], [False, False, True, True])
 
     def test_publisher_limits_and_cooldowns_match_across_media(self):
         self.add()

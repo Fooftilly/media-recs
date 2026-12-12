@@ -432,7 +432,7 @@ class Library:
                 key, kind = normalize(video.url)
                 topics, block, existing = candidate_details(db, policy, key, kind, video, group)
                 if not block and not existing and key not in accepted:
-                    block = batch.consider(video, topics)
+                    block = batch.consider(video, topics, kind)
                 status = (
                     "blocked"
                     if block
@@ -506,7 +506,7 @@ class Library:
                         )
                         continue
                     if not block:
-                        block = batch.consider(candidate, topics)
+                        block = batch.consider(candidate, topics, kind)
                     if block:
                         results.append(
                             {"url": link(key, kind), "inserted": False, "blocked": block}

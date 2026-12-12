@@ -259,17 +259,21 @@ def channel_field(field: Literal["channel", "channel_id"]):
     if field == "channel_id":
         # A publisher hint on a page is not a stable ID for its author.
         return f"CASE WHEN kind='video' THEN {source} END"
+    credit = "CASE WHEN channel_key(creator) != '' THEN creator END"
     author = "nullif(coalesce(json_extract(corrections,'$.author'),json_extract(metadata,'$.author')),'')"
-    return f"""CASE WHEN kind='video' THEN coalesce({source},nullif(creator,''))
-               ELSE coalesce(nullif(creator,''),{author},{source}) END"""
+    return f"""CASE WHEN kind='video' THEN coalesce({source},{credit})
+               ELSE coalesce({credit},{author},{source}) END"""
 
 
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
 
 
+CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
+
+
 def rule_key(kind, value):
     value = value.strip()
-    if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):
+    if kind == "video" or (kind == "channel" and CHANNEL_ID.fullmatch(value)):
         return value
     return normalize_phrase(value).casefold()
 
@@ -303,7 +307,7 @@ def excluded(policy, video, channels, topics, *, required_channels=()):
 def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
     channel_hint, channel_id_hint, creator = credits
-    if not video and not creator:
+    if not video and not (creator or "").strip():
         creator = meta.get("author")
     return excluded(
         policy,
