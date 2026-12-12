@@ -5,7 +5,7 @@ import unicodedata
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Filters(BaseModel):
@@ -19,6 +19,20 @@ class Filters(BaseModel):
     date_field: Literal["added", "published"] = "added"
     group_id: int | None = None
     tag: str | None = None
+    min_minutes: int | None = Field(default=None, ge=1, le=1440)
+    max_minutes: int | None = Field(default=None, ge=1, le=1440)
+    language: str | None = Field(default=None, max_length=64)
+    live_status: Literal["not_live", "is_live", "is_upcoming", "was_live", "post_live"] | None = (
+        None
+    )
+    captions: Literal["saved", "missing"] | None = None
+    transcript_text: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def valid_range(self):
+        if self.min_minutes and self.max_minutes and self.min_minutes > self.max_minutes:
+            raise ValueError("Minimum duration cannot exceed maximum duration.")
+        return self
 
 
 class Rule(BaseModel):
@@ -120,6 +134,34 @@ def criteria(filters, query):
             tests.append(key + "=?")
             args.append(value)
     meta = "json_patch(metadata,corrections)"
+    if (
+        filters.min_minutes
+        or filters.max_minutes
+        or filters.live_status
+        or filters.captions
+        or filters.transcript_text
+    ):
+        tests.append("kind='video'")
+    for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
+        if minutes:
+            tests.append(f"json_extract({meta},'$.duration_seconds'){op}?")
+            args.append(minutes * 60)
+    if language := (filters.language or "").strip().casefold().replace("_", "-"):
+        # Match en and en-GB for en, without treating user punctuation as SQL wildcards.
+        tests.append(
+            f"instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1"
+        )
+        args.append(language + "-")
+    if filters.live_status:
+        tests.append(f"json_extract({meta},'$.live_status')=?")
+        args.append(filters.live_status)
+    if filters.captions:
+        tests.append(
+            "transcript IS NOT NULL" if filters.captions == "saved" else "transcript IS NULL"
+        )
+    if text := (filters.transcript_text or "").strip():
+        tests.append("transcript IS NOT NULL AND instr(fold(transcript),?)")
+        args.append(text.casefold())
     if filters.channel:
         tests.append(f"""(channel_key(?)=channel_key(coalesce(json_extract({meta},'$.channel'),channel_hint))
                        OR ?=coalesce(json_extract({meta},'$.channel_id'),channel_id_hint))""")
