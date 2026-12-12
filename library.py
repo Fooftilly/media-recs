@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -67,7 +68,42 @@ def link(key, kind):
     return WATCH_PREFIX + key if kind == "video" else key
 
 
+def tag_name(value):
+    name = unicodedata.normalize("NFC", " ".join(value.split()))
+    if not 1 <= len(name) <= 60 or "," in name or "\x00" in name:
+        raise ValueError("Each tag needs 1–60 characters without commas.")
+    return name
+
+
+def insert_tags(db, item_id, tags, source):
+    if not 1 <= len(tags) <= 25:
+        raise ValueError("Send 1–25 tags at a time.")
+    added = []
+    for value in tags:
+        name = tag_name(value)
+        result = db.execute("""INSERT INTO item_tags(item_id,tag_key,name,source)
+                             VALUES (?,?,?,?) ON CONFLICT(item_id,tag_key) DO NOTHING""",
+                            (item_id, name.casefold(), name, source))
+        if result.rowcount:
+            added.append(name)
+    return added
+
+
 def initialize(db):
+    initialize_items(db)
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
+    if "user_comment" not in columns:
+        db.execute("ALTER TABLE items ADD COLUMN user_comment TEXT NOT NULL DEFAULT ''")
+    db.execute("""CREATE TABLE IF NOT EXISTS item_tags (
+        item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+        tag_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('owner','agent')),
+        PRIMARY KEY(item_id,tag_key)
+    )""")
+
+
+def initialize_items(db):
     # Rebuild the original URL-only table atomically, retaining membership IDs.
     db.execute("PRAGMA foreign_keys=OFF")
     db.execute("BEGIN IMMEDIATE")
@@ -156,7 +192,14 @@ class Library:
                 raise ValueError("Unknown item or group.") from None
             return {"added": bool(result.rowcount)}
 
-    def insert(self, entries, *, source, rating=None, group_id=None):
+    def add_tags(self, item_id, tags, *, source):
+        with self.connect() as db:
+            try:
+                return {"added": insert_tags(db, item_id, tags, source)}
+            except sqlite3.IntegrityError:
+                raise ValueError("Unknown item.") from None
+
+    def insert(self, entries, *, source, rating=None, group_id=None, tags=None):
         """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
         results = []
         with self.connect() as db:
@@ -184,20 +227,25 @@ class Library:
                 if group_id is not None and (added or source == "owner"):
                     db.execute("INSERT INTO memberships VALUES (?,?) ON CONFLICT DO NOTHING",
                                (item_id, group_id))
+                if tags and (added or source == "owner"):
+                    insert_tags(db, item_id, tags, source)
                 results.append({"id": item_id, "url": link(key, kind), "inserted": added})
         return results
 
-    def items(self, *, sample=None, group_id=None, url=None):
+    def items(self, *, sample=None, group_id=None, url=None, tag=None):
         conditions, args = [], []
         if group_id is not None:
             conditions.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
             args.append(group_id)
+        if tag is not None:
+            conditions.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
+            args.append(tag_name(tag).casefold())
         if url is not None:
             key, kind = normalize(url)
             conditions.append("youtube_id=?" if kind == "video" else "url=?")
             args.append(key)
         if sample is not None:
-            conditions.append("rating IS NOT NULL")
+            conditions.append("(rating IS NOT NULL OR user_comment != '')")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         query = "SELECT * FROM items" + where + " ORDER BY id DESC"
         if sample is not None:
@@ -216,6 +264,8 @@ class Library:
                 row["metadata"] = json.loads(row["metadata"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
+                row["tags"] = [r[0] for r in db.execute(
+                    "SELECT name FROM item_tags WHERE item_id=? ORDER BY tag_key", (row["id"],))]
                 row["groups"] = [r[0] for r in db.execute(
                     "SELECT group_id FROM memberships WHERE item_id=?", (row["id"],))]
             return rows
