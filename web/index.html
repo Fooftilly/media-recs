@@ -104,7 +104,7 @@
           <progress :max="items.length || 1" :value="items.length-info.due"></progress>
           <div class="actions"><span v-for="(count,state) in info.queue">{{state}} · {{count}}</span>
             <button @click="change('/retry','POST')">Retry failed lookups</button></div>
-          <form @submit.prevent="change('/settings','PUT',settings)">
+          <form @submit.prevent="saveSettings">
             <label><input type="checkbox" v-model="settings.automatic"> Automatically fetch metadata and load thumbnails</label>
             <p>Turning this off stops new automatic requests after the current lookup. Manual requests still run.</p>
             <div class="grid">
