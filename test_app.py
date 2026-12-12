@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app import Library, agent_app, owner_app
+from app import OWNER_PORT, Library, agent_app, owner_app
 
 VIDEO = "https://youtu.be/abcdefghijk"
 WATCH = "https://www.youtube.com/watch?v=abcdefghijk&t=30"
@@ -17,7 +17,7 @@ class LibraryTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Library(Path(tmp.name) / "test.sqlite3")
-        self.owner = TestClient(owner_app(self.db, "owner"), base_url="http://127.0.0.1:8791",
+        self.owner = TestClient(owner_app(self.db, "owner"), base_url=f"http://127.0.0.1:{OWNER_PORT}",
                                 headers={"Authorization": "Bearer owner"})
         self.agent = self.enterContext(TestClient(
             agent_app(self.db, "agent"), base_url="http://127.0.0.1:8792",
