@@ -32,7 +32,7 @@
       <button @click="show('topic')">＋ New group</button>
       <button class="lock" @click="lock">Lock library</button>
     </aside>
-    <main>
+    <main :inert="writing">
       <header>
         <div><small>{{topic?.name || 'All topics'}}</small>
           <h1>{{tabs.find(t=>t.id===filter).name}}</h1></div>
@@ -54,7 +54,19 @@
         <div class="icon" :class="item.kind">{{item.kind==='video'?'▶':'▤'}}</div>
         <div class="entry">
           <small>{{item.source==='agent'?'Agent pick':'Your link'}} · {{item.kind==='video'?'YouTube':'Web page'}} · {{item.created.slice(0,10)}}</small>
-          <a :href="item.url" target="_blank" rel="noopener noreferrer">{{item.title || item.url}} ↗</a>
+          <a :href="item.url" target="_blank" rel="noopener noreferrer">{{item.title || item.metadata.title || item.url}} ↗</a>
+          <p v-if="details(item)">{{details(item)}}</p>
+          <details>
+            <summary>Metadata · {{item.metadata_status}}</summary>
+            <p v-if="item.refreshed_at">Last successful update · {{new Date(item.refreshed_at * 1000).toLocaleString()}}</p>
+            <p v-if="item.metadata_status==='failed'">Lookup failed. A retry is scheduled.</p>
+            <p v-if="item.metadata_status==='unavailable'">Source unavailable. Previous details are retained.</p>
+            <p v-if="item.metadata.title">{{item.metadata.title}}</p>
+            <p v-if="item.metadata.description">{{item.metadata.description}}</p>
+            <p v-if="item.metadata.categories?.length">{{item.metadata.categories.join(' · ')}}</p>
+            <p v-if="item.metadata.tags?.length">{{item.metadata.tags.join(', ')}}</p>
+            <button @click="refreshMetadata(item)">Refresh metadata</button>
+          </details>
           <p v-if="item.reason">{{item.reason}}</p>
           <div class="actions">
             <button v-for="r in ratings" :class="r.id" :aria-pressed="item.rating===r.id"
@@ -87,7 +99,7 @@
             <select v-model="target"><option :value="null">No new group</option>
               <option v-for="g in groups" :value="g.id">{{g.name}}</option></select>
           </label>
-          <p>Existing links keep their title and get the selected rating.</p>
+          <p>Existing links get the selected rating. The app contacts YouTube or the linked site to retrieve metadata.</p>
         </template>
         <template v-else>
           <h2>New group</h2>
