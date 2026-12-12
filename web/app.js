@@ -9,6 +9,7 @@ Vue.createApp({
     generation: 0, writing: false, timer: null,
     key: sessionStorage.getItem('owner') || '', open: false, saving: false,
     items: [], groups: [], query: '', filter: 'all', group: null, editing: null,
+    selected: null, comment: '', tagText: '',
     mode: '', name: '', raw: '', title: '', rating: 'like', target: null,
     error: '', notice: '', ratings,
     tabs: [{ id: 'all', name: 'All links' }, { id: 'pending', name: 'Unrated' }, ...ratings],
@@ -19,6 +20,7 @@ Vue.createApp({
   beforeUnmount() { clearTimeout(this.timer) },
   computed: {
     topic() { return this.groups.find(g => g.id === this.group) },
+    tags() { return this.tagText.split(',').map(tag => tag.trim()).filter(Boolean) },
     urls() { return this.raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) },
     scoped() { return this.items.filter(i => !this.group || i.groups.includes(this.group)) },
     counts() {
@@ -30,7 +32,7 @@ Vue.createApp({
       const term = this.query.toLowerCase().trim()
       return this.scoped.filter(i =>
         (this.filter === 'all' || (i.rating || 'pending') === this.filter) &&
-        [i.title, i.reason, i.url, i.metadata.title, i.metadata.channel,
+        [i.title, i.reason, i.url, i.user_comment, ...i.tags, i.metadata.title, i.metadata.channel,
           i.metadata.author, ...(i.metadata.tags || [])].some(s => s?.toLowerCase().includes(term)))
     },
   },
@@ -99,7 +101,14 @@ Vue.createApp({
         m.language, m.view_count != null ? m.view_count.toLocaleString() + ' views' : '',
       ].filter(Boolean).join(' · ')
     },
-    show(mode) {
+    removeTag(item, tag) {
+      if (confirm('Remove “' + tag + '” from this link?'))
+        this.run(() => this.api('/items/' + item.id + '/tags?tag=' + encodeURIComponent(tag), 'DELETE'))
+    },
+    show(mode, item = null) {
+      this.selected = item
+      this.comment = item?.user_comment || ''
+      this.tagText = ''
       this.mode = mode
       this.name = this.raw = this.title = this.error = ''
       this.rating = 'like'
@@ -111,13 +120,19 @@ Vue.createApp({
       await this.run(async () => {
         if (this.mode === 'links') {
           const result = await this.api('/items', 'POST', {
-            urls: this.urls, title: this.title, rating: this.rating, group_id: this.target,
+            urls: this.urls, title: this.title, tags: this.tags, rating: this.rating, group_id: this.target,
           })
           const added = result.filter(r => r.inserted).length
           this.notice = added + ' added · ' + (result.length - added) + ' already saved'
           this.group = this.target
           this.filter = 'all'
           this.query = ''
+        } else if (this.mode === 'comment') {
+          await this.api('/items/' + this.selected.id + '/comment', 'PUT', { user_comment: this.comment })
+          this.notice = this.comment.trim() ? 'Comment saved' : 'Comment removed'
+        } else if (this.mode === 'tags') {
+          await this.api('/items/' + this.selected.id + '/tags', 'POST', { tags: this.tags })
+          this.notice = 'Tags saved'
         } else {
           const group = await this.api('/groups', 'POST', { name: this.name })
           this.notice = 'Group ready · ' + group.name
@@ -136,7 +151,7 @@ Vue.createApp({
       this.run(() => this.api('/groups/' + group.id + '/' + item.id, checked ? 'POST' : 'DELETE'))
     },
     remove(item) {
-      if (confirm('Delete this link and its rating?\n' + item.url))
+      if (confirm('Delete this link, rating, comment and tags?\n' + item.url))
         this.run(() => this.api('/items/' + item.id, 'DELETE'))
     },
     deleteGroup() {
