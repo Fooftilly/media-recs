@@ -113,7 +113,7 @@ def routes(app, db, thumbnails):
 
     @app.delete("/agents/{agent_id}")
     def revoke(agent_id: int):
-        db.owner_change("DELETE FROM credentials WHERE id=?", (agent_id,))
+        access.revoke(db, agent_id)
 
     @app.get("/library")
     def library(params: Annotated[Browse, Query()]):

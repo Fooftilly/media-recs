@@ -13,10 +13,12 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import access
+import companion
 import management
 import owner_routes
 import transfer
@@ -37,7 +39,18 @@ def protect(app, key, port, public_ui=False, library=None):
 
     async def authorize(request: Request, call_next):
         origin = request.headers.get("origin")
-        if origin and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}:
+        browser_save = (
+            public_ui and request.method == "POST" and request.url.path == companion.SAVE_PATH
+        )
+        installer = (
+            public_ui and request.method == "GET" and request.url.path == "/assets/yt-recs.user.js"
+        )
+        if (
+            not installer
+            and not browser_save
+            and origin
+            and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+        ):
             return JSONResponse({"detail": "Invalid origin"}, 403)
         public = (
             public_ui
@@ -47,14 +60,16 @@ def protect(app, key, port, public_ui=False, library=None):
         header = request.headers.get("authorization", "")
         actor = None
         if not public:
-            if key and secrets.compare_digest(header.encode(), f"Bearer {key}".encode()):
+            if browser_save:
+                actor = await run_in_threadpool(companion.authenticate, library, header)
+            elif key and secrets.compare_digest(header.encode(), f"Bearer {key}".encode()):
                 actor = "local"
-            elif library is not None:
+            elif not public_ui and library is not None:
                 actor = access.authenticate(library, header)
             if not actor:
                 return JSONResponse({"detail": "Check your access key."}, 401)
         credential = access.credential.set(
-            access.digest(header[7:]) if library and actor != "local" else None
+            access.digest(header[7:]) if not public_ui and library and actor != "local" else None
         )
         token = access.identity.set(actor)
         try:
@@ -90,6 +105,7 @@ def owner_app(db, key):
     app = FastAPI(openapi_url=None, lifespan=lifespan)
 
     owner_routes.routes(app, db, thumbnails)
+    companion.routes(app, db)
     transfer.routes(app, db)
 
     @app.exception_handler(sqlite3.IntegrityError)
@@ -124,7 +140,7 @@ def owner_app(db, key):
     async def unavailable(request, exc):
         return JSONResponse({"detail": "Database unavailable. Refresh before retrying."}, 503)
 
-    return protect(app, key, OWNER_PORT, public_ui=True)
+    return protect(app, key, OWNER_PORT, public_ui=True, library=db)
 
 
 def agent_app(db, key=None):

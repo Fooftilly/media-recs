@@ -1,4 +1,5 @@
 <script setup>
+import YouTubeCompanion from './YouTubeCompanion.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary } from '../useLibrary'
 import { ref, toRefs } from 'vue'
@@ -95,6 +96,7 @@ function importPlaylist() {
     <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
     <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>
   </form>
+  <YouTubeCompanion />
   <h3>Rename or merge tags</h3>
   <form class="actions" @submit.prevent="mergeTags">
     <div

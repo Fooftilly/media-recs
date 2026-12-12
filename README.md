@@ -230,6 +230,39 @@ SQLite restore saves a timestamped copy of the current database first. It remove
 named credentials from a temporary copy and validates that copy before
 replacing the live database. Issue new keys after restoring. Keep backups outside the checkout.
 
+## Save a video directly from YouTube
+
+Keep the web app running on the same computer as your browser. You can
+close the library tab after setup.
+
+1. Enable a userscript manager such as Tampermonkey or Violentmonkey.
+2. Open **Library tools → YouTube companion → Install userscript**.
+   Confirm the installation in the manager. If your browser shows the
+   source, import the linked `.user.js` file in the manager.
+3. Enter a unique browser name, click **Create browser key** and copy the
+   key. This is a dedicated save-only key. Keep your owner and MCP keys private.
+4. Reload your YouTube tab. Click **Save to yt-recs** on a video, paste
+   the browser key into the first-use prompt and allow the manager to
+   contact `127.0.0.1` if it asks. Later saves take one click.
+
+The button follows watch pages, Shorts and live videos, including supported
+video links on mobile YouTube and YouTube Music. Only a click sends the video
+ID and, when available, a matching title. Playlist IDs and timestamps stay
+in the browser. The new item is **Unrated** and **pending**. Existing links
+keep their rating, comments, review status and source. Metadata uses the
+regular queue and respects your pause setting. Click **Refresh** in the
+library to see the item immediately.
+
+If a save stalls, the button offers **Retry** after eight seconds. Check
+that the app is running and click again. Retrying a saved video keeps its
+existing entry. There is no background upload queue. The userscript manager
+remembers the browser key across restarts.
+
+Use **Revoke browser key** in Library tools to disconnect
+a browser. To switch libraries or owner ports, create a new key and choose
+**Connect yt-recs** in the userscript manager menu on YouTube. **Forget
+yt-recs key** removes the local copy. SQLite restore clears browser keys.
+
 ## Connect an assistant
 
 Choose one transport. Run it under the same OS account as the UI.

@@ -207,6 +207,7 @@ test('each editor mode labels the dialog with its active heading', async () => {
 
 test('a successful export retry clears the earlier failure', async () => {
   const ui = reactive({
+    info: { tags: [], companions: [] },
     topic: null,
     error: '',
     api: vi
