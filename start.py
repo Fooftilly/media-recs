@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = ".venv/bin/python"
+SHUTDOWN_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def checkout_lock():
@@ -216,6 +217,10 @@ def chatgpt(lock, prepare):
 
 
 def interrupted(signum, _frame):
+    # The first signal starts unwinding the launcher. Further signals must
+    # not interrupt waits for the tunnel, owner and its metadata worker.
+    for sig in SHUTDOWN_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
     raise SystemExit(128 + signum)
 
 
@@ -241,7 +246,7 @@ def main():
         os.environ.pop("CONTROL_PLANE_API_KEY", None)
     os.chdir(ROOT)
     lock = checkout_lock()
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for signum in SHUTDOWN_SIGNALS:
         signal.signal(signum, interrupted)
     for command in ("uv", "node", "npm"):
         if not shutil.which(command):

@@ -76,11 +76,20 @@ class ChatGPTSetupTests(unittest.TestCase):
         binary.touch(mode=0o700)
         runner = Mock()
         secret = "sk-example-credential"
+        transport = {
+            "HTTP_PROXY": "http://proxy.example:8080",
+            "HTTPS_PROXY": "http://proxy.example:8443",
+            "NO_PROXY": "localhost,127.0.0.1",
+            "CA_BUNDLE": "/etc/example/ca.pem",
+        }
         with (
             patch.dict(
                 os.environ,
+                transport,
                 CONTROL_PLANE_BASE_URL="ignored",
+                TUNNEL_CLIENT_PROFILE="ignored",
                 MCP_SERVER_URL="ignored",
+                MCP_COMMAND="ignored",
                 YT_RECS_DB="custom.sqlite",
                 YT_RECS_AGENT_KEY="owner-only",
             ),
@@ -96,15 +105,36 @@ class ChatGPTSetupTests(unittest.TestCase):
         self.assertIn(ID, cmd)
         self.assertNotIn(secret, repr(cmd) + self.output.getvalue())
         self.assertEqual(env[setup.KEY], secret)
-        self.assertFalse(
-            {"MCP_SERVER_URL", "CONTROL_PLANE_BASE_URL", "YT_RECS_AGENT_KEY"} & env.keys()
-        )
+        blocked = {
+            "MCP_SERVER_URL",
+            "MCP_COMMAND",
+            "CONTROL_PLANE_BASE_URL",
+            "TUNNEL_CLIENT_PROFILE",
+            "YT_RECS_AGENT_KEY",
+        }
+        for child_env in (env, *(call.kwargs["env"] for call in runner.call_args_list)):
+            self.assertLessEqual(transport.items(), child_env.items())
+            self.assertFalse(blocked & child_env.keys())
         # Run the actual configured command with a stand-in for the stdio server.
         Path(".venv/bin/python").symlink_to(sys.executable)
         Path("agents.py").write_text(
-            "import os\nassert 'CONTROL_PLANE_API_KEY' not in os.environ\nassert os.environ['YT_RECS_DB']=='custom.sqlite'"
+            "import os\nassert 'CONTROL_PLANE_API_KEY' not in os.environ\n"
+            f"assert not {set(transport)!r} & os.environ.keys()\n"
+            "assert os.environ['YT_RECS_DB']=='custom.sqlite'"
         )
         subprocess.run(cmd[cmd.index("--mcp.command") + 1].split(), check=True, env=env, timeout=5)
+
+    def test_direct_connection_does_not_invent_network_settings(self):
+        runner = Mock()
+        with (
+            patch.dict(os.environ, {"HOME": str(self.root)}, clear=True),
+            patch("chatgpt_setup.choose_client", return_value=setup.MANAGED),
+            patch("builtins.input", return_value=ID),
+            patch("getpass.getpass", return_value="sk-example"),
+        ):
+            _, env = setup.configure(3, runner, False)
+        self.assertEqual(env, {"HOME": str(self.root), setup.KEY: "sk-example"})
+        self.assertEqual(runner.call_args.kwargs["env"], env)
 
     def test_failed_doctor_preserves_previous_id_and_never_launches(self):
         self.saved.parent.mkdir(parents=True)
@@ -219,6 +249,11 @@ print("Completed")
                 # Keep the separate lookup alive past the setup-command kill deadline.
                 with self.assertRaises(subprocess.TimeoutExpired):
                     supervisor.wait(timeout=2.5)
+                # Further interrupts must not cut the owner's cleanup short.
+                for _ in range(2):
+                    supervisor.send_signal(signal.SIGINT)
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        supervisor.wait(timeout=0.3)
                 with self.assertRaisesRegex(SystemExit, "already running"):
                     start.checkout_lock()
             finally:

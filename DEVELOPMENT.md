@@ -58,10 +58,12 @@ child exiting stops the other. Stop the tunnel first. Signal the owner
 with SIGTERM and hold the checkout lock until the owner has joined its
 worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
-The tunnel uses explicit flags in the checkout
-root and starts only `agents.py`. Keep the environment small, including
-`YT_RECS_DB` when set. Pass the runtime key only to the tunnel client's
-doctor and run commands. Strip it before executing the stdio agent.
+After the first shutdown signal, ignore repeated interrupts during cleanup.
+The tunnel uses explicit flags in the checkout root and starts only
+`agents.py`. Preserve `YT_RECS_DB` when set. Pass the runtime key and
+proxy and CA settings to the tunnel client's doctor and run commands.
+Strip them before executing the stdio agent. Keep profile, endpoint
+and MCP target overrides out of the tunnel environment.
 Keep config and downloads outside tracked files. Never connect a tunnel
 to the owner port. The tunnel's local readiness probe alone does not prove
 OpenAI accepted a poll. Even a successful poll needs a real tool call to

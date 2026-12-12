@@ -202,14 +202,15 @@ Run this in an interactive terminal on the PC that has your library.
 The tunnel starts `agents.py` directly. Anyone with access can read the
 library and add entries, groups and tags. The owner UI stays local.
 There is no per-user credential or revocation in this mode. Stop both
-processes with Ctrl+C. The tunnel closes first. The owner finishes any
-active metadata lookup before it exits. Wait for the terminal prompt
-before restarting. Remove tunnel access in OpenAI to revoke it.
+processes with Ctrl+C. The tunnel closes first. Further interrupts are
+ignored while the owner finishes any active metadata lookup. Wait for the
+terminal prompt before restarting. Remove tunnel access in OpenAI to revoke it.
 For per-agent credentials use [named agents](#named-agents-and-optional-remote-mcp).
 
-The health listener uses an available loopback port. If polling fails,
-check the tunnel ID, runtime key and workspace association. Setup-only
-checks cannot confirm account access. Use `--chatgpt --prepare` to refresh
+The tunnel client uses `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and
+`CA_BUNDLE` if set. The health listener uses an available loopback port.
+If polling fails, check the tunnel ID, runtime key and workspace association.
+Setup-only checks cannot confirm account access. Use `--chatgpt --prepare` to refresh
 the managed binary. Update external installations separately. The ordinary
 `--update` flag applies to the Git checkout. Omit `--offline` in ChatGPT mode.
 

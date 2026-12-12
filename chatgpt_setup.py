@@ -19,8 +19,14 @@ REPO = "openai/tunnel-client"
 MANAGED = Path(".venv/bin/tunnel-client")
 SETTINGS = "https://platform.openai.com/settings/organization/tunnels"
 KEY = "CONTROL_PLANE_API_KEY"
+TRANSPORT = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "CA_BUNDLE")
 # start.py runs in the checkout root, even when the path contains spaces.
-MCP_COMMAND = f"/usr/bin/env -u {KEY} .venv/bin/python agents.py"
+# Keep the runtime key and any proxy credentials out of the stdio child.
+MCP_COMMAND = (
+    "/usr/bin/env "
+    + " ".join(f"-u {name}" for name in (KEY, *TRANSPORT))
+    + " .venv/bin/python agents.py"
+)
 
 
 def download(url, limit):
@@ -130,7 +136,8 @@ def configure(lock, run, prepare):
         previous = path.read_text().strip() if path.is_file() else ""
         selected = tunnel_id(previous)
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
-        env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "YT_RECS_DB") if k in os.environ}
+        allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", *TRANSPORT)
+        env = {k: os.environ[k] for k in allowed if k in os.environ}
         env[KEY] = runtime_key()
     except EOFError:
         sys.exit("Setup cancelled. Run ./start.py --chatgpt in a terminal.")
