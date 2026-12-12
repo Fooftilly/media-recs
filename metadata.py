@@ -1,9 +1,12 @@
 """Owner-side enrichment. Pending work and the last good result live in SQLite."""
+
 import http.client
 import ipaddress
 import json
 import logging
+import os
 import re
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -21,17 +24,91 @@ class Unavailable(Exception):
     """The source explicitly reports removal or restricted availability."""
 
 
+def run_bounded(command, *, timeout, input=None):
+    """Keep child runtimes in one process group and reap the direct child."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=os.name == "posix",
+        encoding="utf-8",
+        errors="replace",
+    ) as child:
+        try:
+            out, err = child.communicate(input, timeout=timeout)
+        except BaseException:
+            try:
+                if os.name == "posix":
+                    os.killpg(child.pid, signal.SIGKILL)
+                else:
+                    child.kill()
+            except ProcessLookupError:
+                pass
+            child.communicate()
+            raise
+        return subprocess.CompletedProcess(command, child.returncode, out, err)
+
+
+def failure(exc):
+    message = str(exc).lower()
+    if isinstance(exc, Unavailable):
+        return "Unavailable · the source reports a private, removed or missing item."
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)) or "timed out" in message:
+        return "Timeout · retry later."
+    if "certificate" in message or "ssl" in message:
+        return "TLS · check the certificate chain and system clock."
+    if "429" in message or "too many requests" in message:
+        return "Rate limited · wait before retrying."
+    if "public web" in message or "nonstandard" in message:
+        return "Unsupported address · use a public HTTP(S) site on its default port."
+    if (
+        "resolve" in message
+        or "resolution" in message
+        or "network" in message
+        or "getaddrinfo" in message
+    ):
+        return "Network · check connectivity and DNS."
+    if "403" in message or "sign in" in message:
+        return "Access denied · the source may require sign-in."
+    if "module" in message or "javascript" in message:
+        return "Dependency · run python manage.py doctor."
+    return "Extraction failed · check the source or correct the metadata manually."
+
+
 def video_metadata(video_id):
-    result = subprocess.run([
-        sys.executable, "-I", "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs",
-        "--no-playlist", "--skip-download", "--dump-single-json", "--socket-timeout", "8",
-        "--retries", "1", "--extractor-retries", "1", "--", WATCH_PREFIX + video_id,
-    ], capture_output=True, timeout=40, encoding="utf-8", errors="replace")
+    result = run_bounded(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "yt_dlp",
+            "--ignore-config",
+            "--no-plugin-dirs",
+            "--js-runtimes",
+            "node",
+            "--no-playlist",
+            "--skip-download",
+            "--dump-single-json",
+            "--socket-timeout",
+            "8",
+            "--retries",
+            "1",
+            "--extractor-retries",
+            "1",
+            "--",
+            WATCH_PREFIX + video_id,
+        ],
+        timeout=40,
+    )
     if result.returncode:
-        if re.search(r"video unavailable|private video|video has been removed|video has been deleted",
-                     result.stderr, re.I):
+        if re.search(
+            r"video unavailable|private video|video has been removed|video has been deleted",
+            result.stderr,
+            re.IGNORECASE,
+        ):
             raise Unavailable
-        raise ValueError("YouTube lookup failed")
+        raise ValueError(result.stderr)
     info = json.loads(result.stdout)
     if info.get("id") != video_id or not info.get("title"):
         raise ValueError("Missing or mismatched video")
@@ -104,17 +181,21 @@ def public_connection(parts):
         ip = ipaddress.ip_address(address[0])
         if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise ValueError("Only public web addresses can be fetched")
-    family, socktype, proto, _, address = addresses[0]
 
     def connect(_endpoint, timeout, source_address):
-        sock = socket.socket(family, socktype, proto)
-        try:
-            sock.settimeout(timeout)
-            sock.connect(address)
-            return sock
-        except OSError:
-            sock.close()
-            raise
+        last = OSError("No address available")
+        for family, socktype, proto, _, address in addresses:
+            sock = None
+            try:
+                sock = socket.socket(family, socktype, proto)
+                sock.settimeout(timeout)
+                sock.connect(address)
+                return sock
+            except OSError as exc:
+                last = exc
+                if sock is not None:
+                    sock.close()
+        raise last
 
     connection._create_connection = connect
     return connection
@@ -139,7 +220,8 @@ def page_metadata(url):
                 if response.status in (404, 410):
                     raise Unavailable
                 if response.status != 200 or response.headers.get_content_type() not in (
-                    "text/html", "application/xhtml+xml"
+                    "text/html",
+                    "application/xhtml+xml",
                 ):
                     raise ValueError("Expected HTML")
                 parser = PageHead()
@@ -158,48 +240,79 @@ def fetch(item):
     if item["youtube_id"]:
         return video_metadata(item["youtube_id"])
     # Bound total runtime, including DNS, redirects and slow response bodies.
-    result = subprocess.run([sys.executable, __file__], input=item["url"], text=True,
-                            capture_output=True, timeout=25)
+    result = run_bounded([sys.executable, __file__], input=item["url"], timeout=25)
     if result.returncode == 2:
         raise Unavailable
-    result.check_returncode()
+    if result.returncode:
+        raise ValueError(result.stderr)
     return json.loads(result.stdout)
 
 
 def process_one(library):
-    now = int(time.time())
     with library.connect() as db:
-        item = db.execute("""SELECT id,youtube_id,url FROM items WHERE next_refresh<=?
-                           ORDER BY next_refresh,id LIMIT 1""", (now,)).fetchone()
-    if item is None:
-        return False
-
-    # Never hold a transaction open during network I/O.
-    payload = None
+        db.execute("BEGIN IMMEDIATE")
+        settings = db.execute("SELECT * FROM settings").fetchone()
+        item = db.execute(
+            """SELECT id,youtube_id,url,revision FROM items
+            WHERE next_refresh<=unixepoch() AND (? OR next_refresh=-1)
+            ORDER BY next_refresh,id LIMIT 1""",
+            (settings["automatic"],),
+        ).fetchone()
+        if item is None:
+            return False
+        epoch = db.execute("SELECT epoch FROM runtime").fetchone()[0]
+        db.execute("UPDATE runtime SET active=?", (item["id"],))
+    payload = error = None
+    status = "ready"
     try:
         payload = json.dumps(fetch(item), allow_nan=False)
-        status, delay = "ready", 7 * DAY
-    except Unavailable:
-        status, delay = "unavailable", 7 * DAY
-    except Exception as exc:
-        logging.warning("Metadata for item %d failed (%s)", item["id"], type(exc).__name__)
-        status, delay = "failed", DAY
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        http.client.HTTPException,
+        Unavailable,
+    ) as exc:
+        error = failure(exc)
+        status = "unavailable" if isinstance(exc, Unavailable) else "failed"
     finished = int(time.time())
     with library.connect() as db:
-        db.execute("""UPDATE items SET metadata=coalesce(?,metadata),
-                      refreshed_at=coalesce(?,refreshed_at), metadata_status=?,
-                      last_attempt=?, next_refresh=? WHERE id=?""",
-                   (payload, finished if payload else None, status, finished,
-                    finished + delay, item["id"]))
+        db.execute("BEGIN IMMEDIATE")
+        settings = db.execute("SELECT * FROM settings").fetchone()
+        delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
+        db.execute(
+            """UPDATE items SET metadata=coalesce(?,metadata),
+                  refreshed_at=coalesce(?,refreshed_at),metadata_status=?,failure=?,
+                  last_attempt=?,next_refresh=? WHERE id=? AND revision=?
+                  AND (SELECT epoch FROM runtime)=?""",
+            (
+                payload,
+                finished if payload else None,
+                status,
+                error,
+                finished,
+                finished + delay,
+                item["id"],
+                item["revision"],
+                epoch,
+            ),
+        )
+        db.execute("UPDATE runtime SET active=NULL WHERE epoch=?", (epoch,))
     return True
 
 
 def worker(library, stop):
+    with library.connect() as db:
+        db.execute("UPDATE runtime SET active=NULL")
     while not stop.is_set():
         try:
             worked = process_one(library)
         except sqlite3.Error:
-            logging.exception("Metadata queue unavailable")
+            logging.getLogger(__name__).exception("Metadata queue unavailable")
             worked = False
         stop.wait(1 if worked else 3)
 
