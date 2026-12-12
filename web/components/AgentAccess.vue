@@ -39,7 +39,7 @@ onUnmounted(() => {
   <h2>Agent access</h2>
   <h3>ChatGPT tunnel · {{ connection.state }}</h3>
   <p v-if="connection.last_success">
-    Last healthy check {{ new Date(connection.last_success * 1000).toLocaleString() }}
+    Last successful poll {{ new Date(connection.last_success * 1000).toLocaleString() }}
   </p>
   <p v-if="connection.error">
     Last error · {{ connection.error }}
