@@ -84,6 +84,11 @@ export function useRequests(ui, api, getQuery, broadcast) {
     if (direction || mode === 'user') ui.edgeError = null
     ui.loadingPage = needsPage()
     if (mode === 'user' || mode === 'browse') ui.error = ui.notice = pollError = ''
+    // The main area becomes inert during writes, so the drop event may never arrive.
+    if (action && ui.draggedLater) {
+      ui.draggedLater = null
+      ui.error = 'Queue move cancelled while saving. Drag again after the save finishes.'
+    }
     let committed = false
     let query = getQuery()
     // Browsing cannot cancel a write. Its refresh can still be superseded.

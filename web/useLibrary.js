@@ -52,6 +52,7 @@ function initialState() {
     versions: {},
     filters: {},
     activeView: null,
+    draggedLater: null,
     query: '',
     filter: 'all',
     group: null,
