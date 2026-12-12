@@ -4,7 +4,36 @@ const ratings = [
   { id: 'dislike', name: 'Disliked', label: 'Dislike' },
 ]
 
+const thumbnail = {
+  mounted(el, {value}) {
+    const controller = new AbortController()
+    const observer = new IntersectionObserver(async entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      try {
+        const response = await fetch('/items/' + value.id + '/thumbnail', {
+          headers: {Authorization: 'Bearer ' + value.owner},
+          signal: controller.signal,
+        })
+        if (response.status !== 200) { el.hidden = true; return }
+        const blob = await response.blob()
+        if (!controller.signal.aborted) el.src = URL.createObjectURL(blob)
+      } catch {
+        el.hidden = true
+      }
+    })
+    observer.observe(el)
+    el.releaseThumbnail = () => {
+      observer.disconnect()
+      controller.abort()
+      if (el.src) URL.revokeObjectURL(el.src)
+    }
+  },
+  unmounted(el) { el.releaseThumbnail() },
+}
+
 Vue.createApp({
+  directives: {thumbnail},
   data: () => ({
     info: {}, settings: null, health: {}, panel: '', checked: [], filters: {},
     options: {kind:['video','page'], status:['pending','watched','dismissed'], source:['owner','agent'],
@@ -14,7 +43,7 @@ Vue.createApp({
     rule: {kind:'topic',preference:'exclude',value:''},
     correctionFields: ['title','channel','channel_id','author','description','published','language','duration_seconds'],
     fixes:{}, language:'en', transcript:'',
-    generation: 0, writing: false, timer: null,
+    generation: 0, writing: false, timer: null, pollFailures: 0, pollError: '',
     key: sessionStorage.getItem('owner') || '', open: false, saving: false,
     items: [], groups: [], query: '', filter: 'all', group: null, editing: null,
     selected: null, comment: '', tagText: '',
@@ -25,7 +54,7 @@ Vue.createApp({
   mounted() {
     if (this.key) this.refresh()
   },
-  beforeUnmount() { clearTimeout(this.timer) },
+  beforeUnmount() { this.stopPolling() },
   watch: {
     filters: {deep:true, handler() { this.page = 1 }},
     query() { this.page=1 }, filter() { this.page=1 }, group() { this.page=1 },
@@ -173,8 +202,13 @@ Vue.createApp({
       })
     },
 
-    lock() {
+    stopPolling() {
       this.generation++
+      this.open = false
+      clearTimeout(this.timer)
+    },
+    lock() {
+      this.stopPolling()
       sessionStorage.removeItem('owner')
       location.reload()
     },
@@ -212,21 +246,28 @@ Vue.createApp({
       if (!this.topic) this.group = null
       sessionStorage.setItem('owner', this.key)
       this.open = true
-      if (data.active || (data.due && data.settings?.automatic) || data.manual) {
-        this.timer = setTimeout(() => {
-          this.run(null, true)
-        }, 5000)
-      }
+    },
+    schedulePoll(version) {
+      const {active, due, settings, manual} = this.info
+      if (!this.open || !(active || (due && settings?.automatic) || manual)) return
+      const delay = Math.min(60000, 5000 * 2 ** this.pollFailures)
+      this.timer = setTimeout(() => {
+        if (version === this.generation && this.open) return this.run(null, true)
+      }, delay)
     },
     async run(action, quiet = false) {
       if (this.writing) { this.error = "Wait for the current save to finish."; return }
       clearTimeout(this.timer)
       const version = ++this.generation
       this.writing = Boolean(action)
-      if (!quiet) this.error = this.notice = ''
+      if (!quiet) this.error = this.notice = this.pollError = ''
       try {
         if (action) await action()
         await this.load(version)
+        if (version !== this.generation) return
+        this.pollFailures = 0
+        if (this.error === this.pollError) this.error = ''
+        this.pollError = ''
       } catch (error) {
         if (version !== this.generation) return
         if (error.status === 401) {
@@ -234,9 +275,17 @@ Vue.createApp({
           sessionStorage.removeItem('owner')
           this.open = false
         }
-        this.error = error.message
+        if (quiet && this.open) {
+          this.pollFailures = Math.min(4, this.pollFailures + 1)
+          if (!this.error || this.error === this.pollError) this.error = this.pollError = error.message
+        } else {
+          this.error = error.message
+        }
       } finally {
-        if (version === this.generation) this.writing = false
+        if (version === this.generation) {
+          this.writing = false
+          this.schedulePoll(version)
+        }
       }
     },
     refresh() { return this.run(null) },
