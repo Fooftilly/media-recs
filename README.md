@@ -354,7 +354,10 @@ playback permission. Automatic features require separate opt-in.
   playback in the manager menu before tracking continues. If another tab
   clears the position, Resume keeps your current time. Restart seeks to zero.
 - Mark completed videos watched uses the player end event. It changes pending
-  videos only. Neither playback feature adds new videos to the library.
+  videos only. It works without position tracking. A delayed completion
+  cannot change a video deleted and restored or saved again. Update the
+  userscript along with the app to get this protection. Neither playback
+  feature adds new videos to the library.
 - Offline saves keep up to 100 clicked IDs and titles in userscript storage.
   They retry while YouTube is open. You can manually retry from the menu.
   Disabling the queue or confirming a key change discards unsent entries.

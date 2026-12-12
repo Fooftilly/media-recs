@@ -277,7 +277,7 @@ for (const seconds of [50, 0]) {
       await expect.poll(async () => page.evaluate(() => window.sent.at(-1)?.seconds)).toBe(seconds)
       await navigate(page, second)
       release()
-      await expect.poll(() => sent(page)).toContain('watched')
+      await expect.poll(() => sent(page)).toContain('complete')
       const writes = await page.evaluate(() => window.sent.slice(-2))
       expect(writes).toMatchObject([
         {
@@ -287,7 +287,13 @@ for (const seconds of [50, 0]) {
           revision: seconds ? 1 : 0,
           key: 'Bearer ' + original,
         },
-        { video_id: first, action: 'watched', key: 'Bearer ' + original },
+        {
+          video_id: first,
+          action: 'complete',
+          item_id: 1,
+          revision: seconds ? 2 : 1,
+          key: 'Bearer ' + original,
+        },
       ])
     },
   )
@@ -680,5 +686,56 @@ test('deferred completion cannot cross a new pairing with the same library key',
   await finish(page)
   await expect
     .poll(() => sent(page))
-    .toEqual(['resume', 'progress', 'resume', 'progress', 'watched'])
+    .toEqual(['resume', 'progress', 'resume', 'progress', 'complete'])
+})
+
+test('a deferred end cannot mark a replacement watched after a stale reset', async ({
+  page,
+  request,
+}) => {
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  await fixture(
+    page,
+    request,
+    'watch?v=' + first,
+    { progress: true, watched: true },
+    async ({ body }) => {
+      if (body.action === 'resume') return { item_id: 1, revision: 6, seconds: 0 }
+      if (body.seconds === 50) {
+        await held
+        return { ok: true, item_id: 1, revision: 7 }
+      }
+      return { status: 409 }
+    },
+  )
+  await pause(page, 50)
+  await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+  await finish(page)
+  release()
+  await expect
+    .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
+    .toContain('Position changed')
+  expect(await sent(page)).toEqual(['resume', 'progress', 'progress'])
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+    seconds: 0,
+    item_id: 1,
+    revision: 7,
+  })
+})
+
+test('watched-only completion uses a saved target without reading progress', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'watch?v=' + first, { watched: true }, () => ({
+    item_id: 4,
+    revision: 3,
+  }))
+  await finish(page)
+  await expect.poll(() => sent(page)).toEqual(['watch_target', 'complete'])
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+    item_id: 4,
+    revision: 3,
+  })
 })

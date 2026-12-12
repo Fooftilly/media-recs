@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.7
+// @version      2.2.8
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -356,7 +356,9 @@
     syncPairing()
     const id = currentVideoId(),
       key = keyNow()
-    if (!portOf(key) || (!enabled('progress') && !enabled('watched'))) return
+    const progress = enabled('progress')
+    const watched = ended && enabled('watched')
+    if (!portOf(key) || (!progress && !watched)) return
     const node = player(id)
     const session = current?.playback
     if (
@@ -374,66 +376,76 @@
     // before an earlier write settles. Capture both opt-ins at the event.
     const previous = session.updating
     if (previous && !ended) return
-    const progress = enabled('progress')
-    const watched = ended && enabled('watched')
     // A completed video may outlive navigation, but never its pairing.
     const valid = (name) => session.pairing === pairingId() && key === keyNow() && enabled(name)
     const canSend = (name) =>
       valid(name) && (ended || (current?.playback === session && id === currentVideoId()))
-    const report = async (name, values) => {
-      if (!canSend(name)) return
-      try {
-        const result = await action(key, id, name, values)
-        // An end queued before auto-advance still needs this write's revision.
-        if (!valid(name)) return
-        if (name === 'progress') {
-          session.position = seconds
-          session.revision = result.revision
-          session.resolved = true
-          session.pendingResume = false
-        }
-      } catch (status) {
-        if (!valid(name)) return
-        if (name === 'progress' && status === 409 && current?.playback === session) {
-          session.resolved = false
-          session.pendingResume = true
-          current.button.textContent = notice(status)
-        }
-        if (current?.playback === session && status === 403)
-          current.button.textContent = notice(status)
-      }
+    function warn(status) {
+      if (current?.playback === session && (status === 403 || status === 409))
+        current.button.textContent = notice(status)
     }
     async function track() {
-      if (session.pendingResume || !canSend('progress')) return
-      if (!session.resolved) {
-        try {
+      if (!canSend('progress')) return false
+      if (session.pendingResume) return true
+      try {
+        if (!session.resolved) {
           const { seconds: saved, revision, item_id } = await action(key, id, 'resume')
-          if (session.resolved || !canSend('progress')) return
-          // An end before our first poll may only initialize an empty record.
-          // Never re-read and retry a stale completion against a newer revision.
+          if (session.resolved || !valid('progress')) return false
+          // Keep the original target even if tracking needs an explicit resume.
+          session.itemId = item_id
+          session.revision = revision
           if (saved > 0 || (ended && revision !== 0)) {
             session.pendingResume = true
             if (current?.playback === session)
               current.button.textContent = 'Saved · Choose Resume or Restart in menu'
-            return
+            return true
           }
-          if (saved !== 0) return
-          session.itemId = item_id
-          session.revision = revision
+          if (saved !== 0) return false
           session.resolved = true
-        } catch (status) {
-          if (valid('progress') && current?.playback === session && status === 403)
-            current.button.textContent = notice(status)
-          return
         }
+        if (!canSend('progress')) return false
+        if (ended || seconds !== session.position) {
+          const result = await action(key, id, 'progress', {
+            seconds,
+            item_id: session.itemId,
+            revision: session.revision,
+          })
+          // An end queued before auto-advance still needs this write's revision.
+          if (!valid('progress')) return false
+          session.position = seconds
+          session.revision = result.revision
+        }
+        return true
+      } catch (status) {
+        if (!valid('progress')) return false
+        if (status === 409) {
+          session.resolved = false
+          session.pendingResume = true
+        }
+        warn(status)
+        // A watched-only key does not need permission to read progress.
+        return status === 403
       }
-      if (ended || seconds !== session.position)
-        await report('progress', { seconds, item_id: session.itemId, revision: session.revision })
+    }
+    async function complete() {
+      if (!canSend('watched')) return
+      try {
+        const target = session.itemId
+          ? { item_id: session.itemId, revision: session.revision }
+          : await action(key, id, 'watch_target')
+        if (canSend('watched')) await action(key, id, 'complete', target)
+      } catch (status) {
+        if (valid('watched')) warn(status)
+      }
     }
     const update = (async () => {
-      if (previous) await previous
-      if (progress) await track()
-      if (watched) await report('watched')
+      if (previous) {
+        // Never look up a replacement item after waiting for another request.
+        if (!(await previous) || !session.itemId) return false
+      }
+      if (progress && !(await track())) return false
+      if (watched) await complete()
+      return true
     })()
     session.updating = update
     try {
