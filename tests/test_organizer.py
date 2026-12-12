@@ -222,3 +222,15 @@ class OrganizerTests(LibraryCase):
         for field in ("tags_all", "tags_any"):
             self.assertEqual(self.owner.get("/page", params={field: tag}).json()["total"], 1)
         self.assertEqual(self.owner.get("/page", params={"tags_none": tag}).json()["total"], 2)
+
+    def test_similar_tags_return_valid_display_names_for_merge(self):
+        prefix = "Straße " + "x" * 52
+        first, second = prefix + "a", prefix + "B"
+        for item, name in enumerate((first, second), 1):
+            self.owner.post(f"/items/{item}/tags", json={"tags": [name]}).raise_for_status()
+        rows = self.owner.get("/organize", params={"kind": "tags", "q": prefix}).json()
+        self.assertEqual(rows[0]["similar"], [second])
+        self.owner.post(
+            "/tags/merge", json={"old": first, "new": rows[0]["similar"][0]}
+        ).raise_for_status()
+        self.assertEqual(self.owner.get("/page", params={"tag": second}).json()["total"], 2)

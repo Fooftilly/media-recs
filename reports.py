@@ -122,11 +122,13 @@ def tags(db, query="", offset=0, rare=False):
     for row in result:
         key = row.pop("tag_key")
         options = db.execute(
-            """SELECT DISTINCT tag_key FROM item_tags WHERE tag_key!=? AND
-         substr(tag_key,1,1)=? AND abs(length(tag_key)-?)<=3 ORDER BY tag_key LIMIT 200""",
+            """SELECT tag_key,min(name) FROM item_tags WHERE tag_key!=? AND
+         substr(tag_key,1,1)=? AND abs(length(tag_key)-?)<=3 GROUP BY tag_key ORDER BY tag_key LIMIT 200""",
             (key, key[:1], len(key)),
         )
-        row["similar"] = [k for (k,) in options if SequenceMatcher(None, k, key).ratio() >= 0.8][:4]
+        row["similar"] = [
+            name for k, name in options if SequenceMatcher(None, k, key).ratio() >= 0.8
+        ][:4]
     return result
 
 
