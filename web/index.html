@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>yt-recs · Library</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script defer src="/vue.js"></script>
+  <script defer src="/web/app.js"></script>
+</head>
+<body>
+<div id="app" v-cloak>
+  <form v-if="!open" class="login" @submit.prevent="refresh">
+    <strong><i>▶</i> yt-recs</strong>
+    <h1>Your library</h1>
+    <label>Paste the owner key printed by the web server.
+      <input type="password" required v-model.trim="key" autofocus autocomplete="off">
+    </label>
+    <p role="alert" v-if="error">{{error}}</p>
+    <button class="primary">Open library</button>
+  </form>
+  <div v-else class="shell">
+    <aside>
+      <strong><i>▶</i> yt-recs</strong>
+      <small>Library</small>
+      <button v-for="tab in tabs" :class="{active:filter===tab.id}"
+              @click="filter=tab.id">{{tab.name}} <b>{{counts[tab.id]}}</b></button>
+      <small>Topics</small>
+      <button :class="{active:group===null}" @click="group=null">All topics</button>
+      <button v-for="g in groups" :key="g.id" :class="{active:group===g.id}"
+              @click="group=g.id">{{g.name}}</button>
+      <button @click="show('topic')">＋ New group</button>
+      <button class="lock" @click="lock">Lock library</button>
+    </aside>
+    <main>
+      <header>
+        <div><small>{{topic?.name || 'All topics'}}</small>
+          <h1>{{tabs.find(t=>t.id===filter).name}}</h1></div>
+        <button class="primary" @click="show('links')">＋ Add links</button>
+      </header>
+      <div class="tools">
+        <input type="search" placeholder="Search titles, URLs and reasons" aria-label="Search" v-model="query">
+        <button @click="refresh">↻ Refresh</button>
+        <button v-if="topic" class="danger" @click="deleteGroup">Delete group</button>
+      </div>
+      <p v-if="error" role="alert">{{error}}</p>
+      <p role="status" v-if="notice">{{notice}}</p>
+      <section v-if="!shown.length">
+        <h2>{{items.length ? 'No matching links' : 'Start with a few favorites'}}</h2>
+        <p>{{items.length ? 'Try a different filter or add links.' : 'Add YouTube videos or articles you enjoyed. Dislikes help your assistant narrow down its picks, too.'}}</p>
+        <button @click="show('links')">Add links</button>
+      </section>
+      <article v-for="item in shown" :key="item.id">
+        <div class="icon" :class="item.kind">{{item.kind==='video'?'▶':'▤'}}</div>
+        <div class="entry">
+          <small>{{item.source==='agent'?'Agent pick':'Your link'}} · {{item.kind==='video'?'YouTube':'Web page'}} · {{item.created.slice(0,10)}}</small>
+          <a :href="item.url" target="_blank" rel="noopener noreferrer">{{item.title || item.url}} ↗</a>
+          <p v-if="item.reason">{{item.reason}}</p>
+          <div class="actions">
+            <button v-for="r in ratings" :class="r.id" :aria-pressed="item.rating===r.id"
+                    @click="rate(item,r.id)">{{r.label}}</button>
+            <button @click="editGroups(item)">Groups ({{item.groups.length}})</button>
+            <button class="danger" @click="remove(item)">Delete</button>
+          </div>
+          <div v-if="editing===item.id" class="actions">
+            <label v-for="g in groups"><input type="checkbox" :checked="item.groups.includes(g.id)"
+                     @change="membership(item,g,$event)">{{g.name}}</label>
+            <button @click="show('topic')">＋ New group</button>
+          </div>
+        </div>
+      </article>
+    </main>
+    <dialog ref="dialog" @close="error=''">
+      <form @submit.prevent="submit">
+        <template v-if="mode==='links'">
+          <h2>Add links</h2>
+          <label>One YouTube or web address per line (up to 200)
+            <textarea v-model="raw" required rows="5" placeholder="https://…"></textarea>
+          </label>
+          <label v-if="urls.length<=1">Title or topic (optional)
+            <input v-model="title" maxlength="250">
+          </label>
+          <label>Rating for all links
+            <select v-model="rating"><option v-for="r in ratings" :value="r.id">{{r.label}}</option></select>
+          </label>
+          <label>Group
+            <select v-model="target"><option :value="null">No new group</option>
+              <option v-for="g in groups" :value="g.id">{{g.name}}</option></select>
+          </label>
+          <p>Existing links keep their title and get the selected rating.</p>
+        </template>
+        <template v-else>
+          <h2>New group</h2>
+          <label>Topic name<input v-model.trim="name" maxlength="80" required></label>
+        </template>
+        <p role="alert" v-if="error">{{error}}</p>
+        <div class="actions">
+          <button type="button" @click="$refs.dialog.close()">Cancel</button>
+          <button class="primary" :disabled="saving">{{mode==='links'?'Save links':'Create group'}}</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+</div>
+</body>
+</html>
