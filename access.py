@@ -1,0 +1,63 @@
+"""Local settings and named MCP credentials. The database stores digests only."""
+
+import hashlib
+import os
+import secrets
+from contextvars import ContextVar
+from functools import wraps
+
+OWNER_PORT = int(os.getenv("YT_RECS_OWNER_PORT", "8793"))
+MCP_PORT = int(os.getenv("YT_RECS_MCP_PORT", "8792"))
+REMOTE_PORT = int(os.getenv("YT_RECS_REMOTE_PORT", "8794"))
+PORTS = (OWNER_PORT, MCP_PORT, REMOTE_PORT)
+if len(set(PORTS)) != 3 or any(p == 8791 or not 1 <= p <= 65535 for p in PORTS):
+    raise ValueError("Choose distinct ports between 1 and 65535. Port 8791 is reserved.")
+
+identity = ContextVar("agent", default="stdio")
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def issue(library, name):
+    name = name.strip()
+    if not 1 <= len(name) <= 80 or name.casefold() in {"stdio", "local"}:
+        raise ValueError("Choose a unique agent name (1–80 characters, excluding stdio and local).")
+    token = secrets.token_urlsafe(32)
+    with library.connect() as db:
+        db.execute("INSERT INTO credentials(name,digest) VALUES(?,?)", (name, digest(token)))
+    return {"name": name, "token": token}
+
+
+def authenticate(library, header):
+    if not header.startswith("Bearer "):
+        return None
+    with library.connect() as db:
+        row = db.execute(
+            "SELECT name FROM credentials WHERE digest=?", (digest(header[7:]),)
+        ).fetchone()
+        return row[0] if row else None
+
+
+def audited(library):
+    def decorate(fn):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            outcome = "failed"
+            try:
+                result = fn(*args, **kwargs)
+                outcome = "ok"
+                if fn.__name__ == "recommend_videos":
+                    outcome = f"{sum(r['inserted'] for r in result)} added, {sum('blocked' in r for r in result)} blocked"
+                return result
+            finally:
+                with library.connect() as db:
+                    db.execute(
+                        "INSERT INTO history(agent,operation,outcome) VALUES(?,?,?)",
+                        (identity.get(), fn.__name__, outcome),
+                    )
+
+        return call
+
+    return decorate
