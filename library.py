@@ -4,7 +4,6 @@ import json
 import os
 import re
 import sqlite3
-import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -82,7 +81,7 @@ def link(key, kind):
 
 
 def tag_name(value):
-    name = unicodedata.normalize("NFC", " ".join(value.split()))
+    name = catalog.normalize_phrase(value)
     if not 1 <= len(name) <= 60 or "," in name or "\x00" in name:
         raise ValueError("Each tag needs 1–60 characters without commas.")
     return name
@@ -247,12 +246,13 @@ class Library:
                     raise ValueError("Agents can only recommend unrated YouTube videos.")
                 column = "youtube_id" if kind == "video" else "url"
                 candidate = candidates[index - 1] if candidates else None
+                topics = [tag_name(t) for t in candidate.topics] if candidate else []
                 if candidate:
                     block = catalog.excluded(
                         policy,
                         key,
                         [candidate.channel, candidate.channel_id],
-                        [title, reason, group[0] if group else "", *candidate.topics],
+                        [title, reason, group[0] if group else "", *topics],
                         True,
                     )
                     if block:
@@ -279,8 +279,8 @@ class Library:
                 )
                 added = bool(result.rowcount)
                 item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
-                if added and candidate and candidate.topics:
-                    insert_tags(db, item_id, candidate.topics, "agent")
+                if added and topics:
+                    insert_tags(db, item_id, topics, "agent")
                 if not added and skip_known:
                     results.append({"id": item_id, "url": link(key, kind), "inserted": False})
                     continue
