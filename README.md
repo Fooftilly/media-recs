@@ -27,8 +27,8 @@ to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-export YT_RECS_DB="$HOME/.yt-recs/taste.sqlite3"
-./start.py --chatgpt
+export YT_RECS_DB="$HOME/.yt-recs/organized-library.sqlite3"
+./start.py --update --chatgpt --remember
 ```
 
 Set the same path on subsequent launches. In the new empty library choose

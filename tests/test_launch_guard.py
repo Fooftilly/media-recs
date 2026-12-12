@@ -49,5 +49,6 @@ class GuardTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "missing"):
                     guard.preferences(args)
             else:
+                self.assertEqual(guard.selected_database(), self.path)
                 path, keep, _ = guard.preferences(args)
                 self.assertEqual((path, keep, args.chatgpt), (self.path, 3, True))

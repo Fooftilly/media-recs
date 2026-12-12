@@ -16,10 +16,9 @@ from pathlib import Path
 
 from packaging.version import Version
 
-import discovery
-import organizer
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
-from library import DEFAULT_DB, Library, check_schema
+from launch_guard import selected_database
+from library import Library, check_schema
 
 
 def diagnostics(library):
@@ -80,8 +79,6 @@ def restore(library, path):
             source.backup(staged)
         check_schema(staged)
         with staged:
-            organizer.install(staged)
-            discovery.install(staged)
             staged.execute("DELETE FROM credentials")
             staged.execute("UPDATE runtime SET active=NULL,epoch=epoch+1")
         if (
@@ -134,7 +131,7 @@ if __name__ == "__main__":
         print(json.dumps(tunnel(args.host, args.uuid, args.credentials), indent=2))
     elif args.command == "doctor":
         try:
-            report = diagnostics(Library())
+            report = diagnostics(Library(selected_database()))
         except ValueError as exc:
             sys.exit(
                 f"{exc} Keep the original file. Use the matching build to export JSON, then choose --database with an unused path and Replace from archive in Library tools."
@@ -147,13 +144,14 @@ if __name__ == "__main__":
             )
         )
     elif args.command == "backup":
-        backup(Library(), args.file)
+        backup(Library(selected_database()), args.file)
     else:
-        if DEFAULT_DB.exists():
-            backup(Library(), Path(str(DEFAULT_DB) + f".before-restore-{time.time_ns()}.sqlite3"))
+        path = selected_database()
+        if path.exists():
+            backup(Library(path), Path(str(path) + f".before-restore-{time.time_ns()}.sqlite3"))
         if args.command == "restore-archive":
             from transfer import restore_file
 
-            print(json.dumps(restore_file(Library(), args.file)))
+            print(json.dumps(restore_file(Library(path), args.file)))
         else:
-            restore(Library(), args.file)
+            restore(Library(path), args.file)

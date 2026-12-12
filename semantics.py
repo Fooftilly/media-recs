@@ -14,7 +14,7 @@ STOP = set(
 
 
 def install(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS embeddings(
+    db.execute("""CREATE TABLE embeddings(
        item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, vector TEXT NOT NULL)""")
     for table, key, events in (
         ("items", "id", ("INSERT", "DELETE", "UPDATE OF title,metadata,corrections")),
@@ -22,7 +22,7 @@ def install(db):
     ):
         for event in events:
             alias = "OLD" if event == "DELETE" else "NEW"
-            db.execute(f"""CREATE TRIGGER IF NOT EXISTS embed_{table}_{event.split()[0]} AFTER {event} ON {table}
+            db.execute(f"""CREATE TRIGGER embed_{table}_{event.split()[0]} AFTER {event} ON {table}
               BEGIN DELETE FROM embeddings WHERE item_id={alias}.{key};
               UPDATE discovery SET generation=generation+1; END""")
 

@@ -197,3 +197,19 @@ import launcher
 launcher.restart(launcher.checkout_lock())
 """
         subprocess.run([sys.executable, "-c", script], check=True, timeout=5)
+
+    def test_tunnel_wrapper_exit_releases_child_lock(self):
+        # A surviving process inherits this pipe. EOF proves the group was stopped.
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        with start.process(
+            writer,
+            sys.executable,
+            "-c",
+            "import os,time; time.sleep(20) if not os.fork() else None",
+            cleanup_group=True,
+        ) as proc:
+            proc.wait(timeout=3)
+        os.close(writer)
+        self.assertTrue(select.select([reader], [], [], 2)[0])
+        self.assertEqual(os.read(reader, 1), b"")

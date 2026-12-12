@@ -21,14 +21,14 @@ class Controls(BaseModel):
 
 
 def install(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS discovery(
+    db.execute("""CREATE TABLE discovery(
         id INTEGER PRIMARY KEY CHECK(id=1), controls TEXT DEFAULT '{}',
         revision INTEGER DEFAULT 0, indexed TEXT, generation INTEGER DEFAULT 0)""")
-    db.execute("INSERT OR IGNORE INTO discovery(id) VALUES(1)")
-    db.execute("""CREATE TABLE IF NOT EXISTS evidence(
+    db.execute("INSERT INTO discovery(id) VALUES(1)")
+    db.execute("""CREATE TABLE evidence(
         item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE,
         likes TEXT, preferences TEXT, strategy TEXT)""")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS discovery_change AFTER UPDATE OF controls,indexed ON discovery
+    db.execute("""CREATE TRIGGER discovery_change AFTER UPDATE OF controls,indexed ON discovery
         BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
     semantics.install(db)
 

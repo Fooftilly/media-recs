@@ -8,17 +8,17 @@ from pydantic import BaseModel, Field
 
 
 def install(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS saved_views(
+    db.execute("""CREATE TABLE saved_views(
       id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT COLLATE NOCASE UNIQUE,
       kind TEXT NOT NULL, spec TEXT NOT NULL)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS watch_later(
+    db.execute("""CREATE TABLE watch_later(
       item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, position INTEGER NOT NULL)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS recycle(
+    db.execute("""CREATE TABLE recycle(
       id INTEGER PRIMARY KEY AUTOINCREMENT,action TEXT,summary TEXT,data TEXT,
       created TEXT DEFAULT CURRENT_TIMESTAMP)""")
     for table in ("saved_views", "watch_later", "recycle"):
         for event in ("INSERT", "DELETE", "UPDATE"):
-            db.execute(f"""CREATE TRIGGER IF NOT EXISTS overview_{table}_{event}
+            db.execute(f"""CREATE TRIGGER overview_{table}_{event}
              AFTER {event} ON {table} BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
 
 

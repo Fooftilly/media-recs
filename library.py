@@ -179,6 +179,12 @@ def check_schema(db):
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
                       FROM items, rules, runtime, credentials, library_fts, taste, recommendation_sessions LIMIT 0""")
+        db.execute(
+            "SELECT saved_views.id,saved_views.kind,saved_views.spec,saved_views.name,watch_later.item_id,watch_later.position,recycle.id,recycle.action,recycle.summary,recycle.data,recycle.created FROM saved_views, watch_later, recycle LIMIT 0"
+        )
+        db.execute(
+            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embeddings.vector FROM discovery, evidence, embeddings LIMIT 0"
+        )
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -257,6 +263,8 @@ def initialize(db):
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
+    organizer.install(db)
+    discovery.install(db)
 
 
 def _check_private_file(path: Path):
@@ -331,8 +339,6 @@ class Library:
         self.path = prepare_database(Path(path).absolute())
         with self.connect() as db:
             initialize(db)
-            organizer.install(db)
-            discovery.install(db)
 
     @contextmanager
     def transaction(self, *, write=True):
