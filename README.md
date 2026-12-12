@@ -363,9 +363,10 @@ playback permission. Automatic features require separate opt-in.
   players. When a saved position exists, choose Resume playback or Restart
   playback in the manager menu before tracking continues. If another tab
   clears the position, Resume keeps your current time. Restart seeks to zero.
-- Mark completed videos watched uses the player end event. It changes pending
-  videos only. It works without position tracking. A delayed completion
-  cannot change a video deleted and restored or saved again. Update the
+- Mark completed videos watched clears the saved position when playback
+  ends, even without position tracking. It changes only pending videos to
+  watched. The manual Watched button leaves the position intact. A delayed
+  completion cannot change a deleted and restored or re-added video. Update the
   userscript along with the app to get this protection. Neither playback
   feature adds new videos to the library.
 - Offline saves keep up to 100 clicked IDs and titles in userscript storage.

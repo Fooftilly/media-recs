@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.8
+// @version      2.2.9
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -384,68 +384,76 @@
       if (current?.playback === session && (status === 403 || status === 409))
         current.button.textContent = notice(status)
     }
-    async function track() {
-      if (!canSend('progress')) return false
-      if (session.pendingResume) return true
+    async function resolvePosition() {
+      if (session.pendingResume) return false
+      if (session.resolved) return true
+      const { seconds: saved, revision, item_id } = await action(key, id, 'resume')
+      if (!valid('progress')) return false
+      // Don't clear an existing position before the owner chooses Resume or Restart.
+      if (saved > 0 || (ended && revision !== 0)) {
+        session.pendingResume = true
+        if (current?.playback === session)
+          current.button.textContent = 'Saved · Choose Resume or Restart in menu'
+        return false
+      }
+      if (saved !== 0) return false
+      session.itemId = item_id
+      session.revision = revision
+      session.resolved = true
+      return true
+    }
+    async function write(name, target) {
+      if (!canSend(name)) return false
       try {
-        if (!session.resolved) {
-          const { seconds: saved, revision, item_id } = await action(key, id, 'resume')
-          if (session.resolved || !valid('progress')) return false
-          // Keep the original target even if tracking needs an explicit resume.
-          session.itemId = item_id
-          session.revision = revision
-          if (saved > 0 || (ended && revision !== 0)) {
-            session.pendingResume = true
-            if (current?.playback === session)
-              current.button.textContent = 'Saved · Choose Resume or Restart in menu'
-            return true
-          }
-          if (saved !== 0) return false
-          session.resolved = true
-        }
-        if (!canSend('progress')) return false
-        if (ended || seconds !== session.position) {
-          const result = await action(key, id, 'progress', {
-            seconds,
-            item_id: session.itemId,
-            revision: session.revision,
-          })
-          // An end queued before auto-advance still needs this write's revision.
-          if (!valid('progress')) return false
-          session.position = seconds
-          session.revision = result.revision
-        }
+        const result =
+          name === 'watched'
+            ? await action(key, id, 'complete', target)
+            : await action(key, id, 'progress', { ...target, seconds })
+        // An end queued before auto-advance still needs this write's revision.
+        if (!valid(name)) return false
+        session.itemId = target.item_id
+        session.revision = result.revision
+        session.position = seconds
+        session.resolved = true
         return true
       } catch (status) {
-        if (!valid('progress')) return false
+        if (!valid(name)) return false
         if (status === 409) {
           session.resolved = false
           session.pendingResume = true
         }
         warn(status)
-        // A watched-only key does not need permission to read progress.
-        return status === 403
-      }
-    }
-    async function complete() {
-      if (!canSend('watched')) return
-      try {
-        const target = session.itemId
-          ? { item_id: session.itemId, revision: session.revision }
-          : await action(key, id, 'watch_target')
-        if (canSend('watched')) await action(key, id, 'complete', target)
-      } catch (status) {
-        if (valid('watched')) warn(status)
+        // Only an explicit permission denial can fall back to progress alone.
+        if (status === 403 && name === 'watched' && progress && session.resolved)
+          return write('progress', target)
+        return false
       }
     }
     const update = (async () => {
-      if (previous) {
-        // Never look up a replacement item after waiting for another request.
-        if (!(await previous) || !session.itemId) return false
+      // Never look up a replacement item after waiting for another request.
+      if (previous && (!(await previous) || !session.itemId)) return false
+      if (progress && canSend('progress')) {
+        try {
+          if (!(await resolvePosition())) return false
+        } catch (status) {
+          if (!valid('progress')) return false
+          warn(status)
+          if (status !== 403 || !watched) return false
+        }
       }
-      if (progress && !(await track())) return false
-      if (watched) await complete()
-      return true
+      const target = session.itemId && { item_id: session.itemId, revision: session.revision }
+      if (watched && canSend('watched')) {
+        try {
+          // This grant never reads seconds. Completion resets and marks atomically.
+          return write('watched', target || (await action(key, id, 'watch_target')))
+        } catch (status) {
+          if (valid('watched')) warn(status)
+          return false
+        }
+      }
+      if (!progress || !target || !session.resolved) return false
+      if (!ended && seconds === session.position) return true
+      return write('progress', target)
     })()
     session.updating = update
     try {
@@ -957,6 +965,7 @@
       !confirm(
         (on ? 'Disable ' : 'Enable ') +
           caption +
+          (name === 'watched' && !on ? ' and clear their saved positions' : '') +
           '? ' +
           (name === 'offline'
             ? 'Stores up to 100 video IDs and titles in this browser. Retries while YouTube is open. Disabling discards pending saves.'
