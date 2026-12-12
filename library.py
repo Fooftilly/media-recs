@@ -306,6 +306,12 @@ class Library:
             return
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True)
         db.row_factory = sqlite3.Row
+        db.create_function(
+            "has_transcript",
+            1,
+            lambda text: catalog.transcript_or_none(text) is not None,
+            deterministic=True,
+        )
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(
             "channel_key",
@@ -464,7 +470,7 @@ class Library:
             if full
             else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
-            channel_id_hint,corrections,failure,transcript IS NOT NULL AS has_transcript"""
+            channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
         if sample is not None:
@@ -502,6 +508,8 @@ class Library:
                 groups[group] = name
                 by_id[item]["groups"].append(group)
             for row in rows:
+                if full:
+                    row["transcript"] = catalog.transcript_or_none(row["transcript"])
                 row.pop("ordinal", None)
                 row.pop("sampled_id", None)
                 row.pop("next_refresh", None)
