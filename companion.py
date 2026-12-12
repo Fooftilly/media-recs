@@ -105,13 +105,14 @@ def apply(db, body):
         # A delayed reset can overwrite newer progress just like a delayed seek.
         if body.item_id != item or position is None or body.revision != revision:
             raise HTTPException(409, "Playback changed. Resume or restart this video.")
-        if isinstance(body, Progress):
-            db.execute(
-                "UPDATE playback SET seconds=?,revision=revision+1 WHERE item_id=?",
-                (body.seconds, item),
-            )
-            return {"ok": True, "item_id": item, "revision": revision + 1}
-        # Keep the completion check and pending-only update in this transaction.
+        # Completion invalidates outstanding progress even for watched-only keys.
+        db.execute(
+            "UPDATE playback SET seconds=?,revision=revision+1 WHERE item_id=?",
+            (body.seconds if isinstance(body, Progress) else 0, item),
+        )
+        if isinstance(body, Completion):
+            mark_watched(db, item)
+        return {"ok": True, "item_id": item, "revision": revision + 1}
     if isinstance(body, (Rate, SaveRating)):
         with record_edit(db, "rate", [item]):
             db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
@@ -124,10 +125,14 @@ def apply(db, body):
             raise HTTPException(404, "Choose an existing group.")
         with record_edit(db, "group", [item]):
             add_membership(db, item, group[0])
-    elif body.action in ("watched", "complete"):
-        with record_edit(db, "status", [item]):
-            db.execute("UPDATE items SET status='watched' WHERE id=? AND status='pending'", (item,))
+    elif body.action == "watched":
+        mark_watched(db, item)
     return {"ok": True}
+
+
+def mark_watched(db, item):
+    with record_edit(db, "status", [item]):
+        db.execute("UPDATE items SET status='watched' WHERE id=? AND status='pending'", (item,))
 
 
 class Video(BaseModel):
