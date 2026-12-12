@@ -42,12 +42,30 @@ def install(db):
     db.execute("""CREATE TABLE history(
         id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT, operation TEXT, outcome TEXT,
         created TEXT DEFAULT CURRENT_TIMESTAMP)""")
-    db.execute(
-        "CREATE TABLE runtime(id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0, metadata_version INTEGER DEFAULT 0, epoch INTEGER DEFAULT 0)"
-    )
+    db.execute("""CREATE TABLE runtime(
+        id INTEGER PRIMARY KEY CHECK(id=1), active INTEGER, claim_until INTEGER DEFAULT 0,
+        metadata_version INTEGER DEFAULT 0, overview_version INTEGER NOT NULL DEFAULT 0,
+        epoch INTEGER DEFAULT 0)""")
     db.execute("INSERT INTO runtime(id) VALUES(1)")
     db.execute("""CREATE TRIGGER metadata_changed AFTER UPDATE OF metadata,metadata_status ON items
         BEGIN UPDATE runtime SET metadata_version=metadata_version+1; END""")
+    # The overview and page can change through MCP or another process without a browser event.
+    # Keep the counter transactional and independent of metadata-only updates.
+    overview_events = {
+        "items": [
+            "INSERT",
+            "UPDATE OF rating,status,title,user_comment,corrections,transcript,created",
+            "DELETE",
+        ],
+        **{
+            table: ["INSERT", "UPDATE", "DELETE"]
+            for table in ("topics", "memberships", "item_tags", "rules", "credentials", "history")
+        },
+    }
+    for table, events in overview_events.items():
+        for event in events:
+            db.execute(f"""CREATE TRIGGER overview_{table}_{event.split()[0]} AFTER {event} ON {table}
+                BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
     db.execute(
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )

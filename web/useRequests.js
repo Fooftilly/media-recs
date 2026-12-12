@@ -39,16 +39,14 @@ export function useRequests(ui, api, getQuery, broadcast) {
   }
   function schedule(version) {
     const { active, manual, due, settings } = ui.info
-    if (
-      !ui.open ||
-      !(overviewDirty || needsPage() || active || manual || (due && settings?.automatic))
-    )
-      return
+    if (!ui.open) return
+    const busy = overviewDirty || needsPage() || active || manual || (due && settings?.automatic)
+    // Idle checks discover scheduled work and changes from MCP or other processes.
     timer = setTimeout(
       () => {
         if (version === generation) return run(null, 'poll')
       },
-      Math.min(60000, 5000 * 2 ** failures),
+      busy ? Math.min(60000, 5000 * 2 ** failures) : 60000,
     )
   }
   async function run(action = null, mode = 'user') {
@@ -71,17 +69,26 @@ export function useRequests(ui, api, getQuery, broadcast) {
       if (version !== generation) return
       let query = getQuery()
       let data
-      const overview = overviewDirty || ui.group !== ui.info.scope || mode === 'user'
+      let overview = overviewDirty || ui.group !== ui.info.scope || mode === 'user'
       let page = overview || mode !== 'poll' || needsPage()
       if (!page) {
         data = await read('/queue')
         if (version !== generation) return
-        page = data.metadata_version !== ui.info.metadata_version
+        overview = data.overview_version !== ui.info.overview_version
+        page = overview || data.metadata_version !== ui.info.metadata_version
       }
       if (page) {
         if (overview) overviewDirty = true
         data = await read((overview ? '/library' : '/page') + query)
         if (version !== generation) return
+        // A page can see a catalog change that occurred even after a queue check.
+        // Do not combine newer rows with an older overview.
+        if (!overview && data.overview_version !== ui.info.overview_version) {
+          overviewDirty = true
+          overview = true
+          data = await read('/library' + query)
+          if (version !== generation) return
+        }
         if (data.groups && ui.group && !data.groups.some((g) => g.id === ui.group)) {
           ui.group = null
           // Changing the group schedules a fresh browse outside a write.

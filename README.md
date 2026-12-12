@@ -41,7 +41,8 @@ Keep this key private.
 - Use **New group** to create a topic and **Groups** on a link to manage
   its topics. Deleting a group keeps its links. Deleting a link removes
   its rating, comment, tags and all memberships. Both actions require confirmation.
-- Click **Refresh** after an agent saves new picks.
+- Open library tabs check periodically for agent changes, including while idle.
+  Click **Refresh** to see new picks immediately.
 
 ## Manage the library
 
@@ -246,7 +247,8 @@ time. If only MCP is running,
 new links wait until the web server starts. Imports and ratings work offline.
 
 - Open **Metadata queue** to monitor due and active work, retry failures,
-  or change refresh and retry intervals. Disable automatic requests here
+  or change refresh and retry intervals. The queue refreshes while idle as well
+  as during active lookups. Disable automatic requests here
   to stop future scheduled lookups and browser thumbnails. A running
   request may finish. Explicit refreshes, playlist imports and transcript
   requests still contact their sources. The owner server checks the saved setting

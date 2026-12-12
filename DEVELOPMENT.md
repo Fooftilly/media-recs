@@ -52,7 +52,7 @@ stable release, introduce explicit schema versions and tested migrations.
 | topics, memberships | Group names are unique under SQLite NOCASE. Each item and group pair is unique. Cascading deletes remove memberships. Deleting a group preserves its items. |
 | item_tags | One normalized, case-folded key per item. Store display spelling and source. Delete with the item. |
 | rules | Unique kind and canonical key. Video IDs and recognized YouTube channel IDs preserve case. Names and topics use Unicode normalization and case folding. Only channels support prefer and avoid. |
-| settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and metadata change counter. |
+| settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and separate metadata and overview change counters. |
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
@@ -88,13 +88,19 @@ archive can resume manual work. Ordinary imports clear that marker.
   block page selection and bulk actions until the response matches the
   requested group, filters, page, size and sort order. Literal owner search
   preserves substring and URL matching. MCP search uses FTS5 prefix matching.
-- While work is active or due, GET /queue returns status without links.
-  A changed metadata counter triggers a page read. Transient failures back
-  off to 60 seconds. Retry reads only. A BroadcastChannel signals other open
-  owner tabs to refresh after changes. Keep the overview marked stale until
-  a current GET /library succeeds, even across cancelled reads or rejected
-  edits. A page or queue response cannot refresh the overview. Keys stay in
+- GET /queue returns status without links. Poll every five seconds while work
+  is active or due, and every 60 seconds while idle, including when automatic
+  requests are paused. A changed metadata counter triggers a page read.
+  Transactional overview counters cover item edits, groups, tags, rules,
+  credentials and history, including changes from MCP or another process.
+  A changed overview counter in a queue or page response requires a current
+  GET /library before applying new rows. Transient failures back off to
+  60 seconds. Retry reads only. A BroadcastChannel signals other open owner
+  tabs after changes. Keep the overview marked stale across cancelled reads
+  or rejected edits until a current GET /library succeeds. Keys stay in
   per-tab session storage.
+- Publication sorting uses SQLite timestamp parsing, with date-only values at
+  midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
 
 ## Extending and verifying
 

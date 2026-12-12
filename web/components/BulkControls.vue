@@ -38,7 +38,7 @@ function bulk() {
 }
 </script>
 <template>
-  <div class="toolbar" v-if="info.stats.total">
+  <div class="toolbar" v-if="info.total || info.stats.total || checked.length">
     <label
       ><input
         type="checkbox"

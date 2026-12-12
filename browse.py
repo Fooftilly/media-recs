@@ -13,7 +13,8 @@ ORDER = {
     "Newest": "created DESC,id DESC",
     "Oldest": "created,id",
     "Channel": f"fold({CHANNEL}),id DESC",
-    "Published": f"coalesce(json_extract({META},'$.published'),'') DESC,id DESC",
+    # Date-only values mean midnight UTC. Unparseable or missing dates sort last.
+    "Published": f"julianday(json_extract({META},'$.published')) DESC,id DESC",
     "Title": f"fold(coalesce(nullif(title,''),nullif(json_extract({META},'$.title'),''),url,'{WATCH_PREFIX}'||youtube_id)),id DESC",
 }
 
@@ -70,7 +71,9 @@ def where(tests):
 
 
 def queue(db):
-    state = dict(db.execute("SELECT active,metadata_version FROM runtime").fetchone())
+    state = dict(
+        db.execute("SELECT active,metadata_version,overview_version FROM runtime").fetchone()
+    )
     state["queue"] = dict(
         db.execute("SELECT metadata_status,count(*) FROM items GROUP BY metadata_status")
     )

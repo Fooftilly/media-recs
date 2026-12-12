@@ -1,7 +1,8 @@
+import json
 from unittest.mock import patch
 
 import metadata
-from tests.support import VIDEO, LibraryCase
+from tests.support import PICK, VIDEO, LibraryCase
 
 
 class BrowseTests(LibraryCase):
@@ -95,3 +96,87 @@ class BrowseTests(LibraryCase):
         self.assertGreater(after["metadata_version"], before["metadata_version"])
         self.assertEqual(after["due"], 0)
         self.assertEqual(self.db.items()[0]["user_comment"], "concurrent")
+
+    def test_overview_revision_tracks_agent_changes_but_not_metadata_only_updates(self):
+        initial = self.owner.get("/library").json()
+        self.assertEqual(initial["stats"]["total"], 0)
+        version = initial["overview_version"]
+
+        def changed():
+            nonlocal version
+            state = self.owner.get("/queue").json()
+            self.assertGreater(state["overview_version"], version)
+            version = state["overview_version"]
+            self.assertNotIn("items", state)
+
+        group = self.call("create_group", name="Agent group")
+        changed()
+        for batch in range(2):
+            videos = [
+                dict(PICK, url=f"https://youtu.be/{i:011d}", title="Network lab")
+                for i in range(batch * 15, (batch + 1) * 15)
+            ]
+            self.call("recommend_videos", videos=videos)
+            changed()
+        self.call("add_to_group", item_id=1, group_id=group["id"])
+        changed()
+        self.call("add_tags", item_id=1, tags=["Agent tag"])
+        changed()
+        page = self.owner.get("/page", params={"query": "Network lab"}).json()
+        overview = self.owner.get("/library", params={"query": "Network lab"}).json()
+        self.assertEqual(page["overview_version"], version)
+        self.assertEqual(overview["overview_version"], version)
+        self.assertEqual((page["total"], len(page["items"])), (30, 25))
+        self.assertEqual(overview["stats"]["total"], 30)
+        self.assertEqual(overview["groups"], [group])
+        self.assertEqual(overview["tags"], ["Agent tag"])
+        self.assertNotIn("stats", page)
+
+        with patch("metadata.fetch", return_value={"title": "Updated metadata"}):
+            self.assertTrue(metadata.process_one(self.db))
+        after = self.owner.get("/queue").json()
+        self.assertEqual(after["overview_version"], version)
+        self.assertGreater(after["metadata_version"], page["metadata_version"])
+
+        with self.assertRaises(RuntimeError), self.db.transaction() as db:
+            db.execute("UPDATE items SET rating='like' WHERE id=1")
+            raise RuntimeError("Abort")
+        self.assertEqual(self.owner.get("/queue").json()["overview_version"], version)
+
+    def test_publication_sort_uses_utc_and_places_unknown_dates_last(self):
+        links = [
+            "https://example.org/older",
+            "https://example.org/newer",
+            VIDEO,
+            "https://example.org/tied",
+            "https://example.org/unknown",
+            "https://example.org/missing",
+        ]
+        self.owner.post("/items", json={"urls": links, "rating": "like"}).raise_for_status()
+        dates = [
+            "2026-01-01T00:30:00+02:00",
+            "2025-12-31T23:00:00Z",
+            "2026-01-01",
+            "2026-01-01T01:00:00+01:00",
+            "Unknown",
+            None,
+        ]
+        with self.db.transaction() as db:
+            for item, value in enumerate(dates, 1):
+                db.execute(
+                    "UPDATE items SET metadata=? WHERE id=?",
+                    (json.dumps({"published": value}), item),
+                )
+
+        def sorted_ids(**params):
+            response = self.owner.get("/page", params={"sort": "Published", **params})
+            response.raise_for_status()
+            return [row["id"] for row in response.json()["items"]]
+
+        self.assertEqual(sorted_ids(), [4, 3, 2, 1, 6, 5])
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "", "corrections": {"published": "2026-01-01T00:01:00Z"}},
+        ).raise_for_status()
+        self.assertEqual(sorted_ids(), [1, 4, 3, 2, 6, 5])
+        self.assertEqual(sorted_ids(date_field="published", since="2026-01-01"), [1, 4, 3])

@@ -141,7 +141,8 @@ def check_schema(db):
     try:
         db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
                       items.status, items.corrections, items.transcript, items.agent,
-                      items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.epoch, credentials.digest, library_fts.content
+                      items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
+                      runtime.epoch, credentials.digest, library_fts.content
                       FROM items, rules, runtime, credentials, library_fts LIMIT 0""")
     except sqlite3.OperationalError as exc:
         raise ValueError(
