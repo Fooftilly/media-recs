@@ -690,7 +690,11 @@ Learning path orders up to 15 matching saved videos by estimated difficulty.
 Limits apply at preview and again when saving. Zero disables a limit. Channel
 names and IDs and exact topic tags are checked against the current batch and
 recent saved assistant picks. Cooldowns use elapsed days. Deleted picks stop
-counting. Assistants should provide complete channel and topic information.
+counting. When a channel limit or cooldown is active, YouTube picks require
+both the channel name and a valid channel ID (UC followed by 22 letters,
+digits, underscores or hyphens).
+Older picks can only match on the details saved for them. A name-only
+record may miss a later rename. Agents must verify the supplied details.
 
 For new picks, assistants can cite liked library IDs in inspired_by, name
 populated profile fields in preferences_used and supply a strategy label.
