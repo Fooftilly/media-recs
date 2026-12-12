@@ -127,7 +127,7 @@ def capture(db, action, ids):
                 args,
             ),
         }
-        for table in ("item_tags", "memberships", "watch_later"):
+        for table in ("item_tags", "memberships", "watch_later", "evidence"):
             data[table] = rows(db, f"SELECT * FROM {table} WHERE item_id" + keys, args)
         return data
     if action in ("tag", "group"):
@@ -230,6 +230,7 @@ def undo(db, key):
             "memberships",
             "item_tags",
             "watch_later",
+            "evidence",
         ):
             columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
             records = data.get(table, [])
@@ -269,7 +270,8 @@ def undo(db, key):
         if action in RELATIONS:
             current = keyed(action, current)
             after = keyed(action, data["after"])
-            changed = after.keys() | keyed(action, data["before"]).keys()
+            before = keyed(action, data["before"])
+            changed = after.keys() | before.keys()
             conflict = any(current.get(k) != after.get(k) for k in changed)
         else:
             conflict = current != data["after"]
@@ -280,10 +282,18 @@ def undo(db, key):
             table, field = RELATIONS[action]
             db.executemany(
                 f"DELETE FROM {table} WHERE item_id=? AND {field}=?",
-                after.keys(),
+                after.keys() - before.keys(),
             )
-            for r in data["before"]:
-                if action == "tag":
+            for relation, r in before.items():
+                if action == "tag" and relation in after:
+                    # Only tags have mutable fields outside the primary key.
+                    # Restore spelling in place so the indexed key survives.
+                    db.execute(
+                        """UPDATE item_tags SET name=:name,source=:source
+                           WHERE item_id=:item_id AND tag_key=:tag_key""",
+                        r,
+                    )
+                elif action == "tag":
                     db.execute("INSERT INTO item_tags VALUES (:item_id,:tag_key,:name,:source)", r)
                 else:
                     db.execute("INSERT INTO memberships VALUES (:item_id,:group_id)", r)

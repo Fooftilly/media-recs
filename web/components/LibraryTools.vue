@@ -37,6 +37,7 @@ async function download(fmt) {
 const restoreWarning = [
   'Replacing the library overwrites all items, groups, rules and the taste profile.',
   'It permanently deletes saved searches, smart groups, the Watch later queue and its order, and all recycle bin entries.',
+  'It also clears recommendation evidence and the local similarity index.',
   'Make a full SQLite backup first. JSON and CSV exports cannot restore these records.',
   'Manual lookups in the archive will resume even if automatic requests are paused.',
 ].join(' ')

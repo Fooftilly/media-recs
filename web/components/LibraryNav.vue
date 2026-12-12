@@ -1,6 +1,7 @@
 <script setup>
 import {
   Library,
+  Compass,
   Clock,
   ListFilter,
   History,
@@ -31,6 +32,7 @@ const icons = {
 }
 const panels = [
   ['Organize', Folders],
+  ['Discovery', Compass],
   ['Taste', Heart],
   ['Sessions', History],
   ['Preferences', SlidersHorizontal],

@@ -13,7 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
 import catalog
+import discovery
 import organizer
+import semantics
 from launch_guard import trusted_directory
 
 HTTP = TypeAdapter(HttpUrl)
@@ -30,6 +32,8 @@ class Recommendation(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     channel: str | None = Field(default=None, min_length=1, max_length=200)
     channel_id: str | None = Field(default=None, min_length=1, max_length=120)
+    inspired_by: list[int] = Field(default_factory=list, max_length=5)
+    preferences_used: list[str] = Field(default_factory=list, max_length=8)
     topics: list[str] = Field(default_factory=list, max_length=25)
     reason: str = Field(min_length=1, max_length=600)
 
@@ -176,6 +180,9 @@ def check_schema(db):
         db.execute(
             "SELECT saved_views.id,saved_views.kind,saved_views.spec,saved_views.name,watch_later.item_id,watch_later.position,recycle.id,recycle.action,recycle.summary,recycle.data,recycle.created FROM saved_views, watch_later, recycle LIMIT 0"
         )
+        db.execute(
+            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embedding_weights.item_id,embedding_weights.coordinate,embedding_weights.weight FROM discovery, evidence, embeddings, embedding_weights LIMIT 0"
+        )
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -188,6 +195,7 @@ def initialize(db):
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone():
         check_schema(db)
         catalog.ensure_history_index(db)
+        semantics.ensure_update_triggers(db)
         return
     db.execute("""CREATE TABLE topics (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -256,6 +264,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
     organizer.install(db)
+    discovery.install(db)
 
 
 def _check_private_file(path: Path):
@@ -385,12 +394,15 @@ class Library:
         with self.transaction(write=False) as db:
             group = group_name(db, group_id)
             policy = catalog.rules(db)
+            batch = discovery.Batch(db)
             for video in videos:
                 key, kind = normalize(video.url)
                 if kind != "video":
                     raise ValueError("Use direct YouTube video links.")
-                _, block = candidate_details(policy, key, video, group)
+                topics, block = candidate_details(policy, key, video, group)
                 existing = db.execute("SELECT id FROM items WHERE youtube_id=?", (key,)).fetchone()
+                if not block and not existing and key not in accepted:
+                    block = batch.consider(video, topics)
                 status = (
                     "blocked"
                     if block
@@ -423,12 +435,14 @@ class Library:
         agent=None,
         candidates=None,
         skip_known=False,
+        strategy="",
     ):
         """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
         results = []
         with self.transaction() as db:
             group = group_name(db, group_id)
             policy = catalog.rules(db)
+            batch = discovery.Batch(db) if candidates else None
             for index, (raw, title, reason) in enumerate(entries, 1):
                 try:
                     key, kind = normalize(raw)
@@ -441,6 +455,13 @@ class Library:
                 topics = []
                 if candidate:
                     topics, block = candidate_details(policy, key, candidate, group)
+                    if (
+                        not block
+                        and not db.execute(
+                            "SELECT 1 FROM items WHERE youtube_id=?", (key,)
+                        ).fetchone()
+                    ):
+                        block = batch.consider(candidate, topics)
                     if block:
                         results.append(
                             {"url": link(key, kind), "inserted": False, "blocked": block}
@@ -465,6 +486,8 @@ class Library:
                 )
                 added = bool(result.rowcount)
                 item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
+                if added and candidate:
+                    discovery.record(db, item_id, candidate, strategy)
                 if added and topics:
                     insert_tags(db, item_id, topics, "agent")
                 if not added and skip_known:
@@ -542,6 +565,7 @@ class Library:
             policy = catalog.rules(db)
             rows = [dict(row) for row in db.execute(query, args)]
             by_id = {row["id"]: row for row in rows}
+            discovery.explain(db, by_id)
             selected = (json.dumps(list(by_id)),)
             for row in rows:
                 row.update(tags=[], groups=[])
@@ -580,23 +604,15 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
-                row["excluded"] = catalog.excluded(
+                row["excluded"] = catalog.saved_exclusion(
                     policy,
                     row["youtube_id"],
-                    [
-                        meta.get("channel"),
-                        meta.get("channel_id"),
-                        row["channel_hint"],
-                        row["channel_id_hint"],
-                    ],
-                    [
-                        row["title"],
-                        row["reason"],
-                        meta.get("title"),
-                        *row["tags"],
-                        *(meta.get("tags") or []),
-                        *(groups[i] for i in row["groups"]),
-                    ],
+                    row["title"],
+                    row["reason"],
+                    meta,
+                    [row["channel_hint"], row["channel_id_hint"]],
+                    row["tags"],
+                    [groups[i] for i in row["groups"]],
                 )
             return rows
 

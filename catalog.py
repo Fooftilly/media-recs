@@ -240,9 +240,12 @@ def channel_field(field: Literal["channel", "channel_id"]):
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
 
 
+CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
+
+
 def rule_key(kind, value):
     value = value.strip()
-    if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):
+    if kind == "video" or (kind == "channel" and CHANNEL_ID.fullmatch(value)):
         return value
     return normalize_phrase(value).casefold()
 
@@ -269,6 +272,16 @@ def excluded(policy, video, channels, topics, require_channel=False):
     return None
 
 
+def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
+    """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
+    return excluded(
+        policy,
+        video,
+        [meta.get("channel"), meta.get("channel_id"), *credits],
+        [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+    )
+
+
 def compact(item):
     data = {
         key: item[key]
@@ -291,6 +304,8 @@ def compact(item):
             "has_transcript",
         )
     }
+    if "evidence" in item:
+        data["evidence"] = item["evidence"]
     data["metadata"] = {
         k: item["metadata"][k]
         for k in (

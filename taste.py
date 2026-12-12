@@ -21,6 +21,8 @@ REASONS = {
         "Repetitive",
         "Clickbait",
         "Wrong topic",
+        "Dislike creator",
+        "Poor presentation",
     ],
     "Other context": ["Already familiar", "Not right now"],
 }

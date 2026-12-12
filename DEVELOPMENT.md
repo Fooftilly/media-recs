@@ -286,3 +286,14 @@ shortcuts before undo. Keep the active shortcut's tag rules in sync with
 the overview until the owner edits the filters.
 Reject earlier schemas on open and restore. reports.py shares bounded
 report queries between owner routes and the audited MCP tools.
+
+Discovery adds private discovery settings, per-item evidence and embeddings.
+Each embedding owns up to 96 sparse rows in embedding_weights. Index their
+context coordinates to score only overlapping vectors in SQLite. Erasing
+an embedding cascades to its weights. SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
+Build embeddings outside a write transaction. Compare the corpus generation
+before publishing. Maintain the update triggers on open. Only changes to indexed title text,
+the first 1600 description characters or tag keys invalidate the index.
+Ignore failed refreshes and unrelated metadata. Invalidate all matches because
+vectors share context. Clear the publication timestamp and allow the owner
+to erase surviving vectors without rebuilding. Keep reads bounded. The owner controls indexing and recommendation limits.

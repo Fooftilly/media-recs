@@ -230,6 +230,9 @@ def apply_records(library, data, mode):
         if mode == "restore":
             write_profile(db, Profile.model_validate(data.get("profile", {})))
             db.execute("UPDATE runtime SET epoch=epoch+1,active=NULL")
+            import semantics
+
+            semantics.clear(db)
             for table in ("recycle", "saved_views", "items", "topics", "rules"):
                 db.execute(f"DELETE FROM {table}")
 
