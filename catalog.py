@@ -31,7 +31,7 @@ class Rule(BaseModel):
 def install(db):
     db.execute("""CREATE TABLE rules(
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, value TEXT, preference TEXT,
-        UNIQUE(kind,value))""")
+        rule_key TEXT NOT NULL, UNIQUE(kind,rule_key))""")
     db.execute("""CREATE TABLE settings(
         id INTEGER PRIMARY KEY CHECK(id=1), automatic INTEGER NOT NULL,
         days INTEGER NOT NULL, retry_hours INTEGER NOT NULL)""")
@@ -104,30 +104,39 @@ def criteria(filters, query):
 
 
 def rules(db):
-    return [dict(row) for row in db.execute("SELECT * FROM rules ORDER BY id")]
+    return [
+        dict(row) for row in db.execute("SELECT id,kind,value,preference FROM rules ORDER BY id")
+    ]
 
 
 def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
 
 
+def rule_key(kind, value):
+    value = value.strip()
+    if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):
+        return value
+    return normalize_phrase(value).casefold()
+
+
 def excluded(policy, video, channels, topics, require_channel=False):
-    names = {v.strip().casefold() for v in channels if v}
-    texts = [normalize_phrase(str(v)).casefold() for v in topics if v]
+    names = {rule_key("channel", v) for v in channels if v}
+    texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:
         if rule["preference"] != "exclude":
             continue
-        kind, value = rule["kind"], rule["value"]
+        kind = rule["kind"]
+        value = rule_key(kind, rule["value"])
         if kind == "video" and video == value:
             return "Excluded video"
         if kind == "channel":
             if require_channel and not all(channels):
                 return "Supply channel and channel_id to check exclusions"
-            if value.casefold() in names:
+            if value in names:
                 return "Excluded channel"
         if kind == "topic" and any(
-            re.search(r"(?<!\w)" + re.escape(normalize_phrase(value).casefold()) + r"(?!\w)", text)
-            for text in texts
+            re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", text) for text in texts
         ):
             return "Excluded topic"
     return None
