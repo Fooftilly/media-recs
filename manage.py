@@ -12,7 +12,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
-from library import DEFAULT_DB, Library
+from library import DEFAULT_DB, Library, check_schema
 
 
 def diagnostics(library):
@@ -68,8 +68,7 @@ def restore(library, path):
             or source.execute("PRAGMA foreign_key_check").fetchone()
         ):
             raise ValueError("Invalid backup.")
-        source.execute("SELECT youtube_id,user_comment,revision FROM items LIMIT 0")
-        source.execute("SELECT id FROM credentials LIMIT 0")
+        check_schema(source)
         with library.connect() as dest:
             source.backup(dest)
             dest.execute("DELETE FROM credentials")
