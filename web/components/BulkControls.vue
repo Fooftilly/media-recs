@@ -2,7 +2,7 @@
 import { useLibrary, options, ratings } from '../useLibrary'
 import { ref, computed, toRefs } from 'vue'
 const ui = useLibrary()
-const { info, sort, size, checked, page, pages } = toRefs(ui)
+const { info, sort, size, checked, pages } = toRefs(ui)
 const operation = ref('rate'),
   bulkValue = ref('')
 const current = computed(() => ui.info.page)
@@ -61,9 +61,13 @@ function bulk() {
     <select v-model.number="size" aria-label="Page size">
       <option v-for="n in [10, 25, 50, 100]" :key="n">{{ n }}</option>
     </select>
-    <button :disabled="!ui.pageReady || current <= 1" @click="page = current - 1">Previous</button>
+    <button :disabled="!ui.pageReady || current <= 1" @click="ui.goToPage(current - 1)">
+      Previous
+    </button>
     <span v-if="ui.pageReady">{{ current }} / {{ pages }} · {{ info.total }} results</span>
-    <button :disabled="!ui.pageReady || current >= pages" @click="page = current + 1">Next</button>
+    <button :disabled="!ui.pageReady || current >= pages" @click="ui.goToPage(current + 1)">
+      Next
+    </button>
   </div>
   <form class="toolbar panel" v-if="checked.length" @submit.prevent="bulk">
     <select aria-label="Bulk action" v-model="operation" @change="bulkValue = ''">

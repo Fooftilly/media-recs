@@ -38,11 +38,16 @@ const groups = computed(() => ui.info.groups)
 defineExpose({ show })
 </script>
 <template>
-  <dialog ref="dialog" @cancel="saving && $event.preventDefault()" @close="error = ''">
+  <dialog
+    ref="dialog"
+    aria-labelledby="editor-heading"
+    @cancel="saving && $event.preventDefault()"
+    @close="error = ''"
+  >
     <form @submit.prevent="submit">
       <fieldset :disabled="saving">
         <template v-if="mode === 'edit'">
-          <h2>Edit details</h2>
+          <h2 id="editor-heading">Edit details</h2>
           <label>Library title<input v-model="title" maxlength="250" /></label>
           <p>Corrections override fetched values. Clear a field to use the source again.</p>
           <label v-for="field in correctionFields" :key="field"
@@ -61,7 +66,7 @@ defineExpose({ show })
           </label>
         </template>
         <template v-else-if="mode === 'transcript'">
-          <h2>Saved transcript</h2>
+          <h2 id="editor-heading">Saved transcript</h2>
           <p class="feedback">
             {{
               transcript ||
@@ -71,7 +76,7 @@ defineExpose({ show })
           <label>Caption language code<input v-model="language" required maxlength="20" /></label>
         </template>
         <template v-else-if="mode === 'links'">
-          <h2>Add links</h2>
+          <h2 id="editor-heading">Add links</h2>
           <label
             >One YouTube or web address per line (up to 200)
             <textarea v-model="raw" required rows="5" placeholder="https://…"></textarea>
@@ -98,7 +103,7 @@ defineExpose({ show })
           </p>
         </template>
         <template v-else-if="mode === 'comment'">
-          <h2>Your comment</h2>
+          <h2 id="editor-heading">Your comment</h2>
           <p>{{ selected.title || selected.metadata.title || selected.url }}</p>
           <label
             >What should your assistant learn from this link?
@@ -115,11 +120,11 @@ defineExpose({ show })
           </p>
         </template>
         <template v-else-if="mode === 'tags'">
-          <h2>Add tags</h2>
+          <h2 id="editor-heading">Add tags</h2>
           <p>{{ selected.title || selected.metadata.title || selected.url }}</p>
         </template>
         <template v-else>
-          <h2>{{ mode === 'rename' ? 'Rename group' : 'New group' }}</h2>
+          <h2 id="editor-heading">{{ mode === 'rename' ? 'Rename group' : 'New group' }}</h2>
           <label>Topic name<input v-model.trim="name" maxlength="80" required /></label>
         </template>
         <label v-if="mode === 'links' || mode === 'tags'"

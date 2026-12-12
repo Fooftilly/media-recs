@@ -1,3 +1,4 @@
+import LibraryTools from './components/LibraryTools.vue'
 import { expect, test, vi, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive, nextTick, provide, h } from 'vue'
@@ -143,6 +144,134 @@ test('old rows cannot be selected during debounce, a delayed read, or a failed r
     await ui.refresh()
     await select().setValue(true)
     expect(ui.checked).toEqual([20])
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+test('each editor mode labels the dialog with its active heading', async () => {
+  const ui = reactive({ info: { groups: [] }, error: '' })
+  const wrapper = render(EditorDialog, ui)
+  const dialog = wrapper.get('dialog')
+  dialog.element.showModal = vi.fn()
+  for (const [mode, label] of Object.entries({
+    edit: 'Edit details',
+    transcript: 'Saved transcript',
+    links: 'Add links',
+    comment: 'Your comment',
+    tags: 'Add tags',
+    rename: 'Rename group',
+    topic: 'New group',
+  })) {
+    wrapper.vm.show(mode, { title: 'Title', metadata: {}, name: 'Topic' })
+    await nextTick()
+    const id = dialog.attributes('aria-labelledby')
+    expect(id).toBeTruthy()
+    expect(wrapper.get('h2').attributes('id')).toBe(id)
+    expect(wrapper.get('h2').text()).toBe(label)
+  }
+})
+
+test('a successful export retry clears the earlier failure', async () => {
+  const ui = reactive({
+    topic: null,
+    error: '',
+    api: vi
+      .fn()
+      .mockRejectedValueOnce(Error('Export failed'))
+      .mockResolvedValueOnce(new Blob(['{}'])),
+  })
+  const wrapper = render(LibraryTools, ui)
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() })
+  const button = wrapper.get('button')
+  await button.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Export failed')
+  await button.trigger('click')
+  await flushPromises()
+  expect(download).toHaveBeenCalledOnce()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('a transient thumbnail failure retries on re-entry and releases the image', async () => {
+  let notify
+  const disconnect = vi.fn()
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb) {
+        notify = cb
+      }
+      observe() {}
+      disconnect = disconnect
+    },
+  )
+  const revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:preview', revokeObjectURL })
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response('image'))
+  vi.stubGlobal('fetch', fetch)
+  const el = document.createElement('img')
+  thumbnail.mounted(el, { value: 2 })
+  await notify([{ isIntersecting: true }])
+  expect(el.hidden).toBe(false)
+  expect(disconnect).not.toHaveBeenCalled()
+  await notify([{ isIntersecting: false }])
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await notify([{ isIntersecting: true }])
+  expect(el.src).toBe('blob:preview')
+  expect(el.style.visibility).not.toBe('hidden')
+  expect(disconnect).toHaveBeenCalled()
+  thumbnail.unmounted(el)
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+})
+
+test('a clamped page becomes the current query without a duplicate browse', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  const data = {
+    scope: null,
+    stats: { total: 51 },
+    total: 51,
+    groups: [],
+    items: [],
+    settings: { automatic: false },
+    page: 3,
+  }
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(data))
+    .mockResolvedValueOnce(Response.json({ ...data, total: 50, page: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...data, total: 50, page: 2 }))
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      ui.page = 3
+      return () => null
+    },
+  })
+  try {
+    await ui.refresh()
+    expect(ui.page).toBe(3)
+    await ui.refresh()
+    expect(ui.page).toBe(2)
+    expect(ui.loadedQuery).toContain('page=2&')
+    expect(ui.pageReady).toBe(true)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await ui.refresh()
+    expect(fetch.mock.calls[2][0]).toContain('page=2&')
   } finally {
     wrapper.unmount()
     vi.useRealTimers()

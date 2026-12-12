@@ -12,7 +12,12 @@ function mergeTags() {
   if (confirm('Rename or merge this tag across the entire library?'))
     ui.change('/tags/merge', 'POST', { old: oldTag.value, new: newTag.value })
 }
+const exporting = ref(false)
+const exportError = ref('')
 async function download(fmt) {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
   try {
     const result = await ui.api('/export/' + fmt, 'GET', undefined, { binary: true })
 
@@ -22,7 +27,9 @@ async function download(fmt) {
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   } catch (error) {
-    ui.error = error.message
+    exportError.value = error.message
+  } finally {
+    exporting.value = false
   }
 }
 function importFile() {
@@ -61,9 +68,10 @@ function importPlaylist() {
 <template>
   <h2>Import and export</h2>
   <div class="actions">
-    <button @click="download('json')">Export JSON</button
-    ><button @click="download('csv')">Export CSV</button>
+    <button :disabled="exporting" @click="download('json')">Export JSON</button
+    ><button :disabled="exporting" @click="download('csv')">Export CSV</button>
   </div>
+  <p v-if="exportError" role="alert">{{ exportError }}</p>
   <form class="actions" @submit.prevent="importFile">
     <input type="file" required accept=".csv,.json" ref="upload" aria-label="Choose archive" />
     <select v-model="importMode" aria-label="Import mode">

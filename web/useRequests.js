@@ -101,7 +101,10 @@ export function useRequests(ui, api, getQuery, broadcast) {
       applySnapshot(ui, data)
       sessionStorage.setItem('owner', ui.ownerKey)
       ui.open = true
-      if (page) ui.loadedQuery = query
+      if (page) {
+        ui.page = data.page
+        ui.loadedQuery = getQuery()
+      }
       if (overview) overviewDirty = false
       failures = 0
       if (ui.error === pollError) ui.error = ''

@@ -53,7 +53,10 @@ class Feedback(BaseModel):
 def routes(app, db):
     @app.get("/items/{item_id}/thumbnail")
     def thumbnail(item_id: int):
-        data = metadata.thumbnail(db, item_id)
+        try:
+            data = metadata.thumbnail(db, item_id)
+        except metadata.ThumbnailUnavailable:
+            return Response(status_code=503)
         return Response(data, media_type="image/jpeg") if data else Response(status_code=204)
 
     @app.post("/bulk")

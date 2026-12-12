@@ -104,7 +104,12 @@ export function createLibrary() {
     },
     { deep: true, flush: 'sync' },
   )
-  watch(() => ui.page, reload, { flush: 'sync' })
+  // Accepting a server-clamped page must not schedule another browse.
+  ui.goToPage = (page) => {
+    if (!ui.pageReady || page === ui.page) return
+    ui.page = page
+    reload()
+  }
   onMounted(() => {
     channel = new BroadcastChannel('yt-recs')
     channel.onmessage = sync

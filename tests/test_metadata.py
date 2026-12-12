@@ -234,6 +234,12 @@ class MetadataTests(LibraryCase):
 
     def test_traceback_classification(self):
         self.assertIn(
+            "Dependency",
+            metadata.failure(
+                ValueError("/home/network/yt-recs/.venv/bin/python: No module named yt_dlp")
+            ),
+        )
+        self.assertIn(
             "Extraction", metadata.failure(ValueError("in <module>\nValueError: Expected HTML"))
         )
         self.assertIn(
@@ -282,3 +288,18 @@ class MetadataTests(LibraryCase):
             metadata.worker(self.db, stop)
         self.assertEqual(process.call_count, 2)
         self.assertEqual(stop.wait.call_count, 2)
+
+    @patch("http.client.HTTPSConnection")
+    def test_thumbnail_transient_failure_is_distinct_from_ineligible(self, connect):
+        self.call("recommend_videos", videos=[PICK])
+        response = connect.return_value.getresponse.return_value
+        for status in (429, 503):
+            response.status = status
+            self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 503)
+        response.status = 404
+        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 204)
+        connect.return_value.request.side_effect = TimeoutError
+        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 503)
+        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
+        self.assertEqual(self.owner.get("/items/1/thumbnail").status_code, 204)
+        self.assertEqual(connect.call_count, 4)

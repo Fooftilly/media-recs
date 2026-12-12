@@ -8,6 +8,7 @@ async function login(page) {
 test('add, rate, comment, tag, organize, filter, export and lock', async ({ page }) => {
   await login(page)
   await page.getByText('＋ New group').click()
+  await expect(page.getByRole('dialog', { name: 'New group' })).toBeVisible()
   await page.getByLabel('Topic name').fill('Labs')
   await page.getByText('Create group').click()
   await expect(page.getByText('Labs', { exact: true })).toBeVisible()
@@ -167,4 +168,31 @@ test('a delayed group switch cannot select or change the previous group', async 
   await expect(page.getByText('Selection updated')).toBeVisible()
   const previous = await request.get('/library?group_id=' + old.group, { headers })
   expect((await previous.json()).items[0].rating).toBe('like')
+})
+
+test('deleting the last row on a page keeps subsequent refreshes on the returned page', async ({
+  page,
+  request,
+}) => {
+  const result = await request.post('/items', {
+    headers: { Authorization: 'Bearer test-owner' },
+    data: {
+      urls: Array.from({ length: 11 }, (_, i) => 'https://example.org/clamp/' + i),
+      rating: 'like',
+    },
+  })
+  expect(result.ok()).toBe(true)
+  await login(page)
+  await page.getByLabel('Search', { exact: true }).fill('/clamp/')
+  await page.getByLabel('Page size').selectOption({ label: '10' })
+  await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.locator('article').getByText('Delete', { exact: true }).click()
+  await expect(page.getByText('1 / 1 · 10 results')).toBeVisible()
+  await expect(page.getByLabel('Select page')).toBeEnabled()
+  const next = page.waitForRequest('**/library?*')
+  await page.getByText('↻ Refresh').click()
+  expect(new URL((await next).url()).searchParams.get('page')).toBe('1')
 })
