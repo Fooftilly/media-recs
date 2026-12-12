@@ -179,6 +179,7 @@ def browse(library, params, *, overview):
         ):
             rows[row[0]]["later"] = True
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
+        result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
         if overview:
             result.update(dashboard(db, params.group_id))
         return result

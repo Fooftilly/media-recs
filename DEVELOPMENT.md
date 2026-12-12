@@ -246,3 +246,9 @@ The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.
 Use organizer.install on staged SQLite restores. reports.py shares bounded
 report queries between owner routes and the audited MCP tools.
+
+Discovery adds private discovery settings, per-item evidence and embeddings.
+SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
+Build embeddings outside a write transaction. Compare the corpus generation
+before publishing. Item and tag changes invalidate affected rows. Read results
+are bounded. The owner controls indexing and recommendation limits.

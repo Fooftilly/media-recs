@@ -6,6 +6,7 @@ from fastapi import Query, Response
 from pydantic import BaseModel, Field
 
 import access
+import discovery
 import launch_guard
 import management
 import organizer
@@ -60,6 +61,7 @@ class Feedback(BaseModel):
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
     reports.routes(app, db)
+    discovery.routes(app, db)
 
     @app.get("/items/{item_id}/thumbnail")
     async def thumbnail(item_id: int):

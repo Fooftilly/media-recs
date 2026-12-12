@@ -599,3 +599,30 @@ Keep filters fixed while paging. Newer additions appear on a fresh pass.
 get_library_summary, get_library_health, get_channel_profile,
 suggest_organization and get_transcript_excerpt read saved data only.
 Review organization proposals before asking an assistant to apply them.
+
+### Discovery
+
+Patterns shows estimates from saved ratings and feedback. The assistant gets
+these through get_taste_analysis and get_recommendation_context. Feedback such
+as Poor presentation, Too advanced or Dislike creator keeps a targeted dislike
+from counting against unrelated topics. Unqualified dislikes count across
+dimensions. Format and difficulty use title cues, feedback and saved metadata.
+Learning path orders up to 15 matching saved videos by estimated difficulty.
+
+Limits apply at preview and again when saving. Zero disables a limit. Channel
+names and IDs and exact topic tags are checked against the current batch and
+recent saved assistant picks. Cooldowns use elapsed days. Deleted picks stop
+counting. Assistants should provide complete channel and topic information.
+
+For new picks, assistants can cite liked library IDs in inspired_by, name
+populated profile fields in preferences_used and supply a strategy label.
+The card shows the reason and available evidence. These are assistant
+attributions. Older picks have no backfilled citations. Evaluation compares
+likes among rated picks after at least three ratings per group.
+
+Similarity is off until you build the index under Discovery. It uses local
+term co-occurrence embeddings and cosine similarity across videos and pages.
+Terms with no common words can match if other saved items connect them.
+Sparse libraries may have few results. Rebuild after changing the corpus.
+Find similar and the read-only find_similar MCP tool use this same index.
+Disable and erase index deletes vectors. No downloads or remote inference.

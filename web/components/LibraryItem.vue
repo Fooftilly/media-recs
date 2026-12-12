@@ -2,6 +2,8 @@
 import { useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
+import SimilarItems from './SimilarItems.vue'
+const similar = ref(false)
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import ItemMetadata from './ItemMetadata.vue'
@@ -67,6 +69,25 @@ function drop(e) {
       <p v-if="item.source === 'agent'" class="reason">
         {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>
+      <details
+        v-if="
+          item.evidence &&
+          (item.evidence.likes.length || item.evidence.preferences.length || item.evidence.strategy)
+        "
+      >
+        <summary>Why this pick?</summary>
+        <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
+        <p v-for="row in item.evidence.likes" :key="row.id">
+          Liked when suggested · {{ row.title }}
+        </p>
+        <p v-if="item.evidence.preferences.length">
+          Taste fields · {{ item.evidence.preferences.join(', ') }}
+        </p>
+      </details>
+      <details v-if="info.similarity" @toggle="similar = $event.target.open">
+        <summary>Find similar</summary>
+        <SimilarItems v-if="similar" :item-id="item.id" />
+      </details>
       <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
       <RatingControls :item="item" />
       <div class="item-tools">

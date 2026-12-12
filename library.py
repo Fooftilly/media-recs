@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
 import catalog
+import discovery
 import organizer
 
 HTTP = TypeAdapter(HttpUrl)
@@ -33,6 +34,8 @@ class Recommendation(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     channel: str | None = Field(default=None, min_length=1, max_length=200)
     channel_id: str | None = Field(default=None, min_length=1, max_length=120)
+    inspired_by: list[int] = Field(default_factory=list, max_length=5)
+    preferences_used: list[str] = Field(default_factory=list, max_length=8)
     topics: list[str] = Field(default_factory=list, max_length=25)
     reason: str = Field(min_length=1, max_length=600)
 
@@ -329,6 +332,7 @@ class Library:
         with self.connect() as db:
             initialize(db)
             organizer.install(db)
+            discovery.install(db)
 
     @contextmanager
     def transaction(self, *, write=True):
@@ -410,12 +414,15 @@ class Library:
         with self.transaction(write=False) as db:
             group = group_name(db, group_id)
             policy = catalog.rules(db)
+            batch = discovery.Batch(db)
             for video in videos:
                 key, kind = normalize(video.url)
                 if kind != "video":
                     raise ValueError("Use direct YouTube video links.")
-                _, block = candidate_details(policy, key, video, group)
+                topics, block = candidate_details(policy, key, video, group)
                 existing = db.execute("SELECT id FROM items WHERE youtube_id=?", (key,)).fetchone()
+                if not block and not existing and key not in accepted:
+                    block = batch.consider(video, topics)
                 status = (
                     "blocked"
                     if block
@@ -448,12 +455,14 @@ class Library:
         agent=None,
         candidates=None,
         skip_known=False,
+        strategy="",
     ):
         """Owner imports may re-rate known URLs. Agent duplicates are strict no-ops."""
         results = []
         with self.transaction() as db:
             group = group_name(db, group_id)
             policy = catalog.rules(db)
+            batch = discovery.Batch(db) if candidates else None
             for index, (raw, title, reason) in enumerate(entries, 1):
                 try:
                     key, kind = normalize(raw)
@@ -466,6 +475,13 @@ class Library:
                 topics = []
                 if candidate:
                     topics, block = candidate_details(policy, key, candidate, group)
+                    if (
+                        not block
+                        and not db.execute(
+                            "SELECT 1 FROM items WHERE youtube_id=?", (key,)
+                        ).fetchone()
+                    ):
+                        block = batch.consider(candidate, topics)
                     if block:
                         results.append(
                             {"url": link(key, kind), "inserted": False, "blocked": block}
@@ -490,6 +506,8 @@ class Library:
                 )
                 added = bool(result.rowcount)
                 item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
+                if added and candidate:
+                    discovery.record(db, item_id, candidate, strategy)
                 if added and topics:
                     insert_tags(db, item_id, topics, "agent")
                 if not added and skip_known:
@@ -567,6 +585,7 @@ class Library:
             policy = catalog.rules(db)
             rows = [dict(row) for row in db.execute(query, args)]
             by_id = {row["id"]: row for row in rows}
+            discovery.explain(db, by_id)
             selected = (json.dumps(list(by_id)),)
             for row in rows:
                 row.update(tags=[], groups=[])

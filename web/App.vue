@@ -15,6 +15,7 @@ import {
 import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
 import OrganizePanel from './components/OrganizePanel.vue'
+import DiscoveryPanel from './components/DiscoveryPanel.vue'
 import SessionsPanel from './components/SessionsPanel.vue'
 import TastePanel from './components/TastePanel.vue'
 import PreferencesPanel from './components/PreferencesPanel.vue'
@@ -34,6 +35,7 @@ const panels = {
   Filters: FiltersPanel,
   Sessions: SessionsPanel,
   Organize: OrganizePanel,
+  Discovery: DiscoveryPanel,
   Taste: TastePanel,
   Preferences: PreferencesPanel,
   'Library tools': LibraryTools,

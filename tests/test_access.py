@@ -45,6 +45,8 @@ class AccessTests(LibraryCase):
                 "list_items",
                 "get_library_summary",
                 "get_library_health",
+                "get_taste_analysis",
+                "find_similar",
                 "get_channel_profile",
                 "suggest_organization",
                 "get_transcript_excerpt",

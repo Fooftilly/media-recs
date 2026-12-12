@@ -279,6 +279,8 @@ def compact(item):
             "has_transcript",
         )
     }
+    if "evidence" in item:
+        data["evidence"] = item["evidence"]
     data["metadata"] = {
         k: item["metadata"][k]
         for k in (
