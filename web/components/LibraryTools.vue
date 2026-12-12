@@ -109,7 +109,9 @@ function importPlaylist() {
       v-if="ui.info?.tags.length"
     >
       <button
-        v-for="tag in ui.info.tags"
+        v-for="tag in ui.info.tags
+          .filter((t) => t.toLowerCase().includes(oldTag.toLowerCase()))
+          .slice(0, 40)"
         :key="tag"
         type="button"
         :aria-pressed="oldTag === tag"

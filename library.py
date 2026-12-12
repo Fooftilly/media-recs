@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
 import catalog
+import organizer
 
 HTTP = TypeAdapter(HttpUrl)
 DEFAULT_DB = Path(
@@ -327,6 +328,7 @@ class Library:
         self.path = prepare_database(Path(path).absolute())
         with self.connect() as db:
             initialize(db)
+            organizer.install(db)
 
     @contextmanager
     def transaction(self, *, write=True):

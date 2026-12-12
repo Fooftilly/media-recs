@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from catalog import validate_corrections
 from library import Group, add_membership, insert_tags, tag_name
+from organizer import record_edit
 from taste import write_profile
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
@@ -85,7 +86,7 @@ def bulk(library, body: Bulk):
         raise ValueError("Invalid rating.")
     if body.action == "status" and body.value not in ("pending", "watched", "dismissed"):
         raise ValueError("Invalid status.")
-    with library.transaction() as db:
+    with library.transaction() as db, record_edit(db, body.action, body.ids):
         for item in set(body.ids):
             check_version(db, item, body.versions.get(item))
             if body.action == "delete":
@@ -118,16 +119,22 @@ def merge(library, body: Rename):
     old = tag_name(body.old).casefold()
     name = tag_name(body.new)
     with library.transaction() as db:
-        if old != name.casefold():
-            db.execute(
-                """DELETE FROM item_tags WHERE tag_key=? AND item_id IN
-                (SELECT item_id FROM item_tags WHERE tag_key=?)""",
-                (old, name.casefold()),
-            )
+        ids = [r[0] for r in db.execute("SELECT item_id FROM item_tags WHERE tag_key=?", (old,))]
+        with record_edit(db, "tag", ids):
+            rename_tag(db, old, name)
+
+
+def rename_tag(db, old, name):
+    if old != name.casefold():
         db.execute(
-            "UPDATE item_tags SET name=?,tag_key=? WHERE tag_key=?",
-            (name, name.casefold(), old),
+            """DELETE FROM item_tags WHERE tag_key=? AND item_id IN
+                (SELECT item_id FROM item_tags WHERE tag_key=?)""",
+            (old, name.casefold()),
         )
+    db.execute(
+        "UPDATE item_tags SET name=?,tag_key=? WHERE tag_key=?",
+        (name, name.casefold(), old),
+    )
 
 
 def settings(library, body: Settings):

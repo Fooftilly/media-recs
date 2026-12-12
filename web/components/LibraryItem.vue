@@ -1,13 +1,13 @@
 <script setup>
 import { useLibrary } from '../useLibrary'
-import { MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
+import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
-defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ item: { type: Object, required: true } })
 const editing = ref(false)
 const { show } = ui
 function byline(item) {
@@ -36,9 +36,23 @@ function remove(item) {
       ui.toggle(item, false)
     })
 }
+function later(action, target) {
+  ui.change('/later/' + props.item.id, 'POST', { action, target })
+}
+function drop(e) {
+  const source = Number(e.dataTransfer.getData('application/x-yt-recs'))
+  if (ui.filters.later && ui.pageReady && source && source !== props.item.id)
+    ui.change('/later/' + source, 'POST', { action: 'before', target: props.item.id })
+}
 </script>
 <template>
-  <article :class="{ selected: ui.checked.includes(item.id) }">
+  <article
+    :draggable="!!ui.filters.later"
+    @dragstart="ui.filters.later && $event.dataTransfer.setData('application/x-yt-recs', item.id)"
+    @dragover.prevent
+    @drop.prevent="drop"
+    :class="{ selected: ui.checked.includes(item.id) }"
+  >
     <MediaCover :item="item" />
     <div class="entry">
       <a
@@ -92,7 +106,28 @@ function remove(item) {
           {{ tag }}<X />
         </button>
       </div>
+      <div class="actions" v-if="ui.filters.later">
+        <button
+          v-for="(label, d) in ['Up', 'Down']"
+          :key="label"
+          :disabled="!info.items[info.items.indexOf(item) + (d ? 1 : -1)]"
+          @click="
+            later(d ? 'after' : 'before', info.items[info.items.indexOf(item) + (d ? 1 : -1)].id)
+          "
+        >
+          {{ label }}
+        </button>
+      </div>
       <div class="item-footer">
+        <button
+          class="icon"
+          :title="item.later ? 'Remove from watch later' : 'Watch later'"
+          :aria-label="item.later ? 'Remove from watch later' : 'Watch later'"
+          :aria-pressed="!!item.later"
+          @click="later(item.later ? 'remove' : 'add')"
+        >
+          <Clock />
+        </button>
         <ItemMetadata :item="item" />
         <button
           class="icon quick-edit"

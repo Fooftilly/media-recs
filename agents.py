@@ -6,6 +6,7 @@ from mcp.server import MCPServer
 from pydantic import Field
 
 import insights
+import reports
 from access import audited, identity
 from catalog import Filters, GroupScope, compact, rules
 from library import Group, Library, Recommendation, link, normalize
@@ -202,6 +203,62 @@ def build_mcp(library: Library):
                 full=False, query_text=query, filters=filters, limit=limit, offset=offset
             )
         ]
+
+    @server.tool()
+    @audited(library)
+    def list_items(
+        before: Annotated[int, Field(gt=0, le=2**63 - 1)] | None = None,
+        limit: Annotated[int, Field(ge=1, le=50)] = 25,
+        filters: Filters | None = None,
+    ) -> dict[str, object]:
+        """Browse all links newest ID first. Pass next_before as before with the same filters."""
+        with library.connect() as db:
+            return reports.page(library, db, before, limit, filters)
+
+    @server.tool()
+    @audited(library)
+    def get_library_summary() -> dict[str, object]:
+        """Library totals, groups, tags, metadata and rating coverage."""
+        with library.connect() as db:
+            return reports.summary(db)
+
+    @server.tool()
+    @audited(library)
+    def get_library_health() -> dict[str, object]:
+        """Count untagged links, missing metadata, unavailable items and possible duplicate titles."""
+        with library.connect() as db:
+            return reports.health(db)
+
+    @server.tool()
+    @audited(library)
+    def get_channel_profile(
+        creator: Annotated[str, Field(min_length=1, max_length=250)],
+    ) -> dict[str, object]:
+        """Channel history by exact channel name, ID or creator key."""
+        with library.connect() as db:
+            return reports.profile(db, creator)
+
+    @server.tool()
+    @audited(library)
+    def suggest_organization(
+        before: Annotated[int, Field(gt=0, le=2**63 - 1)] | None = None,
+        limit: Annotated[int, Field(ge=1, le=25)] = 10,
+    ) -> dict[str, object]:
+        """Suggest groups by common tags and tags by channel. Ask the owner before applying any."""
+        with library.connect() as db:
+            return reports.proposals(db, before, limit)
+
+    @server.tool()
+    @audited(library)
+    def get_transcript_excerpt(
+        item_id: int,
+        query: Annotated[str, Field(max_length=200)] = "",
+        offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0,
+        length: Annotated[int, Field(ge=100, le=4000)] = 800,
+    ) -> dict[str, object]:
+        """Read a saved caption passage near a literal phrase, or page using next_offset."""
+        with library.connect() as db:
+            return reports.excerpt(db, item_id, query, offset, length)
 
     @server.tool()
     @audited(library)

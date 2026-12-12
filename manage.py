@@ -16,6 +16,7 @@ from pathlib import Path
 
 from packaging.version import Version
 
+import organizer
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
 from library import DEFAULT_DB, Library, check_schema
 
@@ -78,6 +79,7 @@ def restore(library, path):
             source.backup(staged)
         check_schema(staged)
         with staged:
+            organizer.install(staged)
             staged.execute("DELETE FROM credentials")
             staged.execute("UPDATE runtime SET active=NULL,epoch=epoch+1")
         if (

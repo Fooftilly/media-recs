@@ -1,0 +1,161 @@
+<script setup>
+import { ref, watch } from 'vue'
+import { useLibrary } from '../useLibrary'
+import { applyView, useReport } from '../useReport'
+import ChoiceButtons from './ChoiceButtons.vue'
+const ui = useLibrary()
+const kind = ref('health'),
+  q = ref(''),
+  rare = ref(false),
+  offset = ref(0),
+  creator = ref(''),
+  tag = ref(''),
+  target = ref('')
+const options = [
+  { id: 'health', label: 'Library health' },
+  { id: 'tags', label: 'Tags' },
+  { id: 'channels', label: 'Channels' },
+  { id: 'recycle', label: 'Recycle bin' },
+]
+watch([kind, rare, q], () => {
+  offset.value = 0
+  creator.value = ''
+  tag.value = ''
+})
+const { data, error } = useReport(() =>
+  kind.value === 'recycle'
+    ? '/recycle'
+    : '/organize?' +
+      new URLSearchParams({
+        kind: creator.value ? 'creator' : kind.value,
+        q: creator.value || q.value,
+        offset: offset.value,
+        rare: rare.value,
+      }),
+)
+const issues = {
+  missing: 'Missing metadata',
+  duplicates: 'Possible duplicates',
+  untagged: 'Untagged',
+  unavailable: 'Unavailable',
+}
+function remove(entry) {
+  if (confirm('Permanently remove this undo record?')) ui.change('/recycle/' + entry.id, 'DELETE')
+}
+function changeTag(drop) {
+  if (!confirm((drop ? 'Remove' : 'Rename or merge') + ' “' + tag.value + '” across the library?'))
+    return
+  if (drop) ui.change('/tags?tag=' + encodeURIComponent(tag.value), 'DELETE')
+  else ui.change('/tags/merge', 'POST', { old: tag.value, new: target.value })
+  tag.value = target.value = ''
+}
+</script>
+<template>
+  <h2>Organize library</h2>
+  <ChoiceButtons label="Organize" v-model="kind" :options="options" />
+  <div class="actions" v-if="['channels', 'tags'].includes(kind)">
+    <input v-model.trim="q" type="search" :placeholder="'Search ' + kind" maxlength="250" />
+    <label v-if="kind === 'tags'"><input type="checkbox" v-model="rare" />Least used first</label>
+  </div>
+  <p role="alert" v-if="error">{{ error }}</p>
+  <p v-else-if="!data">Loading…</p>
+  <template v-else-if="kind === 'health'">
+    <p>
+      {{ data.summary.total }} links · {{ data.summary.groups }} groups ·
+      {{ data.summary.tags }} tags · {{ data.summary.with_metadata }} with metadata
+    </p>
+    <div class="grid">
+      <button v-for="(title, k) in issues" :key="k" @click="applyView(ui, { health: k })">
+        {{ title }} · {{ data.health[k] }}
+      </button>
+    </div>
+    <p>Possible duplicates share a title. Review them before deleting.</p>
+  </template>
+  <template v-else-if="kind === 'recycle'">
+    <p>
+      Last 50 recoverable actions. Undo preserves unrelated changes. Deleting a record here is
+      permanent.
+    </p>
+    <div v-for="entry in data" :key="entry.id" class="actions row">
+      <span>{{ entry.action }} · {{ entry.summary }} · {{ entry.created }} UTC</span>
+      <button @click="ui.change('/recycle/' + entry.id, 'POST')">Undo</button>
+      <button class="danger" @click="remove(entry)">Forget</button>
+    </div>
+    <p v-if="!data.length">No recent changes.</p>
+  </template>
+  <template v-else-if="creator">
+    <div class="actions">
+      <button @click="creator = ''">Back to channels</button
+      ><button @click="applyView(ui, { creator })">Browse channel</button>
+    </div>
+    <p v-for="(n, key) in data.ratings" :key="key">{{ key }} · {{ n }}</p>
+    <p v-for="row in data.history" :key="row.id">
+      {{ row.title }} · {{ row.rating || 'Unrated' }} · {{ row.agent || row.source }} ·
+      {{ row.created }}
+    </p>
+  </template>
+  <template v-else>
+    <template v-if="kind === 'tags'">
+      <div class="actions" v-if="tag">
+        <strong>{{ tag }}</strong><input
+          maxlength="60"
+          placeholder="New or existing tag"
+          v-model.trim="target"
+        /><button :disabled="!target" @click="changeTag(false)">Rename or merge</button
+        ><button class="danger" @click="changeTag(true)">Remove everywhere</button
+        ><button @click="applyView(ui, { tag })">Browse tag</button>
+      </div>
+      <div v-for="row in data" :key="row.name" class="actions row">
+        <button
+          :aria-pressed="tag === row.name"
+          @click="
+            () => {
+              tag = row.name
+              target = ''
+            }
+          "
+        >
+          {{ row.name }} · {{ row.uses }}
+        </button>
+        <span v-if="row.similar.length">Similar</span
+        ><button
+          v-for="other in row.similar"
+          :key="other"
+          @click="
+            () => {
+              tag = row.name
+              target = other
+            }
+          "
+        >
+          {{ other }}
+        </button>
+      </div>
+    </template>
+    <template v-else>
+      <div v-for="row in data" :key="row.creator" class="actions row">
+        <button @click="creator = row.creator">{{ row.name }}</button><span
+          >{{ row.creator }} · {{ row.links }} links · {{ row.liked }} liked of
+          {{ row.rated }} rated · {{ row.recommended }} recommended</span
+        >
+      </div>
+    </template>
+    <div class="actions">
+      <button :disabled="!offset" @click="offset -= kind === 'tags' ? 40 : 30">Previous</button
+      ><button :disabled="data.length < (kind === 'tags' ? 40 : 30)" @click="offset += data.length">
+        Next
+      </button>
+    </div>
+  </template>
+</template>
+<style scoped>
+.row {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid #8295a32b;
+  overflow-wrap: anywhere;
+}
+.row span {
+  flex: 1;
+  min-width: 10rem;
+}
+</style>

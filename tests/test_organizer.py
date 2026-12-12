@@ -1,0 +1,76 @@
+from tests.support import PAGE, PICK, LibraryCase
+
+
+class OrganizerTests(LibraryCase):
+    def setUp(self):
+        super().setUp()
+        self.call("recommend_videos", videos=[dict(PICK, channel="Lab", topics=["Art", "Demo"])])
+        self.owner.post(
+            "/items", json={"urls": [PAGE], "rating": "like", "title": "Example", "tags": ["Art"]}
+        ).raise_for_status()
+        self.owner.post("/groups", json={"name": "Art"}).raise_for_status()
+        self.owner.post("/groups/1/1").raise_for_status()
+
+    def revert(self):
+        change = self.owner.get("/recycle").json()[0]
+        return self.owner.post("/recycle/" + str(change["id"]))
+
+    def test_cursor_health_and_context(self):
+        page = self.call("list_items", limit=1)
+        self.assertEqual(page["items"][0]["id"], 2)
+        self.owner.post(
+            "/items", json={"urls": ["https://example.org/new"], "rating": "neutral"}
+        ).raise_for_status()
+        self.assertEqual(
+            [i["id"] for i in self.call("list_items", before=page["next_before"])["items"]], [1]
+        )
+        self.assertEqual(self.call("get_library_summary")["ungrouped"], 2)
+        self.assertEqual(self.call("get_library_health")["duplicates"], 2)
+        self.assertEqual(self.call("get_channel_profile", creator="Lab")["history"][0]["id"], 1)
+        self.assertEqual(
+            self.call("suggest_organization")["proposals"][-1]["groups"][0]["name"], "Art"
+        )
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET transcript=? WHERE id=1", ("t" * 200 + "End",))
+        self.assertIn(
+            "End", self.call("get_transcript_excerpt", item_id=1, query="end", length=100)["text"]
+        )
+        self.assertEqual(
+            self.call("list_items", filters={"tags_all": "art,demo"})["items"][0]["id"], 1
+        )
+        self.assertEqual(self.owner.get("/page?tags_any=art,lab&tags_none=demo").json()["total"], 1)
+
+    def test_undo_and_queue(self):
+        for i in (1, 2):
+            self.owner.post(f"/later/{i}", json={"action": "add"}).raise_for_status()
+        self.owner.post("/later/2", json={"action": "before", "target": 1}).raise_for_status()
+        self.assertEqual(
+            [r["id"] for r in self.owner.get("/page?later=true").json()["items"]], [2, 1]
+        )
+        self.owner.delete("/items/1").raise_for_status()
+        self.assertFalse(self.call("list_recommendation_sessions")["sessions"])
+        self.revert().raise_for_status()
+        self.assertEqual(self.call("list_recommendation_sessions")["sessions"][0]["picks"], 1)
+        self.assertEqual(self.owner.get("/page?later=true").json()["total"], 2)
+        self.owner.delete("/groups/1").raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual(self.db.items(item_id=1)[0]["groups"], [1])
+        self.owner.post(
+            "/bulk", json={"action": "rate", "value": "neutral", "ids": [1, 2]}
+        ).raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual([r["rating"] for r in self.db.items()], ["like", None])
+        self.owner.delete("/tags?tag=Art").raise_for_status()
+        self.revert().raise_for_status()
+        self.assertEqual(self.owner.get("/page?tag=art").json()["total"], 2)
+
+    def test_stale_undo_and_view(self):
+        for value in ("like", "neutral"):
+            self.owner.patch("/items/1", json={"rating": value}).raise_for_status()
+        self.assertEqual(self.owner.post("/recycle/1").status_code, 400)
+        spec = {"group_id": "ungrouped", "tags_any": "Art,Lab"}
+        self.owner.post(
+            "/views", json={"name": "My view", "kind": "smart", "spec": spec}
+        ).raise_for_status()
+        self.assertEqual(self.owner.get("/views/1").json(), spec)
+        self.assertEqual(self.agent.get("/recycle").status_code, 404)

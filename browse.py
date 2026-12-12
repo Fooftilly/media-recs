@@ -1,10 +1,12 @@
 """Bounded owner queries. IDs, counts and hydrated rows share a read snapshot."""
 
+import json
 from typing import Literal
 
 from pydantic import Field, model_validator
 
 import access
+import organizer
 from catalog import Filters, criteria, rules
 from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
@@ -28,6 +30,9 @@ class Browse(Filters):
     sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
     source: Literal["agent", "owner"] | None = None
     metadata_status: Literal["ready", "failed", "queued", "unavailable"] | None = None
+    later: bool = False
+    health: Literal["untagged", "missing", "duplicates", "unavailable"] | None = None
+    creator: str | None = Field(default=None, max_length=250)
     query: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")
@@ -35,6 +40,15 @@ class Browse(Filters):
         if self.size * self.span > 100:
             raise ValueError("Request at most 100 items at a time.")
         return self
+
+
+TITLE = f"fold(trim(coalesce(nullif(title,''),json_extract({META},'$.title'),'')))"
+HEALTH = {
+    "untagged": "NOT EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id)",
+    "missing": "metadata='{}'",
+    "duplicates": f"{TITLE} IN (SELECT {TITLE} FROM items WHERE {TITLE}!='' GROUP BY {TITLE} HAVING count(*)>1)",
+    "unavailable": "metadata_status='unavailable'",
+}
 
 
 def conditions(params):
@@ -46,6 +60,17 @@ def conditions(params):
         if value := getattr(params, key):
             tests.append(key + "=?")
             args.append(value)
+    if params.later:
+        tests.append("id IN (SELECT item_id FROM watch_later)")
+    if params.health:
+        tests.append(HEALTH[params.health])
+    if params.creator:
+        from catalog import channel_field
+
+        tests.append(
+            f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))=?"
+        )
+        args.append(params.creator)
     if params.tag:
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
         args.append(tag_name(params.tag).casefold())
@@ -111,6 +136,7 @@ def dashboard(db, group_id):
             count(*) FILTER(WHERE status='dismissed') dismissed FROM items""").fetchone()
     )
     return dict(
+        **organizer.overview(db),
         scope=group_id,
         counts=counts,
         stats=stats,
@@ -131,15 +157,25 @@ def browse(library, params, *, overview):
         total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
         pages = (total + params.size - 1) // params.size
         page = min(params.page, max(1, pages - params.span + 1))
+        order = (
+            "(SELECT position FROM watch_later WHERE item_id=items.id),id"
+            if params.later
+            else ORDER[params.sort]
+        )
         ids = [
             r[0]
             for r in db.execute(
-                f"SELECT id FROM items{clause} ORDER BY {ORDER[params.sort]} LIMIT ? OFFSET ?",
+                f"SELECT id FROM items{clause} ORDER BY {order} LIMIT ? OFFSET ?",
                 [*args, params.size * params.span, (page - 1) * params.size],
             )
         ]
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
+        for row in db.execute(
+            "SELECT item_id FROM watch_later WHERE item_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        ):
+            rows[row[0]]["later"] = True
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         if overview:
             result.update(dashboard(db, params.group_id))

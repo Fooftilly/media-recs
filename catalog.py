@@ -23,6 +23,9 @@ class Filters(BaseModel):
     date_field: Literal["added", "published"] = "added"
     group_id: GroupScope = None
     tag: str | None = None
+    tags_all: str = Field(default="", max_length=1525)
+    tags_any: str = Field(default="", max_length=1525)
+    tags_none: str = Field(default="", max_length=1525)
     min_minutes: int | None = Field(default=None, ge=1, le=1440)
     max_minutes: int | None = Field(default=None, ge=1, le=1440)
     language: str | None = Field(default=None, max_length=64)
@@ -147,6 +150,22 @@ def criteria(filters, query):
             tests.append(key + "=?")
             args.append(value)
     meta = "json_patch(metadata,corrections)"
+    for mode in ("tags_all", "tags_any", "tags_none"):
+        values = sorted(
+            {normalize_phrase(t).casefold() for t in getattr(filters, mode).split(",") if t.strip()}
+        )
+        if not values:
+            continue
+        if len(values) > 25 or any(len(t) > 60 for t in values):
+            raise ValueError("Use up to 25 tags per filter.")
+        match = (
+            "SELECT count(*) FROM item_tags WHERE item_id=items.id AND tag_key IN ("
+            + ",".join("?" for _ in values)
+            + ")"
+        )
+        op = {"tags_all": f"={len(values)}", "tags_any": ">0", "tags_none": "=0"}[mode]
+        tests.append(f"({match}){op}")
+        args.extend(values)
     phrase = (filters.transcript_text or "").strip()
     if (
         filters.min_minutes

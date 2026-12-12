@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 import access
 import launch_guard
 import management
+import organizer
+import reports
 from browse import Browse, browse, queue
 from catalog import Rule
 from insights import Report, recommendation_stats
@@ -56,6 +58,9 @@ class Feedback(BaseModel):
 
 
 def routes(app, db, thumbnails):
+    organizer.routes(app, db)
+    reports.routes(app, db)
+
     @app.get("/items/{item_id}/thumbnail")
     async def thumbnail(item_id: int):
         try:
@@ -192,7 +197,8 @@ def routes(app, db, thumbnails):
 
     @app.delete("/groups/{group_id}")
     def remove_group(group_id: int):
-        db.owner_change("DELETE FROM topics WHERE id=?", (group_id,))
+        with db.transaction() as conn:
+            organizer.drop_group(conn, group_id)
 
     @app.post("/groups/{group_id}/{item_id}")
     def attach(group_id: int, item_id: int):
