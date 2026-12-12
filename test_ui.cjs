@@ -36,3 +36,55 @@ for (const staleStatus of [200, 401]) {
     assert.equal(ui.error, '')
   })
 }
+
+function fixture() {
+  let component
+  vm.runInNewContext(fs.readFileSync('web/app.js', 'utf8'), {
+    Vue: { createApp(c) { component = c; return { mount() {} } } },
+    sessionStorage: { getItem() {} }, clearTimeout,
+  })
+  const ui = { ...component.data(), ...component.methods }
+  for (const [name, getter] of Object.entries(component.computed))
+    Object.defineProperty(ui, name, { get: getter.bind(ui) })
+  return ui
+}
+
+test('a pending save owns its dialog until completion', async () => {
+  const ui = fixture()
+  let resolve, closed = 0
+  ui.api = () => new Promise(done => { resolve = done })
+  ui.load = async () => {}
+  ui.$refs = {dialog: {close() { closed++ }}}
+  ui.mode = 'comment'
+  ui.selected = {id:1}
+  ui.comment = 'Practical examples'
+  const saving = ui.submit()
+  ui.show('topic')
+  assert.equal(ui.mode, 'comment')
+  assert.equal(ui.comment, 'Practical examples')
+  assert.equal(closed, 0)
+  resolve()
+  await saving
+  assert.equal(closed, 1)
+  assert.equal(ui.saving, false)
+})
+
+test('combine status, tag, search, sorting and page selection', () => {
+  const ui = fixture()
+  ui.items = Array.from({length:21}, (_,id)=>({
+    id, status: id%2 ? 'dismissed':'watched', title: 'Demo', metadata: {},
+    groups: [], tags: ['Lab'], user_comment:'Routing', created:'2026-01-01',
+  }))
+  ui.filters = {status:'watched',tag:'lab',since:'2025-12-01'}
+  ui.query = 'routing'
+  ui.sort = 'Oldest'
+  ui.size = 10
+  assert.equal(ui.pages,2)
+  ui.togglePage(true)
+  ui.page = 2
+  assert.equal(ui.pageItems[0].id,0)
+  ui.togglePage(true)
+  assert.equal(ui.checked.length,11)
+  ui.togglePage(false)
+  assert.equal(ui.checked.length,10)
+})
