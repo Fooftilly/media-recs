@@ -2,6 +2,7 @@ import sqlite3
 from unittest.mock import patch
 
 import discovery
+import semantics
 from tests.support import PAGE, PICK, LibraryCase
 
 
@@ -275,3 +276,33 @@ class DiscoveryTests(LibraryCase):
             self.assertEqual(len(result["patterns"][group]), 15)
         self.assertLessEqual(len(fetched), 6 * 15 + 3)
         self.assertLess(max(fetched), 1024)
+
+    def test_similarity_reads_only_ranked_matches(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source)
+                VALUES(?,'video',?,'','owner')""",
+                [
+                    (f"{i:011d}", "Network basics" if i < 15 else f"Unrelated{i}")
+                    for i in range(500)
+                ],
+            )
+        self.owner.post("/similarity").raise_for_status()
+        with self.db.transaction(write=False) as db:
+            reads = []
+
+            def count_rows(cursor, data):
+                reads.append(1)
+                return sqlite3.Row(cursor, data)
+
+            db.row_factory = count_rows
+            with patch.object(self.db, "items", wraps=self.db.items) as hydrate:
+                matches = semantics.find(self.db, db, 1, 3)["items"]
+        self.assertEqual([r["id"] for r in matches], [15, 14, 13])
+        self.assertTrue(all(r["similarity"] == 1 for r in matches))
+        self.assertEqual(hydrate.call_count, 1)
+        self.assertEqual(len(hydrate.call_args.kwargs["ids"]), 3)
+        self.assertLess(len(reads), 25)
+        self.owner.delete("/similarity").raise_for_status()
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM embedding_weights").fetchone()[0], 0)

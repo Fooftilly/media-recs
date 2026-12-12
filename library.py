@@ -181,7 +181,7 @@ def check_schema(db):
             "SELECT saved_views.id,saved_views.kind,saved_views.spec,saved_views.name,watch_later.item_id,watch_later.position,recycle.id,recycle.action,recycle.summary,recycle.data,recycle.created FROM saved_views, watch_later, recycle LIMIT 0"
         )
         db.execute(
-            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embeddings.vector FROM discovery, evidence, embeddings LIMIT 0"
+            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embedding_weights.item_id,embedding_weights.coordinate,embedding_weights.weight FROM discovery, evidence, embeddings, embedding_weights LIMIT 0"
         )
         db.execute(
             "SELECT browser_grants.credential_id,browser_grants.scope,playback.item_id,playback.seconds,playback.revision FROM browser_grants, playback LIMIT 0"
