@@ -117,9 +117,9 @@ for (const redraw of [null, 'Show video controls', 'Mark completed videos watche
       let release
       const held = new Promise((resolve) => (release = resolve))
       await fixture(page, request, 'watch?v=' + first, { progress: true }, async ({ body }) => {
-        if (body.action === 'resume') return { seconds: 0 }
+        if (body.action === 'resume') return { seconds: 0, revision: 0 }
         if (body.seconds === 930) await held
-        return { ok: true }
+        return { ok: true, revision: body.revision + 1 }
       })
       await pause(page, 930)
       await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
@@ -262,9 +262,9 @@ for (const seconds of [50, 0]) {
         'watch?v=' + first,
         { progress: true, watched: true },
         async ({ body }) => {
-          if (body.action === 'resume') return { seconds: 0 }
+          if (body.action === 'resume') return { seconds: 0, revision: 0 }
           if (body.seconds === seconds) await held
-          return { ok: true }
+          return { ok: true, revision: body.revision + 1 }
         },
       )
       if (seconds) {
@@ -278,7 +278,13 @@ for (const seconds of [50, 0]) {
       await expect.poll(() => sent(page)).toContain('watched')
       const writes = await page.evaluate(() => window.sent.slice(-2))
       expect(writes).toMatchObject([
-        { video_id: first, action: 'progress', seconds: 0, key: 'Bearer ' + original },
+        {
+          video_id: first,
+          action: 'progress',
+          seconds: 0,
+          revision: seconds ? 1 : 0,
+          key: 'Bearer ' + original,
+        },
         { video_id: first, action: 'watched', key: 'Bearer ' + original },
       ])
     },
@@ -404,4 +410,72 @@ test('a timed-out write delivered after Restart cannot restore the old position'
   expect(delayed.status()).toBe(409)
   await pause(page, 12)
   await expect.poll(read).toBe(12)
+})
+
+test('two tabs reject delayed completion and restart, then resume from a cleared position', async ({
+  page,
+  request,
+  context,
+}) => {
+  const issued = await request.post('/companion/keys', {
+    headers: { Authorization: 'Bearer test-owner' },
+    data: { name: 'Parallel playback', scopes: ['progress'] },
+  })
+  expect(issued.ok()).toBeTruthy()
+  const { token } = await issued.json()
+  const headers = { Authorization: 'Bearer ' + token, Origin: 'https://www.youtube.com' }
+  expect(
+    (await request.post('/companion/videos', { headers, data: { video_id: first } })).ok(),
+  ).toBeTruthy()
+  const post = (data) => request.post('/companion/action', { headers, data })
+  const read = async () => await (await post({ action: 'resume', video_id: first })).json()
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await fixture(
+      tab,
+      request,
+      'watch?v=' + first,
+      { browserKey: token, progress: true },
+      async ({ body }) => {
+        const response = await post(body)
+        return { ...(await response.json()), status: response.status() }
+      },
+    )
+    await menu(tab, 'Resume playback')
+  }
+  await page.evaluate(() => {
+    const send = window.GM_xmlhttpRequest
+    window.delayed = []
+    window.GM_xmlhttpRequest = (options) => {
+      const body = JSON.parse(options.data)
+      if (body.seconds !== 0) return send(options)
+      window.delayed.push(body)
+      options.ontimeout()
+    }
+  })
+  const baseline = await read()
+  await menu(page, 'Restart playback')
+  await finish(page)
+  await expect.poll(() => page.evaluate(() => window.delayed.length)).toBe(2)
+  await pause(other, 975)
+  await expect.poll(read).toEqual({ seconds: 975, revision: baseline.revision + 1 })
+  for (const reset of await page.evaluate(() => window.delayed)) {
+    expect(reset.revision).toBe(baseline.revision)
+    expect((await post(reset)).status()).toBe(409)
+  }
+  expect((await read()).seconds).toBe(975)
+  await menu(other, 'Restart playback')
+  expect((await read()).seconds).toBe(0)
+  await page.locator('video').evaluate((node) => node.replaceWith(node.cloneNode(true)))
+  await page
+    .locator('video')
+    .evaluate((node) => Object.defineProperty(node, 'duration', { value: 1200 }))
+  await pause(page, 35)
+  await expect
+    .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
+    .toContain('Position changed')
+  await menu(page, 'Resume playback')
+  expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(35)
+  await pause(page, 55)
+  await expect.poll(async () => (await read()).seconds).toBe(55)
 })

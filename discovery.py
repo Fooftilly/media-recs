@@ -67,8 +67,10 @@ class Batch:
             and self.db.execute(
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
-              AND (channel_key(creator) IN names OR channel_key({catalog.channel_field("channel")}) IN names OR
-                   channel_key({catalog.channel_field("channel_id")}) IN names) LIMIT 1""",
+              AND (channel_key(creator) IN names OR
+                   channel_key({catalog.channel_field("channel")}) IN names OR
+                   channel_key({catalog.publisher_field("channel")}) IN names OR
+                   channel_key({catalog.publisher_field("channel_id")}) IN names) LIMIT 1""",
                 (json.dumps(sorted(channels)), self.last, f"-{c.channel_days} days"),
             ).fetchone()
         ):
@@ -126,9 +128,9 @@ def explain(db, by_id):
         by_id[item]["evidence"]["likes"].append(dict(id=ref, title=title))
 
 
-def content_format(kind, title, live_status):
-    if kind == "page":
-        return "Article"
+def content_format(media_type, title, live_status):
+    if media_type != "video":
+        return media_type.replace("_", " ").title()
     if live_status in {"is_live", "post_live", "was_live"}:
         return "Livestream"
     for name, pattern in (
@@ -175,9 +177,6 @@ def length_bucket(duration):
 
 
 def analysis(db):
-    db.create_function(
-        "media_label", 1, lambda value: value.replace("_", " ").title(), deterministic=True
-    )
     db.create_function("content_format", 3, content_format, deterministic=True)
     db.create_function("length_bucket", 1, length_bucket, deterministic=True)
     db.create_function("dislike_signal", 2, dislike_signal, deterministic=True)
@@ -196,11 +195,9 @@ def analysis(db):
         WITH reviewed AS MATERIALIZED (
             SELECT id,rating,feedback,media_type,{catalog.channel_field("channel")} AS channel,
                 {catalog.CHANNEL_IDENTITY} AS identity,
-                CASE WHEN media_type IN ('video','web') THEN
-                    content_format(kind,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
+                content_format(media_type,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
                     json_extract(metadata,'$.title'),''),
-                    coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status')))
-                    ELSE media_label(media_type) END AS fmt,
+                    coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status'))) AS fmt,
                 length_bucket(coalesce(json_extract(corrections,'$.duration_seconds'),
                     json_extract(metadata,'$.duration_seconds'))) AS duration
             FROM items WHERE rating IS NOT NULL OR feedback!='[]'

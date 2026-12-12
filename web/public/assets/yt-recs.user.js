@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.2
+// @version      2.2.3
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -203,6 +203,7 @@
         401: 'Reconnect media-recs',
         403: 'Permission missing · check browser key',
         404: 'Save the video first and check the group name',
+        409: 'Position changed · Choose Resume or Restart in menu',
         422: 'Check the supplied value',
       }[status] || 'Check media-recs is running'
     )
@@ -227,10 +228,6 @@
     const state = current
     if (!state || state.id !== id) return
     let values = {}
-    if (name === 'restart') {
-      if (!player(id) || !confirm('Clear the saved position and play from the start?')) return
-      values = { seconds: 0 }
-    }
     if (name === 'rate') {
       const rating = prompt('Rating · like, neutral or dislike')?.trim().toLowerCase()
       if (!rating) return
@@ -261,6 +258,14 @@
     try {
       if (manual && session.updating) await session.updating
       if (!active() || keyNow() !== key || currentVideoId() !== id) return
+      if (name === 'restart') {
+        // A new, deliberate restart may supersede another tab. Bind the
+        // confirmation to the revision observed before the user agrees.
+        const { revision } = await action(key, id, 'resume')
+        if (!active() || keyNow() !== key || !player(id)) return
+        if (!confirm('Clear the saved position and play from the start?')) return
+        values = { seconds: 0, revision }
+      }
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
       if (id !== currentVideoId() || key !== keyNow() || !active()) return
       if (name === 'save_rate') {
@@ -273,10 +278,13 @@
         return alert((result.rating || 'Unrated') + '\n' + (result.comment || 'No comment'))
       if (name === 'resume' || name === 'restart') {
         const video = player(id)
-        if (!video || (name === 'resume' && !result.seconds))
-          return alert('No saved position or player unavailable.')
+        if (!video) return alert('Player unavailable.')
+        if (!Number.isSafeInteger(result.revision) || result.revision < 0) throw 502
+        if (name === 'resume' && (!Number.isSafeInteger(result.seconds) || result.seconds < 0))
+          throw 502
         session.revision = result.revision
-        video.currentTime = name === 'restart' ? 0 : result.seconds
+        if (name === 'restart') video.currentTime = 0
+        else if (result.seconds > 0) video.currentTime = result.seconds
         session.resolved = true
         session.pendingResume = false
         session.position = name === 'restart' ? 0 : undefined
@@ -285,6 +293,10 @@
       }
       alert('Updated in media-recs')
     } catch (status) {
+      if (manual && status === 409 && active()) {
+        session.resolved = false
+        session.pendingResume = true
+      }
       alert(notice(status))
     } finally {
       if (manual) session.manual = false
@@ -322,12 +334,14 @@
         if (name === 'progress') {
           session.position = seconds
           session.revision = result.revision
+          session.resolved = true
+          session.pendingResume = false
         }
       } catch (status) {
         if (name === 'progress' && status === 409 && current?.playback === session) {
           session.resolved = false
           session.pendingResume = true
-          current.button.textContent = 'Position changed · Choose Resume or Restart in menu'
+          current.button.textContent = notice(status)
         }
         if (current?.playback === session && status === 403)
           current.button.textContent = notice(status)
@@ -360,12 +374,10 @@
           return
         }
       }
-      if (progress && (ended || seconds !== session.position))
-        await report('progress', ended ? { seconds } : { seconds, revision: session.revision })
-      if (ended) {
-        session.resolved = true
-        session.pendingResume = false
-      }
+      // Before the first poll, only an empty playback record may be reset.
+      // Never re-read and retry an old completion after a conflict.
+      if (progress && !session.pendingResume && (ended || seconds !== session.position))
+        await report('progress', { seconds, revision: session.revision ?? 0 })
       if (watched) await report('watched')
     })()
     session.updating = update

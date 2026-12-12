@@ -244,10 +244,14 @@ def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
 
 
-def channel_field(field: Literal["channel", "channel_id"]):
+def publisher_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
-    source = f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
+    return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
+
+
+def channel_field(field: Literal["channel", "channel_id"]):
+    source = publisher_field(field)
     if field == "channel_id":
         # A publisher hint on a page is not a stable ID for its author.
         return f"CASE WHEN kind='video' THEN {source} END"

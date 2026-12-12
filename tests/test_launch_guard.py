@@ -39,6 +39,7 @@ class GuardTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, HOME=str(self.folder)))
         os.environ.pop("YT_RECS_DB", None)
         os.environ.pop("_YT_RECS_SAVED_DB", None)
+        self.enterContext(patch("tunnel_keys.SECRET_TOOL", self.folder / "absent-secret-tool"))
         self.path = self.folder / "custom.sqlite3"
         Library(self.path)
 

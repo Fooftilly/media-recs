@@ -353,3 +353,62 @@ class MediaTests(LibraryCase):
         check("Blocked author", {"author": "Other"}, "", False)
         check("Other", {"author": "Blocked author"}, "", True)
         check("Blocked author", {}, "Other", False)
+
+    def test_publisher_limits_and_cooldowns_match_across_media(self):
+        self.add()
+        self.owner.put(
+            "/discovery?revision=0", json={"channel_limit": 1, "channel_days": 1}
+        ).raise_for_status()
+        publisher_id = "UC" + "a" * 22
+        first = dict(FILM, channel="Grid Media", channel_id=publisher_id)
+        others = [
+            dict(
+                FILM,
+                url=VIDEO,
+                media_type="video",
+                creator="B",
+                channel="Lab",
+                channel_id=publisher_id,
+            ),
+            dict(
+                FILM,
+                url="https://example.org/paper",
+                media_type="paper",
+                creator="C",
+                channel="grid media",
+            ),
+            dict(FILM, url="https://example.org/talk", media_type="course", channel="Other"),
+        ]
+        for tool in ("check_media_candidates", "recommend_media"):
+            batch = self.call(tool, items=[first, *others])["result"]
+            self.assertFalse(batch[0].get("blocked"))
+            self.assertEqual([r["blocked"] for r in batch[1:]], ["Channel batch limit"] * 3)
+        for tool in ("check_media_candidates", "recommend_media"):
+            result = self.call(tool, items=others)["result"]
+            self.assertEqual([r["blocked"] for r in result], ["Channel cooldown"] * 3)
+        self.assertEqual(
+            self.call("get_channel_profile", creator="R. Bell")["creator"], "name:r. bell"
+        )
+
+    def test_feedback_formats_follow_media_type_for_links_and_manual_works(self):
+        for urls in ([VIDEO], ["https://example.org/video"]):
+            self.add(urls=urls, title="Routing tutorial", media_type="video")
+        for kind in ("web", "article", "film"):
+            self.add(title="Field notes", media_type=kind)
+        patterns = self.call("get_taste_analysis")["patterns"]
+        expected = {"Tutorial": 2, "Web": 1, "Article": 1, "Film": 1}
+        self.assertEqual({r["label"]: r["likes"] for r in patterns["formats"]}, expected)
+        self.assertEqual(
+            {r["label"]: r["likes"] for r in patterns["combinations"]},
+            {"power networks · " + label: n for label, n in expected.items()},
+        )
+
+    def test_creator_change_invalidates_index_but_unchanged_credit_does_not(self):
+        self.add()
+        self.add(title="The power grid")
+        self.owner.post("/similarity").raise_for_status()
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET creator=creator")
+            self.assertIsNotNone(db.execute("SELECT indexed FROM discovery").fetchone()[0])
+            db.execute("UPDATE items SET creator='Other author' WHERE id=1")
+            self.assertIsNone(db.execute("SELECT indexed FROM discovery").fetchone()[0])

@@ -196,6 +196,7 @@ test('scoped menus, opt-in playback and queued search saves', async ({ page, req
           rating: 'like',
           comment: 'hello',
           seconds: 37,
+          revision: 4,
         }),
       })
     }

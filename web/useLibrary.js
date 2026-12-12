@@ -51,6 +51,7 @@ function initialState() {
     checked: [],
     versions: {},
     filters: {},
+    activeView: null,
     query: '',
     filter: 'all',
     group: null,
@@ -135,6 +136,13 @@ export function createLibrary() {
     ui.versions = {}
   }
   Object.assign(ui, { run, refresh, change, lock, toggle, clearSelection })
+  watch(
+    () => ui.filters,
+    () => {
+      ui.activeView = null
+    },
+    { deep: true, flush: 'sync' },
+  )
   function reload() {
     if (!ui.open || ui.writing) return
     cancel()

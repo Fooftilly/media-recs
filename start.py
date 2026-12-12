@@ -193,10 +193,10 @@ def owner_service(lock):
                 owner.wait()
 
 
-def chatgpt(lock, prepare):
+def chatgpt(lock, prepare, change=False):
     import chatgpt_setup
 
-    cmd, env = chatgpt_setup.configure(lock, run, prepare)
+    cmd, env = chatgpt_setup.configure(lock, run, prepare, change)
     if prepare:
         return
     print("Starting the owner UI and private tunnel. Waiting for the first OpenAI poll…")
@@ -230,11 +230,15 @@ def chatgpt(lock, prepare):
             else:
                 publication_failed = False
 
-        def wait(owner, seconds):
+        def wait(owner, seconds, tunnel=None):
             until = time.monotonic() + seconds
             while True:
                 if owner.poll() is not None:
                     sys.exit(f"Owner UI exited with status {owner.returncode}. Stopping tunnel.")
+                # Notice a dead tunnel on the same cadence as owner exit.
+                # Only live clients need to wait for the next health probe.
+                if tunnel is not None and tunnel.poll() is not None:
+                    return
                 remaining = until - time.monotonic()
                 if remaining <= 0:
                     return
@@ -252,16 +256,14 @@ def chatgpt(lock, prepare):
                     with process(
                         lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
                     ) as tunnel:
-                        restart_at = time.monotonic() + 60
+                        watchdog = chatgpt_setup.PollWatchdog()
                         while tunnel.poll() is None:
                             try:
                                 health = chatgpt_setup.poll_health(url)
                             except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
-                            # Repeated or missing observations cannot renew this deadline.
-                            restart_at = max(restart_at, health.poll_until)
-                            if health.connected:
+                            if watchdog.update(health):
                                 if not announced:
                                     chatgpt_setup.instructions()
                                     announced = True
@@ -269,7 +271,7 @@ def chatgpt(lock, prepare):
                                 report("Connected")
                                 delay = 1
                             else:
-                                if time.monotonic() >= restart_at:
+                                if time.monotonic() >= watchdog.restart_at:
                                     report(
                                         "Retrying", "OpenAI polling stalled. Restarting the tunnel."
                                     )
@@ -278,7 +280,7 @@ def chatgpt(lock, prepare):
                                     report("Interrupted", "Tunnel health check failed.")
                                 else:
                                     report(state["state"])
-                            wait(owner, 2)
+                            wait(owner, 2, tunnel)
                         else:
                             report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
                 except OSError as exc:
@@ -299,7 +301,7 @@ def interrupted(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def main():
+def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--update", action="store_true", help="fast-forward a clean main first")
@@ -323,7 +325,76 @@ def main():
     parser.add_argument(
         "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
     )
+    mode.add_argument(
+        "--configure-chatgpt",
+        action="store_true",
+        help="change the tunnel ID or runtime key, check setup and exit",
+    )
+    mode.add_argument(
+        "--forget-chatgpt-key",
+        action="store_true",
+        help="remove the selected tunnel's key from the desktop keyring and exit",
+    )
+    return parser
+
+
+def launch_options(argv):
+    # An update can re-exec with no remaining flags. Continue that selection.
+    if argv or "_YT_RECS_LOCK_FD" in os.environ:
+        return argv
+    from launch_guard import read_preferences
+
+    saved = read_preferences(Path.home() / ".config/yt-recs/launcher.json")
+    default = "2" if saved.get("chatgpt") else "1"
+    actions = [
+        ("Start the local library", ["--local"]),
+        ("Start with ChatGPT", ["--chatgpt"]),
+        ("Update and start locally", ["--update", "--local"]),
+        ("Update and start with ChatGPT", ["--update", "--chatgpt"]),
+        ("Start locally with cached packages", ["--offline"]),
+        ("Prepare the local library and exit", ["--prepare", "--local"]),
+        ("Check ChatGPT setup and exit", ["--prepare", "--chatgpt"]),
+        ("Change the ChatGPT tunnel or key", ["--configure-chatgpt"]),
+        ("Forget the saved ChatGPT key", ["--forget-chatgpt-key"]),
+    ]
+    while True:
+        print("\nLibrary launcher\n")
+        for number, (name, flags) in enumerate(actions, 1):
+            print(f"  {number}  {name:<40} {' '.join(flags)}")
+        print("  H  Show all options, including --database, --remember and --keep-backups")
+        print("  Q  Quit")
+        try:
+            choice = input(f"Choose an option [Enter for {default}] > ").strip().lower() or default
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raise SystemExit(0) from None
+        if choice in ("0", "q", "quit"):
+            raise SystemExit(0)
+        if choice in ("h", "?", "help"):
+            argument_parser().print_help()
+        elif choice in {str(i) for i in range(1, len(actions) + 1)}:
+            return actions[int(choice) - 1][1]
+        else:
+            print("Choose a listed number, H or Q.")
+
+
+def main():
+    parser = argument_parser()
+    # Preserve both the menu selection and resolved database for self-update.
+    sys.argv[1:] = launch_options(sys.argv[1:])
     args = parser.parse_args()
+    if args.forget_chatgpt_key:
+        if len(sys.argv) != 2:
+            parser.error("Use --forget-chatgpt-key on its own.")
+        from chatgpt_setup import forget_key
+
+        try:
+            forget_key()
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("Cancelled.")
+        return
+    if args.configure_chatgpt:
+        args.chatgpt = args.prepare = True
     from launch_guard import preferences, require_existing
 
     os.environ.pop("YT_RECS_STATUS", None)
@@ -374,7 +445,7 @@ def main():
     require_existing(database)
     remember()
     if args.chatgpt:
-        chatgpt(lock, args.prepare)
+        chatgpt(lock, args.prepare, args.configure_chatgpt)
     elif not args.prepare:
         os.execv(PYTHON, [PYTHON, "app.py"])
 

@@ -29,6 +29,7 @@ class ChatGPTSetupTests(unittest.TestCase):
         self.enterContext(contextlib.chdir(self.root))
         self.enterContext(patch.dict(os.environ, HOME=str(self.root)))
         self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(patch("tunnel_keys.SECRET_TOOL", self.root / "absent-secret-tool"))
         self.saved = self.root / ".config/yt-recs/tunnel-id"
         setup.MANAGED.parent.mkdir(parents=True)
 
@@ -97,7 +98,7 @@ class ChatGPTSetupTests(unittest.TestCase):
                 YT_RECS_DB="custom.sqlite",
                 YT_RECS_AGENT_KEY="owner-only",
             ),
-            patch("builtins.input", side_effect=["incorrect", ID, ""]),
+            patch("builtins.input", side_effect=["incorrect", ID]),
             patch("getpass.getpass", return_value=secret),
         ):
             setup.configure(3, runner, True)
@@ -151,7 +152,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             patch("start.process") as process,
             self.assertRaises(subprocess.CalledProcessError),
         ):
-            start.chatgpt(3, False)
+            start.chatgpt(3, False, change=True)
         process.assert_not_called()
         self.assertEqual(self.saved.read_text(), ID)
 
@@ -198,7 +199,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             response.status = 503
             self.assertFalse(setup.poll_health(path).connected)
 
-    def supervise_polls(self, snapshot, until):
+    def supervise_polls(self, snapshot, until, wall=lambda t: t, *, first_exit=None):
         # Run the real supervisor and HTTP parser on a virtual clock.
         now = 0.0
         attempts = []
@@ -212,7 +213,13 @@ class ChatGPTSetupTests(unittest.TestCase):
         def launch(*args, **kwargs):
             attempts.append(now)
             args[-1].write_text("http://127.0.0.1:54321")
-            yield Mock(poll=lambda: None)
+
+            def poll():
+                if len(attempts) == 1 and first_exit is not None and now >= first_exit:
+                    return 5
+                return None
+
+            yield Mock(poll=poll, returncode=5)
 
         owner = Mock(poll=lambda: None if now < until else 0, returncode=0)
         with (
@@ -221,7 +228,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             patch("start.owner_service", return_value=contextlib.nullcontext(owner)) as ui,
             patch("start.process", launch),
             patch("time.monotonic", lambda: now),
-            patch("time.time", lambda: now),
+            patch("time.time", lambda: wall(now)),
             patch("time.sleep", advance),
             patch("launch_guard.write_json", lambda _, state: reports.append((now, state.copy()))),
             self.assertRaisesRegex(SystemExit, "Owner UI exited"),
@@ -232,6 +239,12 @@ class ChatGPTSetupTests(unittest.TestCase):
             start.chatgpt(3, False)
         ui.assert_called_once()
         return attempts, reports
+
+    def test_exit_during_health_wait_starts_backoff_without_waiting_for_next_probe(self):
+        attempts, reports = self.supervise_polls(lambda _: {}, 4, first_exit=0.1)
+        self.assertEqual(len(attempts), 2)
+        self.assertAlmostEqual(attempts[1], 1.4)
+        self.assertTrue(any(s.get("error") == "Tunnel exited with status 5." for _, s in reports))
 
     def test_status_write_failure_does_not_restart_healthy_children(self):
         children = []
@@ -329,6 +342,51 @@ class ChatGPTSetupTests(unittest.TestCase):
                 connected = [s for _, s in reports if s["state"] == "Connected"]
                 self.assertEqual(bool(connected), state in ("idle", "backpressured"))
                 self.assertTrue(all(s["last_success"] == 0 for s in connected))
+
+    def test_recent_success_without_optional_observation_time(self):
+        for state in ("idle", "backpressured"):
+            with self.subTest(state=state):
+
+                def snapshot(now, state=state):
+                    return {
+                        "state": state,
+                        "details": {
+                            "last_success": datetime.fromtimestamp(min(now, 80), UTC).isoformat(),
+                            "consecutive_failures": 0,
+                        },
+                    }
+
+                attempts, reports = self.supervise_polls(snapshot, 145)
+                self.assertEqual(attempts, [0, 141])
+                self.assertEqual(reports[-1][1]["last_success"], 80)
+                self.assertTrue(all(s["state"] == "Connected" for t, s in reports if 0 < t < 140))
+
+    def test_backward_clock_step_cannot_extend_frozen_health(self):
+        for state, restart in (
+            ("idle", 61),
+            ("backpressured", 61),
+            ("polling", 97),
+            ("backoff", 101),
+        ):
+            with self.subTest(state=state):
+                stamp = "1970-01-01T00:00:00Z"
+                frozen = {
+                    "state": state,
+                    "observed_at": stamp,
+                    "details": {
+                        "last_attempt": stamp,
+                        "last_success": stamp,
+                        "consecutive_failures": 0,
+                        "deadline_seconds": 35 if state == "backoff" else 90,
+                        "next_retry": "1970-01-01T00:01:00Z",
+                    },
+                }
+                attempts, _ = self.supervise_polls(
+                    lambda t, response=frozen: {} if t == 50 else response,
+                    restart + 3,
+                    wall=lambda t: t if t < 50 else t - 40,
+                )
+                self.assertEqual(attempts, [0, restart])
 
     def test_advancing_backpressure_is_progress_without_another_success(self):
         def snapshot(now):

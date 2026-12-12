@@ -88,9 +88,8 @@ def apply(db, body):
         seconds, revision = position or (0, 0)
         if body.action == "resume":
             return {"seconds": seconds, "revision": revision}
-        # Restart and completion are authoritative resets. Even a first reset
-        # must advance the revision to invalidate delayed automatic writes.
-        if body.seconds and body.revision != revision:
+        # A delayed reset can overwrite newer progress just like a delayed seek.
+        if body.revision != revision:
             raise HTTPException(409, "Playback changed. Resume or restart this video.")
         db.execute(
             """INSERT INTO playback(item_id,seconds,revision) VALUES(?,?,?)
