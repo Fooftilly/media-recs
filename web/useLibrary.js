@@ -31,7 +31,7 @@ export function pageQuery(ui, page = ui.page, span = ui.span) {
     group_id: ui.group,
     query: ui.query.trim(),
   }))
-    if (v) params.set(k, v)
+    if (v || v === 0) params.set(k, v)
   return '?' + params
 }
 

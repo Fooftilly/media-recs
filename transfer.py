@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from catalog import Rule, validate_corrections
+from catalog import Rule, transcript_or_none, validate_corrections
 from library import (
     WATCH_PREFIX,
     Group,
@@ -240,6 +240,7 @@ def apply_records(library, data, mode):
             key, kind = normalize(record.url)
             if mode == "likes" and kind != "video":
                 raise ValueError("A liked-video file must contain only YouTube links.")
+            record.transcript = transcript_or_none(record.transcript)
             validate_fields(record.metadata)
             validate_corrections(record.corrections)
             # Only an explicit restore can resume manual external requests.
@@ -371,7 +372,7 @@ def routes(app, library):
     def read(item_id: int):
         with library.connect() as db:
             row = db.execute("SELECT transcript FROM items WHERE id=?", (item_id,)).fetchone()
-        return {"text": row[0] if row else None}
+        return {"text": transcript_or_none(row[0]) if row else None}
 
 
 if __name__ == "__main__":
