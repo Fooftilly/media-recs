@@ -134,7 +134,7 @@ def forget_key():
         return
     if not tunnel_keys.forget(selected):
         sys.exit(
-            "No saved key found or the desktop keyring could not remove it. Check the keyring."
+            "No saved key found or the desktop keyring could not remove it. Unlock the keyring and check for duplicate entries."
         )
     print("Removed the saved key. The tunnel ID is still selected.")
 
@@ -170,9 +170,7 @@ def configure(lock, run, prepare, change=False):
         if reuse:
             print("Using the saved tunnel key. Use --configure-chatgpt to change it.")
         elif not tunnel_keys.available():
-            print(
-                "Key storage unavailable. Install secret-tool (libsecret on Arch Linux) to save a key."
-            )
+            print("Key storage unavailable. Install secret-tool and busctl to save a key.")
         elif not change:
             print("No usable key found. Check that your desktop keyring is unlocked.")
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
@@ -205,7 +203,7 @@ def configure(lock, run, prepare, change=False):
                 print("Runtime key saved in the desktop keyring.")
             else:
                 print(
-                    "Could not confirm keyring storage. Check your desktop keyring before the next launch."
+                    "Could not confirm keyring storage. Check for duplicates or an entry outside the default keyring."
                 )
         elif change:
             print("Any existing keyring entry is unchanged.")

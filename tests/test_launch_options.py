@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from unittest.mock import Mock, patch
 
 import chatgpt_setup as setup
 import start
+import tunnel_keys
 
 ID = "tunnel_" + "x" * 32
 SECOND = "tunnel_" + "y" * 32
@@ -109,9 +111,21 @@ class KeyringTests(unittest.TestCase):
         self.runner = Mock()
         self.store = {}
         self.calls = []
+        self.default = "A"
+        self.locked = []
+        self.collection = "A"
 
         def service(command, **kwargs):
             action, tunnel = command[1], command[-1]
+            if command[0] == tunnel_keys.BUSCTL:
+                self.assertIn("SearchItems", command)
+                paths = [f"/{self.collection}/key"] if tunnel in self.store else []
+                if "org.freedesktop.Secret.Collection" in command:
+                    data = [paths if self.default == self.collection else []]
+                else:
+                    data = [paths, self.locked]
+                reply = {"type": "ao" * len(data), "data": data}
+                return subprocess.CompletedProcess(command, 0, json.dumps(reply).encode())
             self.calls.append((action, tunnel))
             self.assertNotIn(KEY, repr(command))
             self.assertNotIn(KEY, repr(os.environ))
@@ -125,6 +139,7 @@ class KeyringTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, self.store.get(tunnel, b""))
 
         self.enterContext(patch("tunnel_keys.SECRET_TOOL", Path(sys.executable)))
+        self.enterContext(patch("tunnel_keys.BUSCTL", Path("/bin/true")))
         self.service = self.enterContext(patch("tunnel_keys.subprocess.run", side_effect=service))
 
     def test_store_after_local_check_then_reuse_without_input(self):
@@ -197,10 +212,14 @@ class KeyringTests(unittest.TestCase):
 
     def test_bad_keyring_value_and_failed_save_do_not_leak_or_replace(self):
         self.store[ID] = b"sk-invalid\ncredential"
-        self.service.side_effect = [
-            subprocess.CompletedProcess([], 0, self.store[ID]),
-            subprocess.CompletedProcess([], 1, KEY.encode()),
-        ]
+        service = self.service.side_effect
+
+        def fail_store(command, **kwargs):
+            if command[1] == "store":
+                return subprocess.CompletedProcess(command, 1, KEY.encode())
+            return service(command, **kwargs)
+
+        self.service.side_effect = fail_store
         with patch("getpass.getpass", return_value=KEY), patch("builtins.input", return_value="y"):
             _, env = setup.configure(3, self.runner, False)
         self.assertEqual(env[setup.KEY], KEY)
@@ -216,7 +235,7 @@ class KeyringTests(unittest.TestCase):
             setup.configure(3, self.runner, True, change=True)
             setup.forget_key()
         self.assertEqual(self.store, {ID: KEY.encode()})
-        self.assertEqual(self.calls, [("store", ID)])
+        self.assertEqual(self.calls, [("store", ID), ("lookup", ID)])
 
     def test_unreadable_key_is_not_reported_as_removed(self):
         self.service.side_effect = OSError("unavailable")
@@ -225,3 +244,38 @@ class KeyringTests(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, "could not remove"),
         ):
             setup.forget_key()
+
+    def test_default_change_requires_removing_previous_entry(self):
+        self.store[ID] = b"sk-previous"
+        self.default = "B"
+        self.assertFalse(tunnel_keys.save(ID, KEY))
+        self.assertEqual(self.store[ID], b"sk-previous")
+        self.assertTrue(tunnel_keys.forget(ID))
+        self.assertNotIn(ID, self.store)
+
+    def test_locked_duplicate_blocks_reuse_replacement_and_removal(self):
+        self.store[ID] = KEY.encode()
+        self.locked = ["/old/key"]
+        self.assertIsNone(tunnel_keys.lookup(ID))
+        self.assertFalse(tunnel_keys.save(ID, KEY))
+        self.assertFalse(tunnel_keys.forget(ID))
+        self.assertEqual(self.calls, [])
+
+    def test_verify_no_locked_match_survived_clear(self):
+        self.store[ID] = KEY.encode()
+        service = self.service.side_effect
+
+        def changed(command, **kwargs):
+            if command[1] == "clear":
+                self.locked.append("/old/key")
+            return service(command, **kwargs)
+
+        self.service.side_effect = changed
+        self.assertFalse(tunnel_keys.forget(ID))
+        self.assertNotIn(ID, self.store)
+
+    def test_forget_malformed_entry(self):
+        self.store[ID] = "non-ascii-雪".encode()
+        self.assertIsNone(tunnel_keys.lookup(ID))
+        self.assertTrue(tunnel_keys.forget(ID))
+        self.assertNotIn(ID, self.store)

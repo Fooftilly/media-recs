@@ -322,7 +322,7 @@ Run this in an interactive terminal on the PC that has your library.
    with Tunnels Read and Use at the hidden prompt. Keep keys out of chat.
    After local checks, the launcher remembers the ID in
    `~/.config/yt-recs/tunnel-id`. If you have `/usr/bin/secret-tool` (Arch Linux
-   package `libsecret`) and an unlocked Secret Service keyring, answer **y**
+   package `libsecret`), `/usr/bin/busctl` (systemd) and an unlocked Secret Service keyring, answer **y**
    to save the runtime key there. On subsequent launches the launcher reuses
    the ID and looks up the key for that tunnel. Your desktop may ask to unlock
    the keyring. If lookup fails, enter the key at the hidden prompt.
@@ -342,6 +342,9 @@ Use menu **8** to change the tunnel or key. Press Enter at the ID prompt
 to keep the current tunnel. A new key replaces the previous entry only
 if you agree to store it. The local check does not verify OpenAI access.
 Menu **9** removes the selected tunnel's saved key from the keyring.
+If you change the default keyring, remove the old entry before saving
+a replacement. If multiple entries match, the launcher refuses to choose
+one. Remove duplicates with your desktop keyring manager first.
 Switching tunnels leaves other entries intact. Removing a local key does
 not revoke it at OpenAI or stop a running tunnel.
 

@@ -101,7 +101,9 @@ after the local check. Scope keyring entries to the tunnel ID and keep the
 application identifier stable across display name changes. Pass the key
 to the system helper via standard input. Never log helper output or place
 keys in arguments, files, preferences or backups. Use a hidden prompt when
-the keyring is unavailable. Tests must isolate the user's actual keyring.
+the keyring is unavailable. Check matching paths across all collections
+with busctl before using secret-tool. Confirm removal across locked and
+unlocked collections. Tests must isolate the user's actual keyring.
 Keep profile, endpoint
 and MCP target overrides out of the tunnel environment.
 Keep config and downloads outside tracked files. Never connect a tunnel
