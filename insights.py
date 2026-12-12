@@ -1,0 +1,81 @@
+"""Recommendation outcomes for the owner panel and read-only MCP reports."""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from catalog import Filters, criteria
+from library import tag_name
+
+
+class Report(BaseModel):
+    group_id: int | None = None
+    channel: str | None = Field(default=None, max_length=200)
+    tag: str | None = Field(default=None, max_length=60)
+    days: int | None = Field(default=None, ge=1, le=3650)
+    breakdown: Literal["channel", "tag", "month"] = "channel"
+    limit: int = Field(default=10, ge=1, le=30)
+
+
+COUNTS = """count(*) AS picks, count(rating) AS rated,
+    count(*) FILTER(WHERE rating='like') AS liked,
+    count(*) FILTER(WHERE rating='neutral') AS neutral,
+    count(*) FILTER(WHERE rating='dislike') AS disliked,
+    count(*) FILTER(WHERE status='watched') AS watched,
+    count(*) FILTER(WHERE status='dismissed') AS dismissed,
+    count(*) FILTER(WHERE status='pending' AND rating IS NULL) AS awaiting_rating,
+    min(created) FILTER(WHERE status='pending' AND rating IS NULL) AS oldest_pending"""
+
+
+def outcomes(row):
+    result = dict(row)
+    for key, numerator, denominator in [
+        ("like_pct", "liked", "rated"),
+        ("rating_pct", "rated", "picks"),
+        ("dismissal_pct", "dismissed", "picks"),
+        ("watch_pct", "watched", "picks"),
+        ("acceptance_pct", "liked", "picks"),
+    ]:
+        n = row[denominator]
+        result[key] = round(100 * row[numerator] / n, 1) if n else None
+    return result
+
+
+def recommendation_stats(db, report):
+    tests, args = criteria(Filters(channel=report.channel), None)
+    tests.extend(["items.source='agent'", "kind='video'"])
+    if report.group_id is not None:
+        tests.append("id IN (SELECT item_id FROM memberships WHERE group_id=?)")
+        args.append(report.group_id)
+    if report.tag is not None:
+        tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
+        args.append(tag_name(report.tag).casefold())
+    if report.days is not None:
+        tests.append("created >= datetime('now', ?)")
+        args.append(f"-{report.days} days")
+    where = " WHERE " + " AND ".join(tests)
+    totals = db.execute(f"SELECT {COUNTS} FROM items" + where, args).fetchone()
+    source = "items"
+    order = "picks DESC, bucket"
+    if report.breakdown == "tag":
+        source = "items JOIN item_tags ON items.id=item_tags.item_id"
+        key, label = "tag_key", "min(name)"
+    elif report.breakdown == "month":
+        key, label = "substr(created,1,7)", "substr(created,1,7)"
+        order = "bucket DESC"
+    else:
+        meta = "json_patch(metadata,corrections)"
+        name = f"coalesce(nullif(json_extract({meta},'$.channel'),''),channel_hint)"
+        channel_id = f"coalesce(nullif(json_extract({meta},'$.channel_id'),''),channel_id_hint)"
+        key = f"coalesce('id:'||{channel_id}, 'name:'||fold({name}))"
+        label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
+    rows = db.execute(
+        f"""SELECT {key} AS bucket, {label} AS label, {COUNTS} FROM {source}
+            {where} GROUP BY bucket ORDER BY {order} LIMIT ?""",
+        [*args, report.limit],
+    )
+    return {
+        "totals": outcomes(totals),
+        "breakdown": report.breakdown,
+        "rows": [outcomes(row) for row in rows],
+    }

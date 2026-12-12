@@ -1,0 +1,79 @@
+from tests.support import PAGE, PICK, VIDEO, LibraryCase
+
+
+class InsightTests(LibraryCase):
+    def test_report_uses_agent_ratings_and_status_independently(self):
+        self.owner.post("/items", json={"urls": [PAGE, VIDEO], "rating": "like"}).raise_for_status()
+        empty = self.call("get_recommendation_stats")
+        self.assertEqual(empty["totals"]["picks"], 0)
+        self.assertIsNone(empty["totals"]["like_pct"])
+        self.assertEqual(empty["rows"], [])
+        group = self.call("create_group", name="Learning")
+        picks = [
+            dict(
+                PICK,
+                url=f"https://youtu.be/{i:011d}",
+                channel="Lab",
+                channel_id="UC" + "A" * 22,
+                topics=["Lab", "Demo"],
+            )
+            for i in range(5)
+        ]
+        self.call("recommend_videos", videos=picks, group_id=group["id"])
+        for i, rating in enumerate(["like", "neutral", "dislike"], 3):
+            self.owner.patch(f"/items/{i}", json={"rating": rating}).raise_for_status()
+        for i, status in [(3, "watched"), (6, "dismissed")]:
+            self.owner.post(
+                "/bulk", json={"ids": [i], "action": "status", "value": status}
+            ).raise_for_status()
+        report = self.owner.get("/insights").json()
+        self.assertEqual(report, self.call("get_recommendation_stats"))
+        self.assertEqual(len(report["rows"]), 1)
+        stats = report["totals"]
+        self.assertEqual(
+            [
+                stats[k]
+                for k in ["picks", "rated", "liked", "watched", "dismissed", "awaiting_rating"]
+            ],
+            [5, 3, 1, 1, 1, 1],
+        )
+        self.assertEqual(
+            [
+                stats[k]
+                for k in ["like_pct", "rating_pct", "watch_pct", "dismissal_pct", "acceptance_pct"]
+            ],
+            [33.3, 60, 20, 20, 20],
+        )
+        self.assertTrue(stats["oldest_pending"])
+        tags = self.call(
+            "get_recommendation_stats",
+            filters={"breakdown": "tag", "group_id": group["id"], "tag": "lab", "channel": "Lab"},
+        )
+        self.assertEqual(tags["totals"], stats)
+        self.assertEqual(
+            [(r["label"], r["picks"]) for r in tags["rows"]], [("Demo", 5), ("Lab", 5)]
+        )
+        self.assertEqual(self.owner.get("/insights?group_id=500").json()["totals"]["picks"], 0)
+        self.assertEqual(self.agent.get("/insights").status_code, 404)
+
+    def test_stable_channel_id_months_and_limits(self):
+        self.call(
+            "recommend_videos",
+            videos=[
+                dict(
+                    PICK, url=f"https://youtu.be/{i * 11}", channel="Name", channel_id="UC" + i * 22
+                )
+                for i in ["a", "A"]
+            ],
+        )
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET created='2002-01-01 12:30:00' WHERE id=1")
+        self.assertEqual(len(self.owner.get("/insights").json()["rows"]), 2)
+        self.assertEqual(self.owner.get("/insights?days=30").json()["totals"]["picks"], 1)
+        report = self.owner.get("/insights?breakdown=month&limit=1").json()
+        self.assertEqual(len(report["rows"]), 1)
+        self.assertNotEqual(report["rows"][0]["label"], "2002-01")
+        self.assertEqual(report["totals"]["picks"], 2)
+        self.assertIsNone(report["totals"]["like_pct"])
+        for bad in ["days=0", "limit=31", "breakdown=title"]:
+            self.assertEqual(self.owner.get("/insights?" + bad).status_code, 422)

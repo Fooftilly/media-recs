@@ -5,6 +5,7 @@ from typing import Annotated
 from mcp.server import MCPServer
 from pydantic import Field
 
+import insights
 from access import audited, identity
 from catalog import Filters, compact, rules
 from library import Group, Library, Recommendation
@@ -102,6 +103,15 @@ def build_mcp(library: Library):
         if not rows:
             raise ValueError("Unknown item")
         return rows[0]
+
+    @server.tool()
+    @audited(library)
+    def get_recommendation_stats(filters: insights.Report | None = None) -> dict[str, object]:
+        """Summarize agent videos by channel, tag or UTC month. Filter by group, tag, channel or days since insertion.
+        Percentages with no denominator are null. Tags overlap. Do not infer channel rules from counts.
+        """
+        with library.connect() as db:
+            return insights.recommendation_stats(db, filters or insights.Report())
 
     @server.tool()
     @audited(library)

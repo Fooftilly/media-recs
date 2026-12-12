@@ -29,6 +29,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
+| insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |

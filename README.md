@@ -99,9 +99,14 @@ links again after signing in. Keep this key private.
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
 - Use **pending**, **watched** and **dismissed** independently of the
   rating. Dismissing a video keeps its record for duplicate detection.
-  **Statistics** counts accepted picks as liked agent videos divided by
-  all saved agent videos, including pending picks. Deleted links leave
-  the calculation.
+  **Statistics** shows like rate among rated agent videos and the share
+  of all picks rated, watched, dismissed or liked. A dash means there is
+  no denominator yet. Choose a topic and compare channels, overlapping
+  tags or UTC months. The period uses the date added. Only saved agent
+  videos count. Deleting a pick removes it from the report.
+  Assistants can read the same counts with `get_recommendation_stats`.
+  Its optional `filters` include `channel`, `group_id`, `tag`, `days`,
+  `breakdown` (channel, tag or month) and `limit` (1–30 rows).
 - Tick a thumbnail to start selecting. Click other thumbnails to toggle
   selection. Titles still open links. **Select loaded** toggles the links in the
   displayed range, including cards outside the viewport. **Select page**
