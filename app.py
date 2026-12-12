@@ -40,7 +40,9 @@ def protect(app, key, port, public_ui=False, library=None):
     async def authorize(request: Request, call_next):
         origin = request.headers.get("origin")
         browser_save = (
-            public_ui and request.method == "POST" and request.url.path == companion.SAVE_PATH
+            public_ui
+            and request.method == "POST"
+            and request.url.path in (companion.SAVE_PATH, companion.ACTION_PATH)
         )
         installer = (
             public_ui and request.method == "GET" and request.url.path == "/assets/yt-recs.user.js"

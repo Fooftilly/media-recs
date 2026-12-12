@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
 
+import access
 import catalog
 import discovery
 import organizer
@@ -185,6 +186,9 @@ def check_schema(db):
         db.execute(
             "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embeddings.vector FROM discovery, evidence, embeddings LIMIT 0"
         )
+        db.execute(
+            "SELECT browser_grants.credential_id,browser_grants.scope,playback.item_id,playback.seconds FROM browser_grants, playback LIMIT 0"
+        )
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -265,6 +269,7 @@ def initialize(db):
     catalog.install(db)
     organizer.install(db)
     discovery.install(db)
+    access.install_browser(db)
 
 
 def _check_private_file(path: Path):

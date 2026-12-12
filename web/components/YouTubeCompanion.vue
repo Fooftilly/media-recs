@@ -4,15 +4,29 @@ import { useLibrary } from '../useLibrary'
 import { Download, Copy } from '@lucide/vue'
 
 const ui = useLibrary()
+const scopes = ref([])
+const permissions = {
+  status: 'Check saved status',
+  details: 'Read rating and comment',
+  rate: 'Set rating',
+  tag: 'Add tags',
+  group: 'Add to existing groups',
+  progress: 'Read and write playback position',
+  watched: 'Mark pending videos watched',
+}
 const name = ref('')
 const issued = ref(null)
 const copied = ref('')
 
 function issue() {
   ui.run(async () => {
-    issued.value = await ui.api('/companion/keys', 'POST', { name: name.value })
+    issued.value = await ui.api('/companion/keys', 'POST', {
+      name: name.value,
+      scopes: scopes.value,
+    })
     copied.value = ''
     name.value = ''
+    scopes.value = []
   })
 }
 
@@ -46,11 +60,24 @@ function revoke(key) {
           ><Download :size="15" /> Install userscript</a
         >.
       </li>
-      <li>Create a browser key below and copy it. This key can only add videos.</li>
+      <li>Create a browser key below and copy it. Leave all options off for a save-only key.</li>
       <li>
         Reload YouTube, click <strong>Save to yt-recs</strong> on a video and paste the key once.
       </li>
     </ol>
+    <details>
+      <summary>Optional browser permissions · {{ scopes.length }} selected</summary>
+      <p>
+        Each grant applies to saved YouTube videos. Use the userscript manager menu for ratings,
+        comments, tags, groups and resume. Automatic status checks, tracking, completion and offline
+        saves also need opt-in there.
+      </p>
+      <div class="grid">
+        <label v-for="(label, scope) in permissions" :key="scope"
+          ><input type="checkbox" v-model="scopes" :value="scope" />{{ label }}</label
+        >
+      </div>
+    </details>
     <form class="actions" @submit.prevent="issue">
       <input
         aria-label="Browser name"
@@ -78,7 +105,7 @@ function revoke(key) {
       <p role="status" v-if="copied">{{ copied }}</p>
     </div>
     <div class="actions" v-for="key in ui.info.companions" :key="key.id">
-      {{ key.name }} · {{ key.created }} UTC
+      {{ key.name }} · {{ key.created }} UTC · {{ key.scopes?.join(', ') || 'Save only' }}
       <button class="danger" @click="revoke(key)">Revoke browser key</button>
     </div>
   </section>

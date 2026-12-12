@@ -144,3 +144,57 @@ class CompanionTests(LibraryCase):
         manage.restore(self.db, path)
         self.assertEqual(self.owner.get("/library").json()["companions"], [])
         self.assertEqual(self.owner.post(SAVE, headers=self.headers, json=BODY).status_code, 401)
+
+    def test_separate_grants_and_saved_only_updates(self):
+        def issue(*scopes):
+            token = self.owner.post(KEYS, json=dict(name="-".join(scopes), scopes=scopes)).json()[
+                "token"
+            ]
+            return {"Authorization": "Bearer " + token}
+
+        def act(headers, action, **values):
+            return self.owner.post(
+                "/companion/action",
+                headers=headers,
+                json=dict(video_id=BODY["video_id"], action=action, **values),
+            )
+
+        reader = issue("status")
+        self.assertEqual(act(reader, "status").json(), {"saved": False})
+        self.assertEqual(act(self.headers, "status").status_code, 403)
+        self.assertEqual(act(reader, "details").status_code, 403)
+        writer = issue("rate", "tag", "group")
+        self.assertEqual(act(writer, "rate", rating="like").status_code, 404)
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()
+        self.assertEqual(act(reader, "status").json(), {"saved": True})
+        self.owner.post("/groups", json={"name": "Demo"}).raise_for_status()
+        self.owner.put(
+            "/items/1/comment", json={"user_comment": "Useful", "edit_version": 0}
+        ).raise_for_status()
+        act(writer, "rate", rating="like").raise_for_status()
+        act(writer, "tag", tags=["Study"]).raise_for_status()
+        act(writer, "group", group="Demo").raise_for_status()
+        self.assertEqual(act(writer, "details").status_code, 403)
+        self.assertEqual(act(writer, "watched").status_code, 403)
+        self.assertEqual(
+            act(issue("details"), "details").json(), {"rating": "like", "comment": "Useful"}
+        )
+        progress = issue("progress")
+        act(progress, "progress", seconds=91).raise_for_status()
+        self.assertEqual(act(progress, "resume").json(), {"seconds": 91})
+        self.assertEqual(act(reader, "resume").status_code, 403)
+        act(issue("watched"), "watched").raise_for_status()
+        row = self.db.items()[0]
+        self.assertEqual((row["status"], row["tags"], row["groups"]), ("watched", ["Study"], [1]))
+        self.assertEqual(self.owner.get("/connection").json()["last_operation"], None)
+        self.owner.delete("/items/1").raise_for_status()
+        self.owner.post(
+            "/recycle/" + str(self.owner.get("/recycle").json()[0]["id"])
+        ).raise_for_status()
+        self.assertEqual(act(progress, "resume").json(), {"seconds": 91})
+        path = self.db.path.with_suffix(".backup")
+        manage.backup(self.db, path)
+        manage.restore(self.db, path)
+        self.assertEqual(act(progress, "resume").status_code, 401)
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM browser_grants").fetchone()[0], 0)

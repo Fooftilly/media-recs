@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      1.0.1
+// @version      2.0.0
 // @description  Save the current video to your local yt-recs library on click.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -10,21 +10,22 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @connect      127.0.0.1
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
 
-/* global GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMenuCommand */
+/* global GM_listValues, GM_deleteValue, GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMenuCommand */
 
 // Adapted from YouTube Recs Companion 1.7.2 for the yt-recs owner app.
 ;(() => {
   'use strict'
   if (window.top !== window.self) return
 
-  function currentVideoId() {
-    const url = new URL(location.href)
+  function currentVideoId(url = new URL(location.href)) {
     if (/^\/watch\/?$/.test(url.pathname)) {
       const ids = url.searchParams.getAll('v')
       return ids.length === 1 && /^[A-Za-z0-9_-]{11}$/.test(ids[0]) ? ids[0] : null
@@ -61,11 +62,10 @@
       window.alert('Invalid browser key. Create one in Library tools.')
       return
     }
-    GM_setValue('browserKey', key)
-    return key
+    if (pair(key)) return key
   }
 
-  function save(key, id) {
+  function send(key, route, payload) {
     const timeout = 8000
     let timer, request
     let expired = false
@@ -77,12 +77,12 @@
       }, timeout)
       request = GM_xmlhttpRequest({
         method: 'POST',
-        url: 'http://127.0.0.1:' + portOf(key) + '/companion/videos',
+        url: 'http://127.0.0.1:' + portOf(key) + '/companion/' + route,
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
         anonymous: true,
         redirect: 'error',
         timeout,
-        data: JSON.stringify({ video_id: id, title: titleFor(id) }),
+        data: JSON.stringify(payload),
         onerror: () => reject(),
         onabort: () => reject(),
         ontimeout: () => reject(),
@@ -90,8 +90,7 @@
           if (response.status !== 200) return reject(response.status)
           try {
             const data = JSON.parse(response.responseText)
-            if (typeof data.inserted !== 'boolean') return reject()
-            resolve(data.inserted)
+            resolve(data)
           } catch {
             reject()
           }
@@ -102,6 +101,233 @@
       // Settle first so synchronous abort callbacks and late replies cannot change the result.
       if (expired) request?.abort?.()
     })
+  }
+
+  const keyNow = () => GM_getValue('browserKey', '')
+  const enabled = (name) => GM_getValue(name, false) === true
+  const action = (key, id, name, values = {}) =>
+    send(key, 'action', { video_id: id, action: name, ...values })
+  const options = {
+    status: 'Check saved status automatically',
+    progress: 'Track playback position',
+    watched: 'Mark completed videos watched',
+    offline: 'Queue offline saves locally',
+  }
+  function queued() {
+    if (!enabled('offline')) return []
+    const prefix = 'pending:' + GM_getValue('queueId', '') + ':'
+    return GM_listValues().filter((k) => k.startsWith(prefix))
+  }
+  function discard() {
+    for (const k of queued()) GM_deleteValue(k)
+  }
+  function pair(key) {
+    if (key !== keyNow()) {
+      if (queued().length && !confirm('Discard queued saves before changing libraries?'))
+        return false
+      discard()
+      for (const name of Object.keys(options)) GM_setValue(name, false)
+      GM_setValue('browserKey', key)
+    }
+    return true
+  }
+  function pending(id) {
+    return 'pending:' + GM_getValue('queueId', '') + ':' + id
+  }
+  async function save(key, id, title = titleFor(id)) {
+    const data = { video_id: id, title }
+    const slot = pending(id)
+    try {
+      const response = await send(key, 'videos', data)
+      if (typeof response.inserted !== 'boolean') throw 502
+      if (enabled('offline') && key === keyNow()) GM_deleteValue(slot)
+      return response.inserted
+    } catch (status) {
+      if (!status && key === keyNow() && enabled('offline') && slot === pending(id)) {
+        const list = queued()
+        if (list.length < 100 || list.includes(slot)) {
+          GM_setValue(slot, data)
+          return null
+        }
+      }
+      throw status
+    }
+  }
+  let flushing = false,
+    retryAt = 0,
+    delay = 10000
+  async function flush() {
+    if (flushing || !enabled('offline') || Date.now() < retryAt) return
+    const key = keyNow()
+    if (!portOf(key)) return
+    flushing = true
+    try {
+      for (const name of queued().slice(0, 10)) {
+        if (key !== keyNow() || !enabled('offline')) break
+        const data = GM_getValue(name, null)
+        if (!data || name !== pending(data.video_id)) continue
+        const reply = await send(key, 'videos', data)
+        if (typeof reply.inserted !== 'boolean') throw 502
+        GM_deleteValue(name)
+        if (current?.id === data.video_id && key === keyNow())
+          current.button.textContent = '✓ Saved to yt-recs'
+        delay = 10000
+      }
+    } catch (status) {
+      retryAt = Date.now() + (status === 401 ? 300000 : delay)
+      delay = Math.min(300000, delay * 2)
+    } finally {
+      flushing = false
+    }
+  }
+  function message(added) {
+    return added === null ? 'Queued offline' : added ? '✓ Saved to yt-recs' : '✓ Already saved'
+  }
+  function player(id) {
+    if (!id || currentVideoId() !== id) return
+    const node =
+      document.querySelector('ytd-watch-flexy[video-id="' + id + '"] video') ||
+      (document.querySelector('meta[itemprop="videoId"]')?.content === id &&
+        document.querySelector('video'))
+    if (!node || node.closest('.ad-showing, .ad-interrupting')) return
+    const actual = node.closest('#movie_player')?.getVideoData?.()?.video_id
+    if (!actual || actual === id) return node
+  }
+  function notice(status) {
+    return (
+      {
+        401: 'Reconnect yt-recs',
+        403: 'Permission missing · check browser key',
+        404: 'Save the video first and check the group name',
+        422: 'Check the supplied value',
+      }[status] || 'Check yt-recs is running'
+    )
+  }
+  async function menu(name) {
+    const id = currentVideoId(),
+      key = keyNow()
+    if (!id || !portOf(key)) return alert('Open a video and connect yt-recs first.')
+    let values = {}
+    if (name === 'rate') {
+      const rating = prompt('Rating · like, neutral or dislike')?.trim().toLowerCase()
+      if (!rating) return
+      values = { rating }
+    }
+    if (name === 'tag') {
+      const tags = prompt('Tags separated by commas')
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+      if (!tags?.length) return
+      values = { tags }
+    }
+    if (name === 'group') {
+      const group = prompt('Existing group name')?.trim()
+      if (!group) return
+      values = { group }
+    }
+    if (currentVideoId() !== id || key !== keyNow()) return
+    try {
+      const result = await action(key, id, name, values)
+      if (id !== currentVideoId() || key !== keyNow()) return
+      if (name === 'status') return alert(result.saved ? 'Already saved' : 'Not saved')
+      if (name === 'details')
+        return alert((result.rating || 'Unrated') + '\n' + (result.comment || 'No comment'))
+      if (name === 'resume') {
+        const video = player(id)
+        if (!video || !result.seconds) return alert('No saved position or player unavailable.')
+        video.currentTime = result.seconds
+        return
+      }
+      alert('Updated in yt-recs')
+    } catch (status) {
+      alert(notice(status))
+    }
+  }
+  async function playback(ended = false, eventTarget = null) {
+    const id = currentVideoId(),
+      key = keyNow()
+    if (!portOf(key) || (!enabled('progress') && !enabled('watched'))) return
+    const node = player(id)
+    const state = current
+    if (!node || !state || state.id !== id || (eventTarget && eventTarget !== node)) return
+    if (ended && !node.ended) return
+    if (!ended && (node.ended || node.currentTime < 1 || !Number.isFinite(node.duration))) return
+    const seconds = ended ? 0 : Math.floor(node.currentTime)
+    // Serialize the final reset behind any earlier update from this player.
+    if (state.updating) {
+      if (ended) state.updating.finally(() => playback(true, node))
+      return
+    }
+    const report = async (name, values) => {
+      if (!enabled(name) || key !== keyNow() || id !== currentVideoId()) return
+      try {
+        await action(key, id, name, values)
+        if (name === 'progress') state.position = seconds
+      } catch (status) {
+        if (current === state && status === 403) state.button.textContent = notice(status)
+      }
+    }
+    state.updating = (async () => {
+      if (ended || seconds !== state.position) await report('progress', { seconds })
+      if (ended) await report('watched')
+    })()
+    try {
+      await state.updating
+    } finally {
+      state.updating = null
+    }
+  }
+  function resultId(anchor) {
+    try {
+      const url = new URL(anchor.href)
+      if (url.origin === location.origin) return currentVideoId(url)
+    } catch {
+      return null
+    }
+  }
+  function cards() {
+    if (!/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) return
+    const selector =
+      'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
+    for (const card of document.querySelectorAll(selector)) {
+      if (card.parentElement?.closest(selector)) continue
+      const anchor = card.querySelector(
+        'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
+      )
+      const id = anchor && resultId(anchor)
+      const old = card.querySelector(':scope > .yt-recs-card')
+      if (old && old.dataset.id === id) continue
+      old?.remove()
+      if (!id) continue
+      const button = document.createElement('button')
+      button.className = 'yt-recs-card'
+      button.type = 'button'
+      button.dataset.id = id
+      button.style.cssText =
+        'position:relative;z-index:2;background:#116448;color:white;border:0;border-radius:16px;padding:7px 12px;cursor:pointer'
+      button.textContent = label
+      button.addEventListener('click', async (event) => {
+        event.stopPropagation()
+        event.preventDefault()
+        if (!event.isTrusted || button.disabled || !anchor.isConnected || resultId(anchor) !== id)
+          return
+        const key = portOf(keyNow()) ? keyNow() : connect()
+        if (!key || resultId(anchor) !== id) return
+        button.disabled = true
+        try {
+          const title = card.querySelector('#video-title,#video-title-link,h3')?.textContent || ''
+          button.textContent = message(
+            await save(key, id, Array.from(title.trim()).slice(0, 250).join('')),
+          )
+        } catch (status) {
+          button.textContent = notice(status) + ' · Retry'
+        } finally {
+          button.disabled = false
+        }
+      })
+      card.append(button)
+    }
   }
 
   let current
@@ -135,7 +361,23 @@
     button.setAttribute('aria-live', 'polite')
     root.append(style, button)
     document.body.append(host)
-    current = { host, id }
+    current = { host, id, button }
+    const key = keyNow()
+    if (enabled('status') && portOf(key)) {
+      action(key, id, 'status')
+        .then((result) => {
+          if (
+            current?.host === host &&
+            keyNow() === key &&
+            result.saved &&
+            button.textContent === label
+          )
+            button.textContent = '✓ Already saved'
+        })
+        .catch((status) => {
+          if (status === 403 && button.textContent === label) button.textContent = notice(status)
+        })
+    }
     let reconnect = false
 
     button.addEventListener('click', async (event) => {
@@ -150,7 +392,7 @@
       button.textContent = 'Saving…'
       try {
         const added = await save(key, id)
-        button.textContent = added ? '✓ Saved to yt-recs' : '✓ Already saved'
+        button.textContent = message(added)
       } catch (status) {
         button.setAttribute('data-error', '')
         reconnect = status === 401
@@ -172,11 +414,68 @@
     }
   })
   GM_registerMenuCommand('Forget yt-recs key', () => {
-    GM_setValue('browserKey', '')
+    if (!pair('')) return
     current?.host.remove()
     render()
   })
+  for (const [name, caption] of Object.entries({
+    status: 'Check saved status',
+    details: 'Show rating and comment',
+    rate: 'Rate video',
+    tag: 'Add tags',
+    group: 'Add to group',
+    resume: 'Resume playback',
+  })) {
+    GM_registerMenuCommand('yt-recs · ' + caption, () => menu(name))
+  }
+  for (const [name, caption] of Object.entries(options)) {
+    GM_registerMenuCommand('yt-recs · ' + caption, () => {
+      if (!portOf(keyNow())) return alert('Connect yt-recs first.')
+      const on = enabled(name)
+      if (
+        !confirm(
+          (on ? 'Disable ' : 'Enable ') +
+            caption +
+            '? ' +
+            (name === 'offline'
+              ? 'Stores up to 100 video IDs and titles in this browser. Retries while YouTube is open. Disabling discards pending saves.'
+              : 'Sends opened video IDs to your local app automatically. Requires the corresponding key permission.'),
+        )
+      )
+        return
+      if (name === 'offline') {
+        if (on) discard()
+        else GM_setValue('queueId', crypto.randomUUID())
+      }
+      GM_setValue(name, !on)
+      current?.host.remove()
+      render()
+    })
+  }
+  GM_registerMenuCommand('yt-recs · Retry queued saves', () => {
+    retryAt = 0
+    flush()
+  })
+  setInterval(flush, 10000)
+  setInterval(() => playback(), 15000)
+  document.addEventListener('ended', (event) => playback(true, event.target), true)
+  document.addEventListener('pause', (event) => playback(false, event.target), true)
   render()
+  cards()
+  let pendingCards = false
+  new MutationObserver(() => {
+    if (pendingCards || currentVideoId()) return
+    pendingCards = true
+    setTimeout(() => {
+      pendingCards = false
+      cards()
+    }, 500)
+  }).observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['href'],
+  })
   for (const name of ['yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'pageshow']) {
     window.addEventListener(name, render, true)
   }

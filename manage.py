@@ -79,6 +79,7 @@ def restore(library, path):
             source.backup(staged)
         check_schema(staged)
         with staged:
+            staged.execute("DELETE FROM browser_grants")
             staged.execute("DELETE FROM credentials")
             staged.execute("UPDATE runtime SET active=NULL,epoch=epoch+1")
         if (

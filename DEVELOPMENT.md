@@ -47,10 +47,9 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
-The public userscript contains no per-user data. The only cross-origin
-write it uses is POST /companion/videos on the owner listener. The middleware
-checks its browser key before dispatch. The save rechecks the key under
-the same lock as the duplicate-safe owner insert and history event.
+The public userscript contains no per-user data. Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
+checks its browser key before dispatch. Each action rechecks the key and any required scope under
+the same lock as the operation and history event. Browser grants reference credentials and playback references items. Both cascade on deletion.
 Browser credentials use a youtube: prefix on the stored digest so the MCP
 lookup cannot match them. Both types share the credential name constraint
 and the backup restore cleanup. The browser test uses a local YouTube

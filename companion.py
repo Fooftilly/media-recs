@@ -1,12 +1,92 @@
-"""Local YouTube companion. A browser key can only add an unrated video."""
+"""Local YouTube companion. Keys save videos by default. Optional grants apply per action."""
+
+from typing import Annotated, Literal
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import access
-from library import WATCH_PREFIX, Group
+from library import WATCH_PREFIX, Group, add_membership, insert_tags
+from organizer import record_edit
 
 SAVE_PATH = "/companion/videos"
+
+
+ACTION_PATH = "/companion/action"
+Scope = Literal["status", "details", "rate", "tag", "group", "progress", "watched"]
+
+
+class BrowserKey(Group):
+    scopes: list[Scope] = Field(default_factory=list, max_length=7)
+
+
+class Target(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    video_id: str = Field(pattern=r"^[A-Za-z0-9_-]{11}$")
+
+
+class Lookup(Target):
+    action: Literal["status", "details", "watched", "resume"]
+
+
+class Rate(Target):
+    action: Literal["rate"]
+    rating: Literal["like", "dislike", "neutral"]
+
+
+class Tag(Target):
+    action: Literal["tag"]
+    tags: list[str] = Field(min_length=1, max_length=25)
+
+
+class Assign(Target):
+    action: Literal["group"]
+    group: str = Field(min_length=1, max_length=80)
+
+
+class Progress(Target):
+    action: Literal["progress"]
+    seconds: int = Field(ge=0, le=31536000, strict=True)
+
+
+Action = Annotated[Lookup | Rate | Tag | Assign | Progress, Field(discriminator="action")]
+
+
+def apply(db, body):
+    row = db.execute(
+        "SELECT id,rating,user_comment,status FROM items WHERE youtube_id=?", (body.video_id,)
+    ).fetchone()
+    if body.action == "status":
+        return {"saved": bool(row)}
+    if not row:
+        raise HTTPException(404, "Save this video first.")
+    item = row["id"]
+    if body.action == "details":
+        return {"rating": row["rating"], "comment": row["user_comment"]}
+    if body.action == "resume":
+        position = db.execute("SELECT seconds FROM playback WHERE item_id=?", (item,)).fetchone()
+        return {"seconds": position[0] if position else 0}
+    if isinstance(body, Progress):
+        db.execute(
+            "INSERT INTO playback VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds",
+            (item, body.seconds),
+        )
+    elif isinstance(body, Rate):
+        with record_edit(db, "rate", [item]):
+            db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
+    elif isinstance(body, Tag):
+        with record_edit(db, "tag", [item]):
+            insert_tags(db, item, body.tags, "owner")
+    elif isinstance(body, Assign):
+        group = db.execute("SELECT id FROM topics WHERE name=?", (body.group.strip(),)).fetchone()
+        if not group:
+            raise HTTPException(404, "Choose an existing group.")
+        with record_edit(db, "group", [item]):
+            add_membership(db, item, group[0])
+    elif body.action == "watched":
+        with record_edit(db, "status", [item]):
+            db.execute("UPDATE items SET status='watched' WHERE id=? AND status='pending'", (item,))
+    return {"ok": True}
 
 
 class Video(BaseModel):
@@ -22,8 +102,26 @@ def authenticate(library, header):
 
 def routes(app, library):
     @app.post("/companion/keys")
-    def issue(body: Group):
-        return access.issue(library, body.name, companion=True)
+    def issue(body: BrowserKey):
+        return access.issue(library, body.name, companion=True, scopes=body.scopes)
+
+    @app.post(ACTION_PATH)
+    def action(request: Request, body: Action):
+        header = request.headers.get("authorization", "")
+        with library.transaction() as db:
+            name = access.companion_name(db, header)
+            if not name or name != access.identity.get():
+                raise HTTPException(401, "Reconnect the YouTube companion.")
+            scope = "progress" if body.action == "resume" else body.action
+            if not db.execute(
+                """SELECT 1 FROM browser_grants JOIN credentials ON credential_id=id
+              WHERE name=? AND scope=?""",
+                (name, scope),
+            ).fetchone():
+                raise HTTPException(403, "Browser key lacks this permission.")
+            result = apply(db, body)
+            access.record(db, "browser_" + body.action, "ok")
+            return result
 
     @app.delete("/companion/keys/{key_id}")
     def revoke(key_id: int):

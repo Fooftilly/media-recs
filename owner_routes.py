@@ -140,7 +140,7 @@ def routes(app, db, thumbnails):
     def connection():
         with db.transaction(write=False) as conn:
             last = conn.execute(
-                "SELECT * FROM history WHERE operation != 'save_video' ORDER BY id DESC LIMIT 1"
+                "SELECT * FROM history WHERE operation != 'save_video' AND instr(operation,'browser_')!=1 ORDER BY id DESC LIMIT 1"
             ).fetchone()
         return {**launch_guard.status(), "last_operation": dict(last) if last else None}
 
