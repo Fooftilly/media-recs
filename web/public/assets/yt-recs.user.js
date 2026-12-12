@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.6
+// @version      2.2.7
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -152,15 +152,20 @@
       )
         return false
       if (!stillCurrent(before)) return false
-      GM_setValue('pairingId', crypto.randomUUID())
+      const pairing = crypto.randomUUID()
+      GM_setValue('pairingId', pairing)
       discard(before.settings.queueId)
       if (before.settings.revision) GM_deleteValue('optIns:' + before.id)
       rated.clear()
       GM_setValue('browserKey', key)
       activeKey = key
+      activePairing = pairing
       queueMicrotask(cards)
       // An unpaired panel can finish the action that prompted first setup.
-      if (current && !portOf(current.key)) current.key = key
+      if (current && !portOf(current.key)) {
+        current.key = key
+        current.playback = { pairing }
+      }
     }
     return true
   }
@@ -240,10 +245,17 @@
   // The userscript manager shares credentials across tabs. Keep per-video
   // progress and status tied to the library that supplied them.
   let activeKey = keyNow()
+  let activePairing = pairingId()
   function syncPairing() {
     const key = keyNow()
-    if (activeKey !== key || (current && current.key !== key)) {
+    const pairing = pairingId()
+    if (
+      activeKey !== key ||
+      activePairing !== pairing ||
+      (current && (current.key !== key || current.playback.pairing !== pairing))
+    ) {
       activeKey = key
+      activePairing = pairing
       rated.clear()
       cards()
       current?.host.remove()
@@ -364,11 +376,16 @@
     if (previous && !ended) return
     const progress = enabled('progress')
     const watched = ended && enabled('watched')
+    // A completed video may outlive navigation, but never its pairing.
+    const valid = (name) => session.pairing === pairingId() && key === keyNow() && enabled(name)
+    const canSend = (name) =>
+      valid(name) && (ended || (current?.playback === session && id === currentVideoId()))
     const report = async (name, values) => {
-      if (!enabled(name) || key !== keyNow()) return
-      if (!ended && (current?.playback !== session || id !== currentVideoId())) return
+      if (!canSend(name)) return
       try {
         const result = await action(key, id, name, values)
+        // An end queued before auto-advance still needs this write's revision.
+        if (!valid(name)) return
         if (name === 'progress') {
           session.position = seconds
           session.revision = result.revision
@@ -376,6 +393,7 @@
           session.pendingResume = false
         }
       } catch (status) {
+        if (!valid(name)) return
         if (name === 'progress' && status === 409 && current?.playback === session) {
           session.resolved = false
           session.pendingResume = true
@@ -386,17 +404,11 @@
       }
     }
     async function track() {
-      if (session.pendingResume || key !== keyNow() || !enabled('progress')) return
+      if (session.pendingResume || !canSend('progress')) return
       if (!session.resolved) {
         try {
           const { seconds: saved, revision, item_id } = await action(key, id, 'resume')
-          if (
-            (!ended && current?.playback !== session) ||
-            session.resolved ||
-            key !== keyNow() ||
-            !enabled('progress')
-          )
-            return
+          if (session.resolved || !canSend('progress')) return
           // An end before our first poll may only initialize an empty record.
           // Never re-read and retry a stale completion against a newer revision.
           if (saved > 0 || (ended && revision !== 0)) {
@@ -410,7 +422,7 @@
           session.revision = revision
           session.resolved = true
         } catch (status) {
-          if (current?.playback === session && status === 403)
+          if (valid('progress') && current?.playback === session && status === 403)
             current.button.textContent = notice(status)
           return
         }
@@ -784,7 +796,11 @@
     const id = currentVideoId()
     if (current?.id === id && current.host.isConnected && force !== true) return
     // Panel redraws must not release a pending write or a manual restart.
-    const playbackState = current?.id === id && current.key === keyNow() ? current.playback : {}
+    const pairing = pairingId()
+    const playbackState =
+      current?.id === id && current.key === keyNow() && current.playback.pairing === pairing
+        ? current.playback
+        : { pairing }
     current?.cleanup()
     current?.host.remove()
     current = null
