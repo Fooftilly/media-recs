@@ -140,7 +140,9 @@ export function useRequests(ui, api, getQuery, broadcast) {
         if (
           data.groups &&
           typeof ui.group === 'number' &&
-          !data.groups.some((g) => g.id === ui.group)
+          !data.groups.some((g) => g.id === ui.group) &&
+          // A saved view must stay empty until its group is restored.
+          !data.views?.some((view) => view.id === ui.activeView)
         ) {
           ui.group = null
           // Changing the group schedules a fresh browse outside a write.
