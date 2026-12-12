@@ -62,7 +62,7 @@ function bulk() {
     !confirm(
       'Permanently delete all ' +
         ui.checked.length +
-        ' selected links, including selections on other pages?',
+        ' selected links, including selections outside this view?',
     )
   )
     return
@@ -92,6 +92,14 @@ function bulk() {
       v-model="sort"
       :options="['Newest', 'Oldest', 'Title', 'Published', 'Channel']"
     />
+    <ChoiceButtons
+      label="Browsing"
+      v-model="ui.browsing"
+      :options="[
+        { id: 'scroll', label: 'Infinite scroll' },
+        { id: 'pages', label: 'Pages' },
+      ]"
+    />
     <label class="select-page"
       ><input
         type="checkbox"
@@ -100,7 +108,9 @@ function bulk() {
         :checked="visibleCount > 0 && visibleCount === info.items.length"
         @change="togglePage($event.target.checked)"
       />
-      Select page</label
+      {{
+        ui.browsing === 'scroll' ? 'Select loaded (' + info.items.length + ')' : 'Select page'
+      }}</label
     >
   </div>
   <section v-if="checked.length" class="selection" aria-label="Selected links">
@@ -108,7 +118,8 @@ function bulk() {
       <CheckCheck />
       <strong aria-live="polite">{{ checked.length }} selected</strong>
       <span v-if="ui.pageReady && visibleCount !== checked.length"
-        >{{ checked.length - visibleCount }} off page</span
+        >{{ checked.length - visibleCount }}
+        {{ ui.browsing === 'scroll' ? 'outside view' : 'off page' }}</span
       >
       <button
         class="icon"

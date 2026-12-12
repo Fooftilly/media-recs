@@ -17,6 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   sessionStorage.clear()
+  localStorage.clear()
 })
 test('a pending save owns the dialog until completion', async () => {
   let finish
@@ -259,6 +260,7 @@ test.each(['refresh', 'save'])('%s accepts page clamping', async (operation) => 
   const wrapper = mount({
     setup() {
       ui = createLibrary()
+      ui.browsing = 'pages'
       ui.page = 3
       return () => null
     },
@@ -378,6 +380,7 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
   const wrapper = mount({
     setup() {
       ui = createLibrary()
+      ui.browsing = 'pages'
       ui.page = 3
       provide(libraryKey, ui)
       return () => (ui.open ? h(BulkControls) : null)

@@ -87,7 +87,12 @@ links again after signing in. Keep this key private.
   **Metadata** for corrections and transcripts.
 - Use the navigation button beside the logo to show or hide rating filters,
   topics and management tools. On small screens navigation starts closed.
-  Choose a sort button above the results and a page size below them.
+  Choose a sort order above the results. **Infinite scroll** loads 24 links
+  at a time as you approach either end. It keeps at most 72 cards loaded
+  and reloads earlier results as you scroll back. Use **Back to start** to
+  jump to the beginning or **Retry** after a failed request. Select **Pages**
+  for manual navigation and a page size below the results. Your browser
+  remembers the choice.
 
 - **Filters** combines rating, topic, tag, source, content type, channel,
   metadata state, added dates and review status. Sort by date added,
@@ -98,8 +103,10 @@ links again after signing in. Keep this key private.
   all saved agent videos, including pending picks. Deleted links leave
   the calculation.
 - Tick a thumbnail to start selecting. Click other thumbnails to toggle
-  selection. Titles still open links. **Select page** toggles the current
-  page. The floating bar shows the total and how many selected links are
+  selection. Titles still open links. **Select loaded** toggles the links in the
+  displayed range, including cards outside the viewport. **Select page**
+  toggles the current page in manual mode. Selected links stay selected
+  when they leave the range. The floating bar shows the total and how many selected links are
   outside the current page or filter. Minimize it to keep browsing.
   **Clear** or Escape exits selection.
 - Rate, tag, group, change status, refresh or delete the selection in

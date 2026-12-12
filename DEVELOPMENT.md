@@ -143,7 +143,14 @@ archive can resume manual work. Ordinary imports clear that marker.
   use unique keys. Explicit imports follow the replacement rules in README.
 - GET /library returns a page and overview. GET /page returns the filtered
   window without history or management lists. Both clamp page numbers and
-  cap size at 100. Selection uses item IDs across pages. Hide old rows and
+  cap the total response at 100 links. A span of 1–3 consecutive pages
+  supports refreshing the entire scroll window in one snapshot.
+- Infinite scroll loads one adjacent batch of 24 links via GET /page.
+  Retain up to three batches. Never append across different totals, metadata
+  or overview versions. Read a fresh window via GET /library on a mismatch.
+  Keep the first visible surviving card in position and retain selected
+  IDs and their original versions independently of mounted rows.
+- Hide old rows and
   block page selection and bulk actions until the response matches the
   requested group, filters, page, size and sort order. If the query changes
   during a post-save refresh, discard the old response and read the latest
