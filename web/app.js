@@ -6,6 +6,7 @@ const ratings = [
 
 Vue.createApp({
   data: () => ({
+    generation: 0, writing: false, timer: null,
     key: sessionStorage.getItem('owner') || '', open: false, saving: false,
     items: [], groups: [], query: '', filter: 'all', group: null, editing: null,
     mode: '', name: '', raw: '', title: '', rating: 'like', target: null,
@@ -15,6 +16,7 @@ Vue.createApp({
   mounted() {
     if (this.key) this.refresh()
   },
+  beforeUnmount() { clearTimeout(this.timer) },
   computed: {
     topic() { return this.groups.find(g => g.id === this.group) },
     urls() { return this.raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean) },
@@ -28,11 +30,13 @@ Vue.createApp({
       const term = this.query.toLowerCase().trim()
       return this.scoped.filter(i =>
         (this.filter === 'all' || (i.rating || 'pending') === this.filter) &&
-        [i.title, i.reason, i.url].some(s => s.toLowerCase().includes(term)))
+        [i.title, i.reason, i.url, i.metadata.title, i.metadata.channel,
+          i.metadata.author, ...(i.metadata.tags || [])].some(s => s?.toLowerCase().includes(term)))
     },
   },
   methods: {
     lock() {
+      this.generation++
       sessionStorage.removeItem('owner')
       location.reload()
     },
@@ -42,27 +46,59 @@ Vue.createApp({
         headers: { Authorization: 'Bearer ' + this.key, 'Content-Type': 'application/json' },
       })
       const data = await response.json()
-      if (response.status === 401) {
-        sessionStorage.removeItem('owner')
-        this.open = false
+      if (!response.ok) {
+        const error = Error(typeof data.detail === 'string' ? data.detail : 'Check your input.')
+        error.status = response.status
+        throw error
       }
-      if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : 'Check your input.')
       return data
     },
-    async load() {
+    async load(version) {
       const data = await this.api('/library')
+      if (version !== this.generation) return
       this.groups = data.groups
       this.items = data.items
       if (!this.topic) this.group = null
       sessionStorage.setItem('owner', this.key)
       this.open = true
+      if (this.items.some(i => i.metadata_status === 'queued')) {
+        this.timer = setTimeout(() => {
+          this.run(null, true)
+        }, 5000)
+      }
     },
-    async run(action) {
-      this.error = this.notice = ''
-      try { await action(); await this.load() }
-      catch (error) { this.error = error.message }
+    async run(action, quiet = false) {
+      if (this.writing) return
+      clearTimeout(this.timer)
+      const version = ++this.generation
+      this.writing = Boolean(action)
+      if (!quiet) this.error = this.notice = ''
+      try {
+        if (action) await action()
+        await this.load(version)
+      } catch (error) {
+        if (version !== this.generation) return
+        if (error.status === 401) {
+          sessionStorage.removeItem('owner')
+          this.open = false
+        }
+        this.error = error.message
+      } finally {
+        if (version === this.generation) this.writing = false
+      }
     },
-    refresh() { return this.run(() => {}) },
+    refresh() { return this.run(null) },
+    refreshMetadata(item) {
+      this.run(() => this.api('/items/' + item.id + '/refresh', 'POST'))
+    },
+    details(item) {
+      const m = item.metadata
+      return [
+        m.channel || m.author, m.published,
+        m.duration_seconds != null ? Math.ceil(m.duration_seconds / 60) + ' min' : '',
+        m.language, m.view_count != null ? m.view_count.toLocaleString() + ' views' : '',
+      ].filter(Boolean).join(' · ')
+    },
     show(mode) {
       this.mode = mode
       this.name = this.raw = this.title = this.error = ''
