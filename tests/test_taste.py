@@ -157,3 +157,15 @@ class TasteTests(LibraryCase):
         )
         self.assertEqual(self.call("get_recommendation_context")["profile"]["languages"], "English")
         self.assertEqual(self.db.items()[0]["feedback"], ["Good pacing"])
+
+    def test_owner_search_only_matches_feedback_values(self):
+        self.owner.post("/items", json={"urls": [VIDEO, PAGE], "rating": "like"}).raise_for_status()
+        self.owner.post(
+            "/items", json={"urls": [PAGE + "2"], "title": "Array syntax []", "rating": "like"}
+        ).raise_for_status()
+        self.owner.put(
+            "/items/1/comment", json={"user_comment": "", "feedback": ["Well researched"]}
+        ).raise_for_status()
+        for q, ids in [("[", [3]), ("[]", [3]), ('"', []), ("well researched", [1])]:
+            result = self.owner.get("/page", params={"query": q}).json()
+            self.assertEqual([r["id"] for r in result["items"]], ids)

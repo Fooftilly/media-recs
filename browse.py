@@ -54,7 +54,8 @@ def conditions(params):
         # Preserve literal substring and URL search, including punctuation.
         tests.append(
             f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
-            OR instr(fold(user_comment),:term) OR instr(fold(feedback),:term) OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
+            OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
+            OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id)),:term)
             OR instr(fold({CHANNEL}),:term)
             OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term))
             OR EXISTS(SELECT 1 FROM json_each({META}) WHERE key IN ('title','author','description')
