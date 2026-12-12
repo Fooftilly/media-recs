@@ -355,3 +355,65 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(guard.selected_database().path, self.path)
                 selection, keep, _ = guard.preferences(args)
                 self.assertEqual((selection.path, keep, args.chatgpt), (self.path, 3, True))
+
+    def test_retargeted_directory_alias_cannot_switch_library_after_backup(self):
+        first, second = self.folder / "a", self.folder / "b"
+        for folder in (first, second):
+            with Library(folder / "library.sqlite3").connect() as db:
+                db.execute("INSERT INTO topics(name) VALUES(?)", (folder.name,))
+        alias = self.folder / "current"
+        alias.symlink_to(first.name, target_is_directory=True)
+        args = Namespace(
+            database=alias / "library.sqlite3",
+            remember=True,
+            chatgpt=False,
+            offline=False,
+            keep_backups=None,
+        )
+        selection, _, remember = guard.preferences(args)
+        guard.before_update(selection.path, 1, Path("schema.version").read_text())
+        swap = self.folder / "swap"
+        swap.symlink_to(second.name, target_is_directory=True)
+        swap.replace(alias)
+        args.database = selection.path  # start.py carries the resolved override across exec.
+        guard.preferences(args)
+        owner = Library()
+        remember()
+        with (
+            patch("chatgpt_setup.choose_client", return_value=chatgpt_setup.MANAGED),
+            patch("chatgpt_setup.tunnel_id", return_value="tunnel_" + "a" * 32),
+            patch("chatgpt_setup.runtime_key", return_value="sk-example"),
+        ):
+            _, env = chatgpt_setup.configure(3, lambda *a, **kw: None, False)
+        with patch.dict(os.environ, env, clear=True):
+            agent = Library()
+        (snapshot,) = first.glob(".yt-recs-backups-*/update-*.sqlite3")
+        for path in (snapshot, owner.path, agent.path):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                self.assertEqual(db.execute("SELECT name FROM topics").fetchall(), [("a",)])
+        config = json.loads((self.folder / ".config/yt-recs/launcher.json").read_text())
+        self.assertEqual(config["database"], str(first / "library.sqlite3"))
+        self.assertEqual(guard.selected_database(args.database).path, first / "library.sqlite3")
+        self.assertEqual(
+            guard.selected_database(alias / "library.sqlite3").path, second / "library.sqlite3"
+        )
+
+    def test_new_library_resolves_parent_alias_before_creation(self):
+        first, second = self.folder / "first", self.folder / "second"
+        first.mkdir()
+        second.mkdir()
+        alias = self.folder / "alias"
+        alias.symlink_to(first)
+        args = Namespace(
+            database=alias / "new" / "library.sqlite3",
+            remember=False,
+            chatgpt=False,
+            offline=False,
+            keep_backups=None,
+        )
+        guard.preferences(args)
+        self.assertFalse((first / "new").exists())
+        alias.unlink()
+        alias.symlink_to(second)
+        self.assertEqual(Library().path, first / "new" / "library.sqlite3")
+        self.assertFalse((second / "new").exists())
