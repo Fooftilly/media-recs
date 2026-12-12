@@ -61,6 +61,7 @@ class Assign(Target):
 class Progress(Target):
     action: Literal["progress"]
     seconds: int = Field(ge=0, le=31536000, strict=True)
+    revision: int | None = Field(default=None, ge=0, strict=True)
 
 
 Action = Annotated[
@@ -80,15 +81,24 @@ def apply(db, body):
     item = row["id"]
     if body.action == "details":
         return {"rating": row["rating"], "comment": row["user_comment"]}
-    if body.action == "resume":
-        position = db.execute("SELECT seconds FROM playback WHERE item_id=?", (item,)).fetchone()
-        return {"seconds": position[0] if position else 0}
-    if isinstance(body, Progress):
+    if body.action == "resume" or isinstance(body, Progress):
+        position = db.execute(
+            "SELECT seconds,revision FROM playback WHERE item_id=?", (item,)
+        ).fetchone()
+        seconds, revision = position or (0, 0)
+        if body.action == "resume":
+            return {"seconds": seconds, "revision": revision}
+        # Restart and completion are authoritative resets. Even a first reset
+        # must advance the revision to invalidate delayed automatic writes.
+        if body.seconds and body.revision != revision:
+            raise HTTPException(409, "Playback changed. Resume or restart this video.")
         db.execute(
-            "INSERT INTO playback VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds",
-            (item, body.seconds),
+            """INSERT INTO playback(item_id,seconds,revision) VALUES(?,?,?)
+               ON CONFLICT(item_id) DO UPDATE SET seconds=excluded.seconds,revision=excluded.revision""",
+            (item, body.seconds, revision + 1),
         )
-    elif isinstance(body, (Rate, SaveRating)):
+        return {"ok": True, "revision": revision + 1}
+    if isinstance(body, (Rate, SaveRating)):
         with record_edit(db, "rate", [item]):
             db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
     elif isinstance(body, Tag):

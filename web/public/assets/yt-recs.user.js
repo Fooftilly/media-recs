@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      2.1.1
+// @version      2.1.2
 // @description  Save, rate and organize YouTube videos in your local yt-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -252,15 +252,17 @@
     }
     if (currentVideoId() !== id || key !== keyNow()) return
     const manual = name === 'resume' || name === 'restart'
+    const session = state.playback
+    const active = () => (manual ? current?.playback === session : current === state)
     if (manual) {
-      if (state.manual) return
-      state.manual = true
+      if (session.manual) return
+      session.manual = true
     }
     try {
-      if (manual && state.updating) await state.updating
-      if (current !== state || keyNow() !== key || currentVideoId() !== id) return
+      if (manual && session.updating) await session.updating
+      if (!active() || keyNow() !== key || currentVideoId() !== id) return
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
-      if (id !== currentVideoId() || key !== keyNow() || current !== state) return
+      if (id !== currentVideoId() || key !== keyNow() || !active()) return
       if (name === 'save_rate') {
         if (result?.ok !== true) throw 502
         hideRated(state, key)
@@ -273,18 +275,19 @@
         const video = player(id)
         if (!video || (name === 'resume' && !result.seconds))
           return alert('No saved position or player unavailable.')
+        session.revision = result.revision
         video.currentTime = name === 'restart' ? 0 : result.seconds
-        state.resolved = true
-        state.pendingResume = false
-        state.position = name === 'restart' ? 0 : undefined
-        state.button.textContent = '✓ Already saved'
+        session.resolved = true
+        session.pendingResume = false
+        session.position = name === 'restart' ? 0 : undefined
+        current.button.textContent = '✓ Already saved'
         return
       }
       alert('Updated in yt-recs')
     } catch (status) {
       alert(notice(status))
     } finally {
-      if (manual) state.manual = false
+      if (manual) session.manual = false
     }
   }
   async function playback(ended = false, eventTarget = null) {
@@ -293,60 +296,83 @@
       key = keyNow()
     if (!portOf(key) || (!enabled('progress') && !enabled('watched'))) return
     const node = player(id)
-    const state = current
-    if (!node || !state || state.manual || state.id !== id || (eventTarget && eventTarget !== node))
+    const session = current?.playback
+    if (
+      !node ||
+      !session ||
+      session.manual ||
+      current.id !== id ||
+      (eventTarget && eventTarget !== node)
+    )
       return
     if (ended && !node.ended) return
     if (!ended && (node.ended || node.currentTime < 1 || !Number.isFinite(node.duration))) return
     const seconds = ended ? 0 : Math.floor(node.currentTime)
     // A validated end belongs to this video even if YouTube advances
     // before an earlier write settles. Capture both opt-ins at the event.
-    const previous = state.updating
+    const previous = session.updating
     if (previous && !ended) return
     const progress = enabled('progress')
     const watched = ended && enabled('watched')
     const report = async (name, values) => {
       if (!enabled(name) || key !== keyNow()) return
-      if (!ended && (current !== state || id !== currentVideoId())) return
+      if (!ended && (current?.playback !== session || id !== currentVideoId())) return
       try {
-        await action(key, id, name, values)
-        if (name === 'progress') state.position = seconds
+        const result = await action(key, id, name, values)
+        if (name === 'progress') {
+          session.position = seconds
+          session.revision = result.revision
+        }
       } catch (status) {
-        if (current === state && status === 403) state.button.textContent = notice(status)
+        if (name === 'progress' && status === 409 && current?.playback === session) {
+          session.resolved = false
+          session.pendingResume = true
+          current.button.textContent = 'Position changed · Choose Resume or Restart in menu'
+        }
+        if (current?.playback === session && status === 403)
+          current.button.textContent = notice(status)
       }
     }
     const update = (async () => {
       if (previous) await previous
-      if (!ended && progress && !state.resolved) {
-        if (state.pendingResume) return
+      if (!ended && progress && !session.resolved) {
+        if (session.pendingResume) return
         try {
-          const { seconds: saved } = await action(key, id, 'resume')
-          if (current !== state || state.resolved || key !== keyNow() || !enabled('progress'))
+          const { seconds: saved, revision } = await action(key, id, 'resume')
+          if (
+            current?.playback !== session ||
+            session.resolved ||
+            key !== keyNow() ||
+            !enabled('progress')
+          )
             return
           if (saved > 0) {
-            state.pendingResume = true
-            state.button.textContent = 'Saved · Choose Resume or Restart in menu'
+            session.pendingResume = true
+            current.button.textContent = 'Saved · Choose Resume or Restart in menu'
             return
           }
           if (saved !== 0) return
-          state.resolved = true
+          session.revision = revision
+          session.resolved = true
         } catch (status) {
-          if (current === state && status === 403) state.button.textContent = notice(status)
+          if (current?.playback === session && status === 403)
+            current.button.textContent = notice(status)
           return
         }
       }
-      if (progress && (ended || seconds !== state.position)) await report('progress', { seconds })
+      if (progress && (ended || seconds !== session.position))
+        await report('progress', ended ? { seconds } : { seconds, revision: session.revision })
       if (ended) {
-        state.resolved = true
-        state.pendingResume = false
+        session.resolved = true
+        session.pendingResume = false
       }
       if (watched) await report('watched')
     })()
-    state.updating = update
+    session.updating = update
     try {
       await update
     } finally {
-      if (state.updating === update) state.updating = null
+      if (session.updating === update) session.updating = null
     }
   }
   function resultId(anchor) {
@@ -695,6 +721,8 @@
     lastUrl = location.href
     const id = currentVideoId()
     if (current?.id === id && current.host.isConnected && force !== true) return
+    // Panel redraws must not release a pending write or a manual restart.
+    const playbackState = current?.id === id && current.key === keyNow() ? current.playback : {}
     current?.cleanup()
     current?.host.remove()
     current = null
@@ -737,7 +765,14 @@
     const checking = enabled('status') && portOf(key) && force !== true
     host.hidden = Boolean(checking || (!enabled('status') && rated.has(id) && force !== true))
     document.body.append(host)
-    const state = (current = { host, id, key, button, panel: element('div') })
+    const state = (current = {
+      host,
+      id,
+      key,
+      button,
+      playback: playbackState,
+      panel: element('div'),
+    })
     controls(state, root)
     if (force === true) state.show(true)
     if (checking) {

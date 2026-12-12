@@ -184,7 +184,7 @@ def check_schema(db):
             "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embeddings.vector FROM discovery, evidence, embeddings LIMIT 0"
         )
         db.execute(
-            "SELECT browser_grants.credential_id,browser_grants.scope,playback.item_id,playback.seconds FROM browser_grants, playback LIMIT 0"
+            "SELECT browser_grants.credential_id,browser_grants.scope,playback.item_id,playback.seconds,playback.revision FROM browser_grants, playback LIMIT 0"
         )
     except sqlite3.OperationalError as exc:
         raise ValueError(

@@ -1,5 +1,7 @@
+import sqlite3
 from unittest.mock import patch
 
+import discovery
 from tests.support import PAGE, PICK, LibraryCase
 
 
@@ -243,3 +245,33 @@ class DiscoveryTests(LibraryCase):
         )
         self.assertLessEqual(hydrate.call_count, 1)
         self.assertEqual(sum(len(c.kwargs["ids"]) for c in hydrate.call_args_list), 5)
+
+    def test_feedback_analysis_returns_only_top_aggregates_from_sql(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source,channel_hint,rating,metadata)
+                VALUES(?,'video','Tutorial','','owner',?,'like',
+                       json_object('duration_seconds',720,'description',?))""",
+                [(f"{i:011d}", f"Lab {i}", "x" * 4096) for i in range(500)],
+            )
+            db.execute("INSERT INTO item_tags SELECT id,'tag'||id,'tag'||id,'owner' FROM items")
+            db.execute("UPDATE items SET channel_hint='Lab 1' WHERE id=500")
+            db.execute(
+                """UPDATE items SET rating=NULL, feedback='["Clear explanation"]' WHERE id=499"""
+            )
+            fetched = []
+
+            def count_rows(cursor, data):
+                fetched.append(len(str(data)))
+                return sqlite3.Row(cursor, data)
+
+            db.row_factory = count_rows
+            result = discovery.analysis(db)
+        self.assertEqual(result["reviewed"], 500)
+        self.assertEqual(result["feedback"], {"Clear explanation": 1})
+        self.assertEqual(result["patterns"]["creators"][0]["likes"], 2)
+        self.assertEqual(result["patterns"]["lengths"][0]["likes"], 499)
+        for group in ("creators", "topics", "combinations"):
+            self.assertEqual(len(result["patterns"][group]), 15)
+        self.assertLessEqual(len(fetched), 6 * 15 + 3)
+        self.assertLess(max(fetched), 1024)

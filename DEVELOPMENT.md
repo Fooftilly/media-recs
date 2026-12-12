@@ -52,7 +52,11 @@ an atomic save_rate action. The status grant reads saved and rated flags only.
 The tag_suggestions grant reads up to 12 matching labels per nonempty prefix.
 Bind drafts to the panel's library. Finish validated playback events for the
 original video after navigation. Recheck pairing and opt-ins before each
-write. Wait for automatic writes before restart.
+write. Wait for automatic writes before restart. Store a per-item revision in
+playback and return it on resume and every successful write. A positive
+position must match the current revision inside the write transaction.
+Restart and completion write zero and advance the revision even if no position
+was saved, so a timed-out request cannot overwrite the reset.
 Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
 checks its browser key before dispatch. Each action rechecks the key and any required scope under
 the same lock as the operation and history event. Browser grants reference credentials and playback references items. Both cascade on deletion.
