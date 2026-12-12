@@ -67,3 +67,24 @@ summary { cursor:pointer; color:#596681; font-size:13px; margin:8px 0 }
 .tags { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 }
 .tags button { padding:4px 10px; background:#edf1fb; color:#40568b; font-size:13px; border-radius:18px; overflow-wrap:anywhere; max-width:100% }
 dialog label span { font-size:13px; font-weight:400; color:#646e85 }
+fieldset { border:0; margin:0; padding:0; min-width:0 }
+.thumbnail { width:clamp(80px,12vw,155px); aspect-ratio:16/9; border-radius:9px; object-fit:cover }
+.toolbar { display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin:18px 0 }
+.toolbar button,.toolbar select,.entry select { padding:7px 10px; font-size:13px }
+.panel { padding:19px; border-radius:12px; border:1px solid #dde1ec; background:white; overflow-wrap:anywhere }
+.panel h2 { margin-bottom:14px; font-size:21px }
+.panel .actions input,.toolbar input:not([type=checkbox]) { min-width:100px; flex:1 1 160px; margin:0 }
+.panel button { margin:4px 0 }
+.panel input,.panel select,.toolbar select { max-width:100% }
+.panel progress { width:100%; accent-color:#40568b }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr)); gap:10px; margin:14px 0 }
+.grid label { font-size:13px; color:#424b60; margin:0 }
+.blocked { color:#a62e30 }
+dialog { max-height:88vh; margin: auto }
+@media(max-width:760px) {
+  .thumbnail { width:90px }
+  article { flex-wrap:wrap; gap:9px }
+  .entry { flex:1 1 100% }
+  .panel { padding:12px }
+  .toolbar { font-size:13px }
+}
