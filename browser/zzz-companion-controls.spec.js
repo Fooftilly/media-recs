@@ -110,33 +110,36 @@ test('a new library must resolve its own position before automatic updates', asy
     .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
     .toContain('Choose Resume')
 })
-test('restart waits for a pending automatic update before setting zero', async ({
-  page,
-  request,
-}) => {
-  let release
-  const held = new Promise((resolve) => (release = resolve))
-  await fixture(page, request, 'watch?v=' + first, { progress: true }, async ({ body }) => {
-    if (body.action === 'resume') return { seconds: 0 }
-    if (body.seconds === 930) await held
-    return { ok: true }
-  })
-  await pause(page, 930)
-  await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
-  await page.evaluate(() => {
-    window.restart = window.commands['media-recs · Restart playback']()
-  })
-  const before = await sent(page)
-  release()
-  await page.evaluate(() => window.restart)
-  expect(before).toEqual(['resume', 'progress'])
-  expect(
-    await page.evaluate(() =>
-      window.sent.filter((x) => x.action === 'progress').map((x) => x.seconds),
-    ),
-  ).toEqual([930, 0])
-  expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(0)
-})
+for (const redraw of [null, 'Show video controls', 'Mark completed videos watched']) {
+  test(
+    'restart waits for a pending automatic update after ' + (redraw || 'pause'),
+    async ({ page, request }) => {
+      let release
+      const held = new Promise((resolve) => (release = resolve))
+      await fixture(page, request, 'watch?v=' + first, { progress: true }, async ({ body }) => {
+        if (body.action === 'resume') return { seconds: 0 }
+        if (body.seconds === 930) await held
+        return { ok: true }
+      })
+      await pause(page, 930)
+      await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+      if (redraw) await menu(page, redraw)
+      await page.evaluate(() => {
+        window.restart = window.commands['media-recs · Restart playback']()
+      })
+      const before = await sent(page)
+      release()
+      await page.evaluate(() => window.restart)
+      expect(before).toEqual(['resume', 'progress'])
+      expect(
+        await page.evaluate(() =>
+          window.sent.filter((x) => x.action === 'progress').map((x) => x.seconds),
+        ),
+      ).toEqual([930, 0])
+      expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(0)
+    },
+  )
+}
 test('drag, hide rated videos, edit tags and rate from the panel', async ({
   page,
   request,
@@ -355,3 +358,50 @@ for (const change of ['unpair', 'opt out']) {
     expect(await sent(page)).toEqual(['progress'])
   })
 }
+
+test('a timed-out write delivered after Restart cannot restore the old position', async ({
+  page,
+  request,
+}) => {
+  const issued = await request.post('/companion/keys', {
+    headers: { Authorization: 'Bearer test-owner' },
+    data: { name: 'Restart test', scopes: ['progress'] },
+  })
+  expect(issued.ok()).toBeTruthy()
+  const { token } = await issued.json()
+  const headers = { Authorization: 'Bearer ' + token, Origin: 'https://www.youtube.com' }
+  const saved = await request.post('/companion/videos', { headers, data: { video_id: first } })
+  expect(saved.ok()).toBeTruthy()
+  const post = (data) => request.post('/companion/action', { headers, data })
+  await fixture(
+    page,
+    request,
+    'watch?v=' + first,
+    { browserKey: token, progress: true },
+    async ({ body }) => {
+      const response = await post(body)
+      return { ...(await response.json()), status: response.status() }
+    },
+  )
+  await page.evaluate(() => {
+    const send = window.GM_xmlhttpRequest
+    window.GM_xmlhttpRequest = (options) => {
+      const payload = JSON.parse(options.data)
+      if (payload.seconds !== 930) return send(options)
+      // The manager stops waiting but the owner can still receive this request.
+      window.late = payload
+      options.ontimeout()
+    }
+  })
+  await pause(page, 930)
+  await expect.poll(() => page.evaluate(() => window.late?.seconds)).toBe(930)
+  await menu(page, 'Restart playback')
+  expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(0)
+  const delayed = await post(await page.evaluate(() => window.late))
+  const read = async () =>
+    (await (await post({ action: 'resume', video_id: first })).json()).seconds
+  expect(await read()).toBe(0)
+  expect(delayed.status()).toBe(409)
+  await pause(page, 12)
+  await expect.poll(read).toBe(12)
+})

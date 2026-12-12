@@ -180,8 +180,11 @@ class CompanionTests(LibraryCase):
             act(issue("details"), "details").json(), {"rating": "like", "comment": "Useful"}
         )
         progress = issue("progress")
-        act(progress, "progress", seconds=91).raise_for_status()
-        self.assertEqual(act(progress, "resume").json(), {"seconds": 91})
+        self.assertEqual(act(progress, "resume").json(), {"seconds": 0, "revision": 0})
+        self.assertEqual(act(progress, "progress", seconds=91).status_code, 409)
+        act(progress, "progress", seconds=91, revision=0).raise_for_status()
+        self.assertEqual(act(progress, "progress", seconds=83, revision=0).status_code, 409)
+        self.assertEqual(act(progress, "resume").json(), {"seconds": 91, "revision": 1})
         self.assertEqual(act(reader, "resume").status_code, 403)
         act(issue("watched"), "watched").raise_for_status()
         row = self.db.items()[0]
@@ -191,7 +194,7 @@ class CompanionTests(LibraryCase):
         self.owner.post(
             "/recycle/" + str(self.owner.get("/recycle").json()[0]["id"])
         ).raise_for_status()
-        self.assertEqual(act(progress, "resume").json(), {"seconds": 91})
+        self.assertEqual(act(progress, "resume").json(), {"seconds": 91, "revision": 1})
         path = self.db.path.with_suffix(".backup")
         manage.backup(self.db, path)
         manage.restore(self.db, path)

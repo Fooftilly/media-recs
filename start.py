@@ -207,14 +207,28 @@ def chatgpt(lock, prepare):
         monitor = Path(folder) / "status.json"
         os.environ["YT_RECS_STATUS"] = str(monitor)
         state = {"attempts": 0}
+        publication_failed = False
 
         def report(label, error=None):
+            nonlocal publication_failed
             if error:
                 state["error"] = error
                 state["error_at"] = int(time.time())
                 print(error, flush=True)
             state.update(state=label, checked=int(time.time()))
-            write_json(monitor, state)
+            # The optional dashboard must never decide either child's lifetime.
+            try:
+                write_json(monitor, state)
+            except OSError as exc:
+                if not publication_failed:
+                    with suppress(OSError):
+                        print(
+                            f"Cannot write tunnel status ({exc.strerror}). Retrying.",
+                            file=sys.stderr,
+                        )
+                publication_failed = True
+            else:
+                publication_failed = False
 
         def wait(owner, seconds):
             until = time.monotonic() + seconds

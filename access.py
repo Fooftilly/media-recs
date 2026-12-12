@@ -35,7 +35,7 @@ def install_browser(db):
         scope TEXT NOT NULL,PRIMARY KEY(credential_id,scope))""")
     db.execute("""CREATE TABLE playback(
         item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE,
-        seconds INTEGER NOT NULL)""")
+        seconds INTEGER NOT NULL, revision INTEGER NOT NULL)""")
 
 
 def issue(library, name, *, companion=False, scopes=()):

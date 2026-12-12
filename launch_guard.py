@@ -220,7 +220,7 @@ def status():
             result["state"] = "Unknown · monitor stale"
         return result
     except (OSError, ValueError, KeyError):
-        return {"state": "Starting"}
+        return {"state": "Unknown · monitor unavailable"}
 
 
 if __name__ == "__main__":

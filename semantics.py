@@ -1,10 +1,8 @@
 """Local second-order context embeddings. No model download or external requests."""
 
-import json
 import math
 import re
 from collections import Counter, defaultdict
-from heapq import nlargest
 
 from catalog import compact
 
@@ -15,7 +13,12 @@ STOP = set(
 
 def install(db):
     db.execute("""CREATE TABLE embeddings(
-       item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, vector TEXT NOT NULL)""")
+       item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE)""")
+    db.execute("""CREATE TABLE embedding_weights(
+        item_id INTEGER NOT NULL REFERENCES embeddings ON DELETE CASCADE,
+        coordinate INTEGER NOT NULL, weight REAL NOT NULL,
+        PRIMARY KEY(item_id,coordinate)) WITHOUT ROWID""")
+    db.execute("CREATE INDEX embedding_context ON embedding_weights(coordinate,item_id,weight)")
     for table, key, events in (
         ("items", "id", ("INSERT", "DELETE", "UPDATE OF title,creator,metadata,corrections")),
         ("item_tags", "item_id", ("INSERT", "DELETE", "UPDATE")),
@@ -66,7 +69,7 @@ def encode(documents):
         sparse = values.most_common(96)
         norm = math.sqrt(sum(v * v for _, v in sparse))
         if norm:
-            yield item, json.dumps({k: round(v / norm, 7) for k, v in sparse})
+            yield item, [(k, round(v / norm, 7)) for k, v in sparse]
 
 
 def build(library):
@@ -85,31 +88,35 @@ def build(library):
         if db.execute("SELECT generation FROM discovery").fetchone()[0] != generation:
             raise ValueError("Library changed during indexing. Try again.")
         clear(db)
-        db.executemany("INSERT INTO embeddings VALUES(?,?)", vectors)
+        db.executemany("INSERT INTO embeddings VALUES(?)", ((key,) for key, _ in vectors))
+        db.executemany(
+            "INSERT INTO embedding_weights VALUES(?,?,?)",
+            ((key, coordinate, weight) for key, vector in vectors for coordinate, weight in vector),
+        )
         db.execute("UPDATE discovery SET indexed=CURRENT_TIMESTAMP")
         return status(db)
 
 
 def find(library, db, item, limit):
     summary = status(db)
-    row = db.execute("SELECT vector FROM embeddings WHERE item_id=?", (item,)).fetchone()
+    row = db.execute("SELECT 1 FROM embeddings WHERE item_id=?", (item,)).fetchone()
     if summary["indexed"] is None or not row:
         return dict(
             index=summary,
             items=[],
             message="Build or refresh the local index in Discovery. Items need a title, tags or description.",
         )
-    vector = json.loads(row[0])
-
-    def scores():
-        for key, encoded in db.execute(
-            "SELECT item_id,vector FROM embeddings WHERE item_id!=?", (item,)
-        ):
-            score = sum(v * vector.get(k, 0) for k, v in json.loads(encoded).items())
-            if score > 0:
-                yield round(min(score, 1), 5), key
-
-    best = nlargest(limit, scores())
+    # Probe only the source vector's coordinates. SQLite ranks the sparse
+    # dot products before any item is loaded into the owner or MCP response.
+    best = db.execute(
+        """SELECT round(min(1.0,sum(src.weight*peer.weight)),5) AS score,peer.item_id
+           FROM embedding_weights AS src
+           JOIN embedding_weights AS peer ON peer.coordinate=src.coordinate
+           WHERE src.item_id=? AND peer.item_id!=src.item_id
+           GROUP BY peer.item_id HAVING sum(src.weight*peer.weight)>0
+           ORDER BY score DESC,peer.item_id DESC LIMIT ?""",
+        (item, limit),
+    ).fetchall()
     results = []
     if best:
         rows = {r["id"]: compact(r) for r in library.items(ids=[i for _, i in best], full=False)}

@@ -399,6 +399,8 @@ test('the mobile editor shows cached metadata and sends only owner changes', asy
   await expect(page.getByText('Details saved')).toBeVisible()
   const row = (await (await request.get('/page?query=h9lTjGe7n01', { headers })).json()).items[0]
   expect(row.corrections).toEqual({ description: 'My correction' })
+  // The post-save refresh may still be reading the intercepted response.
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('edit taste in two tabs and save structured feedback on mobile', async ({ page, context }) => {

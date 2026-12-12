@@ -126,10 +126,10 @@ def explain(db, by_id):
         by_id[item]["evidence"]["likes"].append(dict(id=ref, title=title))
 
 
-def content_format(kind, title, meta):
+def content_format(kind, title, live_status):
     if kind == "page":
         return "Article"
-    if meta.get("live_status") in {"is_live", "post_live", "was_live"}:
+    if live_status in {"is_live", "post_live", "was_live"}:
         return "Livestream"
     for name, pattern in (
         ("Tutorial", "how to|tutorial|walkthrough|step by step|guide"),
@@ -143,94 +143,107 @@ def content_format(kind, title, meta):
     return "Other video"
 
 
+NEGATIVE_REASONS = {
+    "creators": {"Dislike creator"},
+    "media": {"Poor presentation"},
+    "formats": {"Poor presentation", "Clickbait", "Repetitive", "Too theoretical"},
+    "lengths": {"Too long"},
+    "topics": {"Wrong topic"},
+    "combinations": {"Wrong topic", "Poor presentation", "Too theoretical"},
+}
+
+
+def dislike_signal(dimension, feedback):
+    reasons = set(json.loads(feedback))
+    # A targeted complaint is evidence for that dimension only.
+    if reasons.intersection(REASONS["What missed"]) or reasons.intersection(
+        REASONS["Other context"]
+    ):
+        if reasons.isdisjoint(NEGATIVE_REASONS[dimension]):
+            return "other_reason"
+    return "dislike"
+
+
+def length_bucket(duration):
+    if not isinstance(duration, (int, float)) or duration <= 0:
+        return None
+    if duration < 600:
+        return "Under 10 min"
+    if duration < 1800:
+        return "10–30 min"
+    return "30–60 min" if duration < 3600 else "60+ min"
+
+
 def analysis(db):
-    buckets = defaultdict(lambda: defaultdict(Counter))
-    feedback = Counter()
-    creators = {}
-    total = 0
-    for (
-        rating,
-        raw,
-        kind,
-        media_type,
-        title,
-        channel,
-        identity,
-        meta,
-        tags,
-    ) in db.execute(f"""SELECT rating,feedback,kind,media_type,title,{catalog.channel_field("channel")},{catalog.CHANNEL_IDENTITY},
-      json_patch(metadata,corrections),(SELECT json_group_array(tag_key) FROM item_tags WHERE item_id=items.id)
-      FROM items WHERE rating IS NOT NULL OR feedback!='[]' ORDER BY id DESC"""):
-        total += 1
-        meta = json.loads(meta)
-        reasons = json.loads(raw)
-        feedback.update(reasons)
-        complaints = set(REASONS["What missed"]).intersection(reasons)
-        context = set(REASONS["Other context"]).intersection(reasons)
-        fmt = (
-            content_format(kind, title or meta.get("title") or "", meta)
-            if media_type in ("video", "web")
-            else media_type.replace("_", " ").title()
-        )
-        duration = meta.get("duration_seconds")
-        length = None
-        if isinstance(duration, (int, float)) and duration > 0:
-            length = (
-                "Under 10 min"
-                if duration < 600
-                else "10–30 min"
-                if duration < 1800
-                else "30–60 min"
-                if duration < 3600
-                else "60+ min"
-            )
-
-        def observe(group, value, negative, rating=rating, complaints=complaints, context=context):
-            if value and rating:
-                # A targeted complaint is evidence for that dimension only.
-                signal = rating
-                if (
-                    rating == "dislike"
-                    and (complaints or context)
-                    and not negative.intersection(complaints)
-                ):
-                    signal = "other_reason"
-                buckets[group][value][signal] += 1
-
-        if identity != "name:":
-            if channel:
-                creators.setdefault(identity, catalog.normalize_phrase(channel))
-            observe("creators", identity, {"Dislike creator"})
-        observe("media", media_type, {"Poor presentation"})
-        observe("formats", fmt, {"Poor presentation", "Clickbait", "Repetitive", "Too theoretical"})
-        observe("lengths", length, {"Too long"})
-        for tag in json.loads(tags):
-            observe("topics", tag, {"Wrong topic"})
-            observe(
-                "combinations",
-                tag + " · " + fmt,
-                {"Wrong topic", "Poor presentation", "Too theoretical"},
-            )
-    patterns = {}
-    for group, values in buckets.items():
-        ranked = [
-            dict(
-                label=creators.get(k, k[3:]) if group == "creators" else k,
-                **({"creator": k} if group == "creators" else {}),
-                likes=c["like"],
-                dislikes=c["dislike"],
-                neutral=c["neutral"],
-                other_reason=c["other_reason"],
-            )
-            for k, c in values.items()
-        ]
-        patterns[group] = sorted(
-            ranked, key=lambda r: (-abs(r["likes"] - r["dislikes"]), -r["likes"], r["label"])
-        )[:15]
+    db.create_function(
+        "media_label", 1, lambda value: value.replace("_", " ").title(), deterministic=True
+    )
+    db.create_function("content_format", 3, content_format, deterministic=True)
+    db.create_function("length_bucket", 1, length_bucket, deterministic=True)
+    db.create_function("dislike_signal", 2, dislike_signal, deterministic=True)
+    db.create_function("normalize_phrase", 1, catalog.normalize_phrase, deterministic=True)
+    total = db.execute(
+        "SELECT count(*) FROM items WHERE rating IS NOT NULL OR feedback!='[]'"
+    ).fetchone()[0]
+    feedback = dict(
+        db.execute("""SELECT value,count(*) AS n FROM items,json_each(feedback)
+        WHERE feedback!='[]' GROUP BY value ORDER BY n DESC,max(items.id) DESC,value""")
+    )
+    # Materialize only the fields used for counts. Never send descriptions,
+    # whole metadata objects or unranked lists of tags and creators to Python.
+    patterns = defaultdict(list)
+    for row in db.execute(f"""
+        WITH reviewed AS MATERIALIZED (
+            SELECT id,rating,feedback,media_type,{catalog.channel_field("channel")} AS channel,
+                {catalog.CHANNEL_IDENTITY} AS identity,
+                CASE WHEN media_type IN ('video','web') THEN
+                    content_format(kind,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
+                    json_extract(metadata,'$.title'),''),
+                    coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status')))
+                    ELSE media_label(media_type) END AS fmt,
+                length_bucket(coalesce(json_extract(corrections,'$.duration_seconds'),
+                    json_extract(metadata,'$.duration_seconds'))) AS duration
+            FROM items WHERE rating IS NOT NULL OR feedback!='[]'
+        ), names AS (
+            -- SQLite selects the channel from the unique row with the greatest id.
+            SELECT identity,channel,max(id) FROM reviewed WHERE channel IS NOT NULL GROUP BY identity
+        ), observations(dimension,feature,rating,feedback) AS (
+            SELECT 'creators',identity,rating,feedback FROM reviewed WHERE identity!='name:'
+            UNION ALL SELECT 'media',media_type,rating,feedback FROM reviewed
+            UNION ALL SELECT 'formats',fmt,rating,feedback FROM reviewed
+            UNION ALL SELECT 'lengths',duration,rating,feedback FROM reviewed WHERE duration IS NOT NULL
+            UNION ALL SELECT 'topics',tag_key,rating,feedback FROM reviewed JOIN item_tags ON item_id=id
+            UNION ALL SELECT 'combinations',tag_key||' · '||fmt,rating,feedback
+                FROM reviewed JOIN item_tags ON item_id=id
+        ), signals AS (
+            SELECT dimension,feature,CASE WHEN rating='dislike' AND feedback!='[]'
+                THEN dislike_signal(dimension,feedback) ELSE rating END AS signal
+            FROM observations WHERE rating IS NOT NULL
+        ), counts AS (
+            SELECT dimension,feature,sum(signal='like') AS likes,sum(signal='dislike') AS dislikes,
+                sum(signal='neutral') AS neutral,sum(signal='other_reason') AS other_reason
+            FROM signals GROUP BY dimension,feature
+        ), labels AS (
+            SELECT counts.*,CASE WHEN dimension='creators' THEN
+                CASE WHEN channel IS NULL THEN substr(feature,4) ELSE normalize_phrase(channel) END
+                ELSE feature END AS label
+            FROM counts LEFT JOIN names ON dimension='creators' AND identity=feature
+        ), ranked AS (
+            SELECT *,row_number() OVER (PARTITION BY dimension
+                ORDER BY abs(likes-dislikes) DESC,likes DESC,label,feature) AS rank
+            FROM labels
+        ) SELECT dimension,feature,label,likes,dislikes,neutral,other_reason
+            FROM ranked WHERE rank<=15 ORDER BY dimension,rank"""):
+        entry = dict(row)
+        dimension = entry.pop("dimension")
+        feature = entry.pop("feature")
+        if dimension == "creators":
+            entry["creator"] = feature
+        patterns[dimension].append(entry)
     return dict(
         reviewed=total,
-        patterns=patterns,
-        feedback=dict(feedback.most_common()),
+        patterns=dict(patterns),
+        feedback=feedback,
         controls=controls(db).model_dump(),
     )
 

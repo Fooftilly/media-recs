@@ -1,5 +1,8 @@
+import sqlite3
 from unittest.mock import patch
 
+import discovery
+import semantics
 from tests.support import PAGE, PICK, LibraryCase
 
 
@@ -243,3 +246,63 @@ class DiscoveryTests(LibraryCase):
         )
         self.assertLessEqual(hydrate.call_count, 1)
         self.assertEqual(sum(len(c.kwargs["ids"]) for c in hydrate.call_args_list), 5)
+
+    def test_feedback_analysis_returns_only_top_aggregates_from_sql(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source,channel_hint,rating,metadata)
+                VALUES(?,'video','Tutorial','','owner',?,'like',
+                       json_object('duration_seconds',720,'description',?))""",
+                [(f"{i:011d}", f"Lab {i}", "x" * 4096) for i in range(500)],
+            )
+            db.execute("INSERT INTO item_tags SELECT id,'tag'||id,'tag'||id,'owner' FROM items")
+            db.execute("UPDATE items SET channel_hint='Lab 1' WHERE id=500")
+            db.execute(
+                """UPDATE items SET rating=NULL, feedback='["Clear explanation"]' WHERE id=499"""
+            )
+            fetched = []
+
+            def count_rows(cursor, data):
+                fetched.append(len(str(data)))
+                return sqlite3.Row(cursor, data)
+
+            db.row_factory = count_rows
+            result = discovery.analysis(db)
+        self.assertEqual(result["reviewed"], 500)
+        self.assertEqual(result["feedback"], {"Clear explanation": 1})
+        self.assertEqual(result["patterns"]["creators"][0]["likes"], 2)
+        self.assertEqual(result["patterns"]["lengths"][0]["likes"], 499)
+        for group in ("creators", "topics", "combinations"):
+            self.assertEqual(len(result["patterns"][group]), 15)
+        self.assertLessEqual(len(fetched), 6 * 15 + 3)
+        self.assertLess(max(fetched), 1024)
+
+    def test_similarity_reads_only_ranked_matches(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source)
+                VALUES(?,'video',?,'','owner')""",
+                [
+                    (f"{i:011d}", "Network basics" if i < 15 else f"Unrelated{i}")
+                    for i in range(500)
+                ],
+            )
+        self.owner.post("/similarity").raise_for_status()
+        with self.db.transaction(write=False) as db:
+            reads = []
+
+            def count_rows(cursor, data):
+                reads.append(1)
+                return sqlite3.Row(cursor, data)
+
+            db.row_factory = count_rows
+            with patch.object(self.db, "items", wraps=self.db.items) as hydrate:
+                matches = semantics.find(self.db, db, 1, 3)["items"]
+        self.assertEqual([r["id"] for r in matches], [15, 14, 13])
+        self.assertTrue(all(r["similarity"] == 1 for r in matches))
+        self.assertEqual(hydrate.call_count, 1)
+        self.assertEqual(len(hydrate.call_args.kwargs["ids"]), 3)
+        self.assertLess(len(reads), 25)
+        self.owner.delete("/similarity").raise_for_status()
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM embedding_weights").fetchone()[0], 0)
