@@ -5,11 +5,11 @@ from difflib import SequenceMatcher
 from fastapi import Query
 
 from browse import HEALTH, Browse, conditions
-from catalog import channel_field, compact
+from catalog import CHANNEL_IDENTITY, channel_field, compact
 from organizer import rows
 
 NAME = channel_field("channel")
-KEY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({NAME}))"
+KEY = CHANNEL_IDENTITY
 LABEL = "coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections),'$.title'),url,youtube_id)"
 
 

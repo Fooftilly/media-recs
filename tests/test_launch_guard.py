@@ -28,7 +28,13 @@ class GuardTests(unittest.TestCase):
         keep.touch()
         with self.assertRaisesRegex(ValueError, "Incoming"):
             guard.before_update(self.path, 1, "new")
-        self.assertEqual(len(list(folder.iterdir())), 4)
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.assertTrue(keep.exists())
+        (last,) = folder.glob("update-*")
+        with self.assertRaisesRegex(ValueError, "Incoming"):
+            guard.before_update(self.path, 1, "other")
+        self.assertFalse(last.exists())
+        self.assertEqual(len(list(folder.iterdir())), 2)
         guard.before_update(self.path, 1, Path("schema.version").read_text())
         self.assertTrue(keep.exists())
         (path,) = folder.glob("update-*")

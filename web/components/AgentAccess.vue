@@ -49,7 +49,8 @@ onUnmounted(() => {
     Latest MCP call · {{ connection.last_operation.operation }} ·
     {{ connection.last_operation.outcome }} · {{ connection.last_operation.created }} UTC
   </p>
-  <p v-else>No MCP calls recorded.</p>
+  <p v-else-if="connection.last_operation === null">No MCP calls recorded.</p>
+  <p v-else>MCP history unavailable.</p>
   <form class="actions" @submit.prevent="issue">
     <input required maxlength="80" placeholder="Unique agent name" v-model="agentName" />
     <button>Issue key</button>

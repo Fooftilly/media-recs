@@ -71,9 +71,13 @@ function save() {
     </div>
     <details v-for="(rows, name) in data.analysis.patterns" :key="name" :open="name === 'topics'">
       <summary>{{ name }}</summary>
-      <p v-for="r in rows" :key="r.label">
-        <strong>{{ r.label }}</strong> · {{ r.likes }} liked · {{ r.dislikes }} disliked ·
-        {{ r.neutral }} neutral · {{ r.other_reason }} other reasons
+      <p v-for="r in rows" :key="r.creator || r.label">
+        <strong>{{ r.label }}</strong>
+        <small v-if="r.creator?.startsWith('id:') && r.creator.slice(3) !== r.label">{{
+          r.creator.slice(3)
+        }}</small>
+        · {{ r.likes }} liked · {{ r.dislikes }} disliked · {{ r.neutral }} neutral ·
+        {{ r.other_reason }} other reasons
       </p>
     </details>
   </template>

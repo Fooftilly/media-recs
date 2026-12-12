@@ -580,6 +580,9 @@ EJS scripts. Diagnostics do not send requests to YouTube.
 
 ### Organizing a library
 
+Start typing a tag in Add tags, Add links or bulk Tag. Select a match by click
+or use the arrow keys and Enter. Type a comma to keep a new tag.
+
 Use Filters to combine required, alternative and excluded tags (comma-separated).
 Save the current rules as a smart group or a search shortcut. Both refresh on
 open and as the library changes. Smart groups are computed views. Editing a
