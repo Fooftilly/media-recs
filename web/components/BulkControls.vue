@@ -1,4 +1,5 @@
 <script setup>
+import TagInput from './TagInput.vue'
 import { useLibrary, options, ratings } from '../useLibrary'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { ref, computed, toRefs, watch, onMounted, onUnmounted } from 'vue'
@@ -150,7 +151,7 @@ function bulk() {
         v-model="bulkValue"
         :options="options.status"
       />
-      <input
+      <TagInput
         v-if="operation === 'tag'"
         required
         v-model="bulkValue"

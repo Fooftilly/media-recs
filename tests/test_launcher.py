@@ -213,3 +213,20 @@ launcher.restart(launcher.checkout_lock())
         os.close(writer)
         self.assertTrue(select.select([reader], [], [], 2)[0])
         self.assertEqual(os.read(reader, 1), b"")
+
+    def test_relative_database_survives_checkout_switch_and_restart(self):
+        caller = Path.cwd()
+        repo = caller / "repo"
+        repo.mkdir()
+        for options in (["--database", "custom.db"], ["--database=custom.db"]):
+            with (
+                contextlib.chdir(caller),
+                patch.dict(os.environ, HOME=str(caller)),
+                patch.object(start, "ROOT", repo),
+                patch.object(sys, "argv", ["start.py", *options]),
+                patch.object(start, "checkout_lock", side_effect=RuntimeError("stop")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    start.main()
+                self.assertEqual(os.environ["YT_RECS_DB"], str(caller / "custom.db"))
+                self.assertEqual(sys.argv[-1].split("=")[-1], str(caller / "custom.db"))
