@@ -37,7 +37,7 @@ def checkout_lock():
 
 
 @contextmanager
-def process(lock, *args, capture=False, env=None):
+def process(lock, *args, capture=False, env=None, cleanup_group=False):
     # Keep the lock even if the supervisor dies. Isolate each command so a
     # cancelled npm build also stops the shell and Vite processes it started.
     with subprocess.Popen(
@@ -50,7 +50,7 @@ def process(lock, *args, capture=False, env=None):
     ) as child:
         try:
             yield child
-            if child.poll() is None:
+            if cleanup_group or child.poll() is None:
                 stop_process(child)
         except BaseException:
             stop_process(child)
@@ -235,7 +235,9 @@ def chatgpt(lock, prepare):
                 state["attempts"] += 1
                 report("Connecting")
                 try:
-                    with process(lock, *cmd, "--health.url-file", url, env=env) as tunnel:
+                    with process(
+                        lock, *cmd, "--health.url-file", url, env=env, cleanup_group=True
+                    ) as tunnel:
                         since = time.monotonic()
                         while tunnel.poll() is None:
                             try:
