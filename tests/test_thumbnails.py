@@ -114,7 +114,7 @@ class ThumbnailTests(LibraryCase):
             self.send.side_effect = blocked
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=self.owner.app),
-                base_url=self.owner.base_url,
+                base_url=str(self.owner.base_url),
                 headers={"Authorization": "Bearer owner"},
             ) as client:
                 requests = [asyncio.create_task(client.get(PATH)) for _ in range(48)]
