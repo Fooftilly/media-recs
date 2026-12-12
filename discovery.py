@@ -283,7 +283,7 @@ def path_stage(title, feedback):
 def learning_path(library, db, topic):
     policy = [rule for rule in catalog.rules(db) if rule["preference"] == "exclude"]
 
-    def eligible(video, title, reason, meta, credits, tags, groups):
+    def eligible(video, url, title, reason, meta, credits, tags, groups):
         return not catalog.saved_exclusion(
             policy,
             video,
@@ -293,10 +293,11 @@ def learning_path(library, db, topic):
             json.loads(credits),
             json.loads(tags),
             json.loads(groups),
+            site=catalog.source_site(video, url),
         )
 
     db.create_function("path_stage", 2, path_stage, deterministic=True)
-    db.create_function("path_eligible", 7, eligible, deterministic=True)
+    db.create_function("path_eligible", 8, eligible, deterministic=True)
     # Rank eligible rows once. A rare or absent stage must not force repeated
     # searches or full hydration of every matching item.
     matches = db.execute(
@@ -308,7 +309,7 @@ def learning_path(library, db, topic):
               AND coalesce(rating,'')!='dislike'
               AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
                 OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
-              AND (:unrestricted OR path_eligible(youtube_id,title,reason,json_patch(metadata,corrections),
+              AND (:unrestricted OR path_eligible(youtube_id,url,title,reason,json_patch(metadata,corrections),
                    json_array(channel_hint,channel_id_hint,creator),
                    (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
                    (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id

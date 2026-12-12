@@ -5,6 +5,7 @@ import re
 import unicodedata
 from datetime import date
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -51,8 +52,8 @@ class Filters(BaseModel):
 
 class Rule(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    kind: Literal["video", "channel", "topic"]
-    value: str = Field(min_length=1, max_length=160)
+    kind: Literal["video", "channel", "topic", "site"]
+    value: str = Field(min_length=1, max_length=2083)
     preference: Literal["exclude", "prefer", "avoid"] = "exclude"
 
 
@@ -263,14 +264,33 @@ def channel_field(field: Literal["channel", "channel_id"]):
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
 
 
+CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
+
+
+def source_site(video, url):
+    """Use the host of the normalized link. All supported video links share one site."""
+    if video:
+        return "youtube.com"
+    if not url:
+        return None
+    host = urlsplit(url).hostname.rstrip(".")
+    if ":" in host:
+        return f"[{host}]"
+    while host.startswith("www.") and host.count(".") >= 2:
+        host = host[4:]
+    if host in {"youtu.be", "youtube-nocookie.com", "m.youtube.com", "music.youtube.com"}:
+        return "youtube.com"
+    return host
+
+
 def rule_key(kind, value):
     value = value.strip()
-    if kind == "video" or (kind == "channel" and re.fullmatch(r"UC[A-Za-z0-9_-]{22}", value)):
+    if kind == "video" or (kind == "channel" and CHANNEL_ID.fullmatch(value)):
         return value
     return normalize_phrase(value).casefold()
 
 
-def excluded(policy, video, channels, topics, *, required_channels=()):
+def excluded(policy, video, channels, topics, *, site, channel_ids, required_channels=()):
     names = {rule_key("channel", v) for v in channels if v}
     texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:
@@ -280,7 +300,19 @@ def excluded(policy, video, channels, topics, *, required_channels=()):
         value = rule_key(kind, rule["value"])
         if kind == "video" and video == value:
             return "Excluded video"
+        if kind == "site" and site and (site == value or site.endswith("." + value)):
+            return "Excluded site"
         if kind == "channel":
+            if CHANNEL_ID.fullmatch(value):
+                if (
+                    video
+                    and required_channels
+                    and not any(CHANNEL_ID.fullmatch(v or "") for v in channel_ids)
+                ):
+                    return "Supply a valid YouTube channel ID to check exclusions"
+                if value in channel_ids:
+                    return "Excluded channel"
+                continue
             if not all(required_channels):
                 return (
                     "Supply channel and channel_id to check exclusions"
@@ -296,7 +328,7 @@ def excluded(policy, video, channels, topics, *, required_channels=()):
     return None
 
 
-def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
+def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups, *, site):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
     channel_hint, channel_id_hint, creator = credits
     if not video and not creator:
@@ -306,6 +338,8 @@ def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
         video,
         [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
         [title, reason, creator, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+        site=site,
+        channel_ids=(meta.get("channel_id"), channel_id_hint),
     )
 
 

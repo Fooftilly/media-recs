@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { ChevronDown, RefreshCw, Pencil, Captions } from '@lucide/vue'
+import BlockSource from './BlockSource.vue'
 import { useLibrary } from '../useLibrary'
 const ui = useLibrary()
 const props = defineProps({ item: { type: Object, required: true } })
@@ -52,6 +53,8 @@ function refreshMetadata(item) {
       <button @click="show('edit', item)"><Pencil />Edit title and metadata</button>
       <button v-if="item.url" @click="refreshMetadata(item)"><RefreshCw />Refresh metadata</button>
       <button v-if="item.youtube_id" @click="readTranscript(item)"><Captions />Transcript</button>
+      <BlockSource v-if="item.youtube_id" kind="channel" :value="item.metadata.channel_id" />
+      <BlockSource v-else-if="item.site" kind="site" :value="item.site" />
     </div>
     <p v-if="item.metadata_status === 'manual'">
       {{

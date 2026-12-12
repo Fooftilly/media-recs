@@ -205,13 +205,22 @@ web search and MCP search include the selected labels.
 - Rate, tag, group, change status, refresh or delete the selection in
   one transaction. Check the selection count before deleting.
   **Library tools** can rename a tag or merge it into an existing tag.
-- **Preferences** stores permanent exclusions independently of saved
-  items. Exclude a video by ID or URL, a creator by channel ID or exact
-  name, or a topic by phrase. Use **prefer** or **avoid** for softer
-  channel preferences. Remove a rule to undo it. A preference about one
-  video does not set a channel preference.
-- The server checks new agent picks against the submitted video ID,
-  channel, creator, title, reason, topics and group name. Creator exclusions require
+- In **Metadata**, choose **Block channel** on a YouTube video or **Block site**
+  on a web link. Confirm the source. Existing items stay in the library and
+  show an exclusion label. Remove the rule in **Preferences** to unblock it.
+- **Preferences → Channel ID** takes a case-sensitive YouTube ID starting
+  with `UC`. A rename keeps the block. Other channels with the same name
+  are unaffected. If the ID is missing, refresh metadata or enter the ID
+  in Preferences. **Creator name** is a separate exact-name rule that can
+  match multiple creators. Use **prefer** or **avoid** for softer preferences.
+- **Preferences → Site** accepts a domain or a full HTTP or HTTPS link.
+  Only the host is saved. An initial `www.` is ignored. A rule for `example.org`
+  also blocks `news.example.org`. A rule for `news.example.org` leaves the parent
+  domain available. Supported YouTube video URLs share the `youtube.com` rule.
+  Checks use the submitted link without following redirects.
+- You can also exclude a video by ID or URL, or a topic by phrase. The server
+  checks agent picks during preview and again on save. A channel ID exclusion
+  requires a valid ID on every YouTube pick. Name exclusions require
   channel name and ID for YouTube or a creator name for other media. Topic checks use case-insensitive phrase
   boundaries and include creator credits. Saved items use the current credit
   or, for pages without one, the effective author. Incomplete or inaccurate
@@ -540,7 +549,7 @@ this procedure as project instructions:
    `creator`, `release_year` and verified YouTube `channel` and `channel_id` where
    applicable. Cite up to five liked IDs in `inspired_by`. Explain the shared topic
    or style. The optional `group_id` applies to the whole batch. Only present new, inserted
-   picks. Respect excluded topics, channels and videos across turns.
+   picks. Respect excluded topics, sites, channels and videos across turns.
    Use `add_to_group` for additional memberships. Call `add_tags` with
    the item’s `id` as `item_id` and a list of up to 25 labels.
    Shared `tags` are independent of publisher tags in `metadata.tags`.

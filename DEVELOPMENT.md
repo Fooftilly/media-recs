@@ -195,7 +195,7 @@ stable release, introduce explicit schema versions and tested migrations.
 | taste | One explicit profile. A matching revision is required on owner saves. Archive replacement advances the revision and restores the saved profile or defaults. |
 | topics, memberships | Group names are unique under SQLite NOCASE. Each item and group pair is unique. Cascading deletes remove memberships. Deleting a group preserves its items. |
 | item_tags | One normalized, case-folded key per item. Store display spelling and source. Delete with the item. |
-| rules | Unique kind and canonical key. Video IDs and recognized YouTube channel IDs preserve case. Names and topics use Unicode normalization and case folding. Only channels support prefer and avoid. |
+| rules | Unique kind and canonical key. Video IDs and recognized YouTube channel IDs preserve case. Names and topics use Unicode normalization and case folding. Only channels support prefer and avoid. Site rules store the normalized host and cover its subdomains. |
 | settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and separate metadata and overview change counters. |
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |

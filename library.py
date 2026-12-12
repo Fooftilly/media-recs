@@ -44,7 +44,7 @@ class MediaRecommendation(Recommendation):
     media_type: media.MediaType
 
 
-def normalize(raw: str) -> tuple[str, str]:
+def parse_http_url(raw: str) -> HttpUrl:
     raw = raw.strip()
     if not re.match(r"^https?://", raw, re.IGNORECASE) or re.search(r"[\s\\\x00-\x1f]", raw):
         raise ValueError("Use a full http:// or https:// URL without spaces.")
@@ -54,6 +54,12 @@ def normalize(raw: str) -> tuple[str, str]:
         raise ValueError("Invalid web address.") from None
     if parsed.username or parsed.password:
         raise ValueError("Remove login information from the URL.")
+    return parsed
+
+
+def normalize(raw: str) -> tuple[str, str]:
+    raw = raw.strip()
+    parsed = parse_http_url(raw)
     host = parsed.host.rstrip(".")
     short = host in {"youtu.be", "www.youtu.be"}
     if not short and host not in {
@@ -87,10 +93,32 @@ def normalize(raw: str) -> tuple[str, str]:
 WATCH_PREFIX = "https://www.youtube.com/watch?v="
 
 
+def site_rule(value):
+    raw = value if "://" in value else "https://" + value
+    if not re.match(r"^https?://[^/?#]", raw, re.I):
+        raise ValueError("Enter a domain or an HTTP or HTTPS link.")
+    parsed = parse_http_url(raw)
+    host = catalog.source_site(None, str(parsed))
+    if host.startswith("["):
+        return host
+    labels = host.split(".")
+    if (
+        len(host) > 253
+        or len(labels) < 2
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    ):
+        raise ValueError("Enter a full domain such as example.org.")
+    return host
+
+
 def upsert_rule(db, rule: catalog.Rule):
     value = rule.value
     if rule.kind != "channel" and rule.preference != "exclude":
         raise ValueError("Only channels support prefer and avoid.")
+    if rule.kind == "site":
+        value = site_rule(value)
+    elif len(value) > (200 if rule.kind == "channel" else 160):
+        raise ValueError("Rule value is too long.")
     if rule.kind == "video" and not re.fullmatch(r"[a-zA-Z0-9_-]{11}", value):
         value, kind = normalize(value)
         if kind != "video":
@@ -143,9 +171,11 @@ def candidate_details(db, policy, key, kind, candidate, group):
     topics = [tag_name(t) for t in candidate.topics]
     block = catalog.excluded(
         policy,
-        key,
+        key if kind == "video" else None,
         [candidate.channel, candidate.channel_id, candidate.creator],
         [candidate.title, candidate.reason, candidate.creator, group, *topics],
+        site=catalog.source_site(kind == "video", key),
+        channel_ids=(candidate.channel_id,),
         required_channels=(candidate.channel, candidate.channel_id)
         if kind == "video"
         else (candidate.creator,),
@@ -661,6 +691,7 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
+                row["site"] = catalog.source_site(row["youtube_id"], row["url"])
                 row["excluded"] = catalog.saved_exclusion(
                     policy,
                     row["youtube_id"],
@@ -670,6 +701,7 @@ class Library:
                     [row["channel_hint"], row["channel_id_hint"], row["creator"]],
                     row["tags"],
                     [groups[i] for i in row["groups"]],
+                    site=row["site"],
                 )
             return rows
 
