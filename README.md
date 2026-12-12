@@ -5,6 +5,21 @@ organize topics in a local web app. Connected AI assistants use a sample
 of your feedback to recommend new videos in chat. Only you can change
 ratings or delete entries.
 
+## Launch preferences and recovery
+
+Use `./start.py --database /absolute/path/to/library.sqlite3 --chatgpt --remember`
+to save the active path and mode. Override with `--local`, `--database` or
+`YT_RECS_DB`. The runtime key is never saved. Agents shows the current tunnel
+state, latest healthy check, last error and most recent MCP operation. Transient
+failures restart the tunnel with backoff while the UI stays open. After an
+access rejection, correct the credentials and restart.
+
+On a real fast-forward, the installed launcher checks a private SQLite backup
+beside your library before changing the checkout. Keep five by default or
+set `--keep-backups 10` (1–100). Incompatible versions stop the update.
+These checks apply once this launcher is installed. Back up manually before
+installing it for the first time.
+
 ## Before updating an existing library
 
 This development build changes the SQLite schema. First use the previous build

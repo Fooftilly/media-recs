@@ -1,6 +1,6 @@
 <script setup>
 import { useLibrary } from '../useLibrary'
-import { ref, toRefs } from 'vue'
+import { ref, toRefs, onUnmounted } from 'vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
 const token = ref(''),
@@ -17,9 +17,39 @@ function revoke(agent) {
   token.value = ''
   ui.change('/agents/' + agent.id, 'DELETE')
 }
+const connection = ref({})
+const controller = new AbortController()
+let timer
+async function poll() {
+  const { signal } = controller
+  try {
+    connection.value = await ui.api('/connection', 'GET', undefined, { standalone: true, signal })
+  } catch (e) {
+    if (!signal.aborted) connection.value = { state: 'Unavailable', error: e.message }
+  }
+  if (!signal.aborted) timer = setTimeout(poll, 5000)
+}
+poll()
+onUnmounted(() => {
+  controller.abort()
+  clearTimeout(timer)
+})
 </script>
 <template>
   <h2>Agent access</h2>
+  <h3>ChatGPT tunnel · {{ connection.state }}</h3>
+  <p v-if="connection.last_success">
+    Last healthy check {{ new Date(connection.last_success * 1000).toLocaleString() }}
+  </p>
+  <p v-if="connection.error">
+    Last error · {{ connection.error }}
+    {{ connection.error_at ? new Date(connection.error_at * 1000).toLocaleString() : '' }}
+  </p>
+  <p v-if="connection.last_operation">
+    Latest MCP call · {{ connection.last_operation.operation }} ·
+    {{ connection.last_operation.outcome }} · {{ connection.last_operation.created }} UTC
+  </p>
+  <p v-else>No MCP calls recorded.</p>
   <form class="actions" @submit.prevent="issue">
     <input required maxlength="80" placeholder="Unique agent name" v-model="agentName" />
     <button>Issue key</button>

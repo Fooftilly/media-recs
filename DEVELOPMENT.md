@@ -66,8 +66,8 @@ config. The launcher records input and output hashes in `.venv/ui-build`
 only after a successful build. Remove this file to force a rebuild.
 Launcher tests use local Git repositories and need no GitHub access.
 
-`--chatgpt` keeps the launcher alive to supervise two process groups. Either
-child exiting stops the other. Stop the tunnel first. Signal the owner
+`--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
+Retry transient tunnel failures with capped backoff and keep the UI running. Stop the tunnel first. Signal the owner
 with SIGTERM and hold the checkout lock until the owner has joined its
 worker and exited. The short cancellation deadline for setup commands
 and the tunnel would interrupt cleanup of separately supervised lookups.
@@ -103,6 +103,9 @@ existing database and sidecar files before opening. Use SQLite URI mode `rw`
 for subsequent connections so they cannot recreate a missing file with
 default permissions.
 
+Bump schema.version in the same commit as any incompatible schema change.
+The launcher compares this contract before updating and verifies the existing
+schema, SQLite integrity and foreign keys in a consistent private snapshot.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
 keys. Development databases have no migration path. Keep existing files

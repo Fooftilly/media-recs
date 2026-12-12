@@ -124,6 +124,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_interrupted_setup_keeps_lock_until_child_cleanup(self):
         shutil.copy(start.__file__, "start.py")
+        shutil.copy(start.ROOT / "launch_guard.py", "launch_guard.py")
         # The child pauses during cleanup until we complete a competing launch.
         uv = Path("uv")
         uv.write_text("""#!/usr/bin/env python3

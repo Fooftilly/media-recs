@@ -278,6 +278,7 @@ assert ('CONTROL_PLANE_API_KEY' in os.environ) == (role == 'tunnel')
 pathlib.Path(role+'.pid').write_text(str(os.getpid()))
 while not pathlib.Path('exit-'+role).exists():
     time.sleep(.02)
+pathlib.Path('exit-'+role).unlink()
 sys.exit(5)
 """
         for name in ("app", "tunnel"):
@@ -295,7 +296,20 @@ sys.exit(5)
                     pids = [int(f.read_text()) for f in files]
                     with self.assertRaisesRegex(SystemExit, "already running"):
                         start.checkout_lock()
-                    if failure:
+                    if failure == "tunnel":
+                        Path("exit-tunnel").touch()
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline and files[1].read_text().strip() in (
+                            "",
+                            str(pids[1]),
+                        ):
+                            time.sleep(0.02)
+                        self.assertEqual(int(files[0].read_text()), pids[0])
+                        new_pid = int(files[1].read_text())
+                        self.assertNotEqual(new_pid, pids[1])
+                        pids.append(new_pid)
+                        supervisor.terminate()
+                    elif failure:
                         Path("exit-" + failure).touch()
                     else:
                         supervisor.terminate()

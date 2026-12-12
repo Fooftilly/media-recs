@@ -71,7 +71,7 @@ def run(lock, *args, capture=False, timeout=None, env=None):
             return output.strip()
 
 
-def check_source(lock, update):
+def check_source(lock, update, preflight=None):
     def git(*args):
         return run(lock, "git", *args, capture=True)
 
@@ -112,6 +112,8 @@ def check_source(lock, update):
     elif ahead:
         sys.exit("Local commits found. Resolve the differences with origin/main before updating.")
     else:
+        if preflight:
+            preflight(target, git)
         launcher = Path("start.py").read_bytes()
         run(lock, "git", "merge", "--ff-only", target)
         if Path("start.py").read_bytes() != launcher:
@@ -192,28 +194,75 @@ def chatgpt(lock, prepare):
     if prepare:
         return
     print("Starting the owner UI and private tunnel. Waiting for the first OpenAI poll…")
+    from launch_guard import write_json
+
     with tempfile.TemporaryDirectory() as folder:
         url = Path(folder) / "health.url"
-        with (
-            owner_service(lock) as owner,
-            process(lock, *cmd, "--health.url-file", url, env=env) as tunnel,
-        ):
-            verified = False
-            report_at = time.monotonic() + 60
+        monitor = Path(folder) / "status.json"
+        os.environ["YT_RECS_STATUS"] = str(monitor)
+        state = {"attempts": 0}
+
+        def report(label, error=None):
+            if error:
+                state["error"] = error
+                state["error_at"] = int(time.time())
+                print(error, flush=True)
+            state.update(state=label, checked=int(time.time()))
+            write_json(monitor, state)
+
+        def wait(owner, seconds):
+            until = time.monotonic() + seconds
             while True:
-                for name, child in (("Owner UI", owner), ("Tunnel", tunnel)):
-                    if child.poll() is not None:
-                        sys.exit(f"{name} exited with status {child.returncode}. Stopping both.")
-                if not verified:
-                    if chatgpt_setup.connected(url):
-                        chatgpt_setup.instructions()
-                        verified = True
-                    elif time.monotonic() >= report_at:
-                        print(
-                            "No successful poll yet. Check the tunnel ID, key, access and network."
-                        )
-                        report_at = time.monotonic() + 60
-                time.sleep(0.5)
+                if owner.poll() is not None:
+                    sys.exit(f"Owner UI exited with status {owner.returncode}. Stopping tunnel.")
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return
+                time.sleep(min(0.4, remaining))
+
+        report("Starting")
+        with owner_service(lock) as owner:
+            delay = 1
+            announced = False
+            while True:
+                url.unlink(missing_ok=True)
+                state["attempts"] += 1
+                report("Connecting")
+                try:
+                    with process(lock, *cmd, "--health.url-file", url, env=env) as tunnel:
+                        since = time.monotonic()
+                        while tunnel.poll() is None:
+                            try:
+                                healthy = chatgpt_setup.connected(url)
+                            except SystemExit as exc:
+                                report("Access rejected", str(exc))
+                                break
+                            if healthy:
+                                if not announced:
+                                    chatgpt_setup.instructions()
+                                    announced = True
+                                state["last_success"] = int(time.time())
+                                report("Connected")
+                                since = time.monotonic()
+                                delay = 1
+                            elif time.monotonic() - since >= 60:
+                                report("Retrying", "No healthy OpenAI poll for 60 seconds.")
+                                break
+                            elif state["state"] == "Connected":
+                                report("Interrupted", "Tunnel health check failed.")
+                            else:
+                                report(state["state"])
+                            wait(owner, 3)
+                        else:
+                            report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
+                except OSError as exc:
+                    report("Retrying", f"Tunnel could not start ({exc.strerror}).")
+                if state["state"] == "Access rejected":
+                    while True:
+                        report("Access rejected")
+                        wait(owner, 10)
+                wait(owner, delay)
+                delay = min(delay * 2, 16)
 
 
 def interrupted(signum, _frame):
@@ -234,18 +283,33 @@ def main():
     parser.add_argument(
         "--prepare", action="store_true", help="finish setup without starting the server"
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--chatgpt", action="store_true", default=None, help="launch the private tunnel with the UI"
+    )
+    mode.add_argument(
+        "--local", dest="chatgpt", action="store_false", help="launch only the owner UI"
+    )
+    parser.add_argument("--database", type=Path, help="choose a library file")
     parser.add_argument(
-        "--chatgpt", action="store_true", help="guide private tunnel setup and launch with the UI"
+        "--remember", action="store_true", help="remember this database and launch mode"
+    )
+    parser.add_argument(
+        "--keep-backups", type=int, help="retain 1–100 pre-update snapshots per library"
     )
     args = parser.parse_args()
+    os.chdir(ROOT)
+    lock = checkout_lock()
+    from launch_guard import preferences
+
+    os.environ.pop("YT_RECS_STATUS", None)
+    database, keep, remember = preferences(args)
     if args.chatgpt:
         if args.offline:
             parser.error("--chatgpt needs network access. Omit --offline.")
         if not sys.stdin.isatty():
             parser.error("--chatgpt requires an interactive terminal.")
         os.environ.pop("CONTROL_PLANE_API_KEY", None)
-    os.chdir(ROOT)
-    lock = checkout_lock()
     for signum in SHUTDOWN_SIGNALS:
         signal.signal(signum, interrupted)
     for command in ("uv", "node", "npm"):
@@ -254,10 +318,24 @@ def main():
     if args.offline:
         os.environ.update(UV_OFFLINE="1", npm_config_offline="true")
     else:
-        check_source(lock, args.update)
+
+        def preflight(target, git):
+            if database.exists() or database.is_symlink():
+                if not Path(PYTHON).is_file():
+                    prepare_python(lock)
+                run(
+                    lock,
+                    PYTHON,
+                    "launch_guard.py",
+                    str(keep),
+                    git("show", target + ":schema.version"),
+                )
+
+        check_source(lock, args.update, preflight)
     prepare_python(lock)
     prepare_ui(lock)
     run(lock, PYTHON, "manage.py", "doctor")
+    remember()
     if args.chatgpt:
         chatgpt(lock, args.prepare)
     elif not args.prepare:

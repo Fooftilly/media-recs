@@ -129,7 +129,12 @@ if __name__ == "__main__":
     if args.command == "tunnel":
         print(json.dumps(tunnel(args.host, args.uuid, args.credentials), indent=2))
     elif args.command == "doctor":
-        report = diagnostics(Library())
+        try:
+            report = diagnostics(Library())
+        except ValueError as exc:
+            sys.exit(
+                f"{exc} Keep the original file. Use the matching build to export JSON, then choose --database with an unused path and Replace from archive in Library tools."
+            )
         print(json.dumps(report, indent=2))
         sys.exit(
             int(
