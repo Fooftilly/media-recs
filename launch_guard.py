@@ -7,7 +7,7 @@ import re
 import sqlite3
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,6 +15,19 @@ from typing import NamedTuple
 class DatabaseSelection(NamedTuple):
     path: Path
     must_exist: bool
+
+
+@contextmanager
+def directory_lock(directory):
+    """Serialize writers across checkouts, even when files are replaced."""
+    import fcntl
+
+    lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
 
 
 def write_json(path, data):
@@ -76,28 +89,20 @@ def preferences(args):
     def remember():
         if not args.remember and args.keep_backups is None:
             return
-        import fcntl
-
-        # Different checkouts share preferences. Lock the stable directory,
-        # since write_json atomically replaces the file and its inode.
         config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = os.open(config.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with directory_lock(config.parent):
             if args.remember:
                 data = dict(database=str(path), chatgpt=args.chatgpt, keep=keep)
             else:
                 data = {**read_preferences(config), "keep": keep}
             write_json(config, data)
-        finally:
-            os.close(lock)
 
     return selection, keep, remember
 
 
 def before_update(path, keep, incoming):
     # This entry point runs inside the checkout's installed Python environment.
-    from library import _check_private_file, _trusted_directory, check_schema
+    from library import _check_private_file, _trusted_directory
 
     directory = _trusted_directory(path.parent, create=False)
     if directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o022:
@@ -112,6 +117,20 @@ def before_update(path, keep, incoming):
     folder.mkdir(mode=0o700, exist_ok=True)
     if folder.is_symlink() or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o077:
         raise PermissionError("Use a private backup directory.")
+    # The checkout lock does not cover other checkouts using this library.
+    # Order the copies as well as publication so a slow older copy cannot
+    # finish last and evict a more recent snapshot.
+    with directory_lock(folder):
+        _snapshot_and_prune(path, folder, keep)
+    if incoming.strip() != Path("schema.version").read_text().strip():
+        raise ValueError(
+            "Incoming database format differs. Update stopped before changing the checkout."
+        )
+
+
+def _snapshot_and_prune(path, folder, keep):
+    from library import check_schema
+
     target = folder / f"update-{time.time_ns()}.sqlite3"
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage = Path(tmp) / "backup"
@@ -141,10 +160,6 @@ def before_update(path, keep, incoming):
     )
     for old in backups[keep - 1 :]:
         old.unlink()
-    if incoming.strip() != Path("schema.version").read_text().strip():
-        raise ValueError(
-            "Incoming database format differs. Update stopped before changing the checkout."
-        )
 
 
 def status():

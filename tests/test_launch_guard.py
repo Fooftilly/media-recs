@@ -1,12 +1,15 @@
+import fcntl
 import json
 import os
 import runpy
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -61,6 +64,66 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         with closing(sqlite3.connect(path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM items").fetchone()[0], 0)
+
+    def test_two_checkouts_retain_one_verified_snapshot(self):
+        with Library(self.path).connect() as db:
+            db.execute("INSERT INTO topics(name) VALUES('Shared library')")
+        incoming = Path("schema.version").read_text()
+        env = {**os.environ, "YT_RECS_DB": str(self.path), "PYTHONPATH": str(Path.cwd())}
+
+        def launch(name):
+            checkout = self.folder / name
+            checkout.mkdir()
+            for file in ("launch_guard.py", "schema.version"):
+                shutil.copy(file, checkout)
+            result = subprocess.run(
+                [sys.executable, "launch_guard.py", "1", incoming],
+                cwd=checkout,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            return Path(result.stdout.strip().removeprefix("Verified backup saved to "))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.map(launch, ("checkout-a", "checkout-b"))
+        self.assertNotEqual(first, second)
+        (snapshot,) = self.folder.glob(".yt-recs-backups-*/update-*.sqlite3")
+        self.assertEqual(snapshot, max(first, second))
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+            self.assertEqual(
+                db.execute("SELECT name FROM topics").fetchall(), [("Shared library",)]
+            )
+
+    def test_backup_directory_stays_locked_from_publication_through_pruning(self):
+        incoming = Path("schema.version").read_text()
+        guard.before_update(self.path, 1, incoming)
+        (folder,) = self.folder.glob(".yt-recs-backups-*")
+        lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, lock)
+        link, unlink = os.link, Path.unlink
+
+        def publish(stage, target):
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            link(stage, target)
+
+        def prune(old):
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            unlink(old)
+
+        with (
+            patch("os.link", side_effect=publish) as publish_call,
+            patch.object(Path, "unlink", autospec=True, side_effect=prune) as prune_call,
+        ):
+            guard.before_update(self.path, 1, incoming)
+        publish_call.assert_called_once()
+        prune_call.assert_called_once()
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def remember_library(self):
         args = Namespace(

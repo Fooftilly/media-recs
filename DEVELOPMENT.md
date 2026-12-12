@@ -110,6 +110,9 @@ default permissions.
 Bump schema.version in the same commit as any incompatible schema change.
 The launcher compares this contract before updating and verifies the existing
 schema, SQLite integrity and foreign keys in a consistent private snapshot.
+Checkouts that share a library lock its backup directory from snapshot
+creation through verification, publication and pruning. Keep this lock
+separate from the checkout lock and from the preferences directory lock.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
 with JSON functions and FTS5. Every application connection enables foreign
 keys. Development databases have no migration path. Keep existing files
