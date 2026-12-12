@@ -9,9 +9,11 @@ of your feedback to recommend new videos in chat. You control ratings, browser g
 Use `./start.py --database /absolute/path/to/library.sqlite3 --chatgpt --remember`
 to save the active path and mode. Override with `--local`, `--database` or
 `YT_RECS_DB`. The runtime key is never saved. Agents shows the current tunnel
-state, latest healthy check, last error and most recent MCP operation. Transient
-failures restart the tunnel with backoff while the UI stays open. After an
-access rejection, correct the credentials and restart.
+state, latest healthy check, last error and most recent MCP operation. The
+launcher lets the tunnel client retry temporary failures and respects rate
+limits. If the tunnel stalls or exits, the launcher restarts it with backoff
+while the UI stays open. After an access rejection, correct the credentials
+and restart.
 
 On a real fast-forward, the installed launcher checks a private SQLite backup
 beside your library before changing the checkout. Keep five by default or
@@ -571,8 +573,13 @@ new links wait until the web server starts. Imports and ratings work offline.
 
 ## Data and permissions
 
-SQLite stores one personal library at `~/.yt-recs/library.sqlite3`.
-Set `YT_RECS_DB` to an absolute file path to change storage. Override
+The launcher, direct owner and MCP servers (`app.py` and `agents.py`), and
+maintenance commands (`manage.py`) use the database saved with `--remember`.
+If that file is missing, startup stops. Set `YT_RECS_DB` to an absolute
+file path to override the saved path. With no saved path or override,
+SQLite uses `~/.yt-recs/library.sqlite3`.
+
+Override
 `YT_RECS_OWNER_PORT` (8793), `YT_RECS_MCP_PORT` (8792) and
 `YT_RECS_REMOTE_PORT` (8794) consistently for all commands and clients.
 Port 8791 is reserved. The three ports must be distinct.

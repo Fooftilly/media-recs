@@ -24,14 +24,17 @@ def install(db):
             alias = "OLD" if event == "DELETE" else "NEW"
             db.execute(f"""CREATE TRIGGER embed_{table}_{event.split()[0]} AFTER {event} ON {table}
               BEGIN DELETE FROM embeddings WHERE item_id={alias}.{key};
-              UPDATE discovery SET generation=generation+1; END""")
+              UPDATE discovery SET generation=generation+1;
+              UPDATE discovery SET indexed=NULL WHERE indexed IS NOT NULL; END""")
 
 
 def status(db):
-    return dict(
+    result = dict(
         db.execute("""SELECT indexed,(SELECT count(*) FROM embeddings) vectors,
                          (SELECT count(*) FROM items) total FROM discovery""").fetchone()
     )
+    result["stale"] = result["indexed"] is None and result["vectors"] > 0
+    return result
 
 
 def clear(db):
@@ -90,7 +93,7 @@ def build(library):
 def find(library, db, item, limit):
     summary = status(db)
     row = db.execute("SELECT vector FROM embeddings WHERE item_id=?", (item,)).fetchone()
-    if not row:
+    if summary["indexed"] is None or not row:
         return dict(
             index=summary,
             items=[],

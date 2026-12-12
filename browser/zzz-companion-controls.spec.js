@@ -239,3 +239,118 @@ test('failed rating stays visible and a delayed success cannot hide a different 
     .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
     .toBe('Save to yt-recs')
 })
+
+const finish = (page) =>
+  page.locator('video').evaluate((node) => {
+    Object.defineProperty(node, 'ended', { value: true })
+    node.dispatchEvent(new Event('ended'))
+  })
+
+for (const seconds of [50, 0]) {
+  test(
+    'auto-advance preserves completion while writing position ' + seconds,
+    async ({ page, request }) => {
+      let release
+      const held = new Promise((resolve) => (release = resolve))
+      await fixture(
+        page,
+        request,
+        'watch?v=' + first,
+        { progress: true, watched: true },
+        async ({ body }) => {
+          if (body.action === 'resume') return { seconds: 0 }
+          if (body.seconds === seconds) await held
+          return { ok: true }
+        },
+      )
+      if (seconds) {
+        await pause(page, seconds)
+        await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+      }
+      await finish(page)
+      await expect.poll(async () => page.evaluate(() => window.sent.at(-1)?.seconds)).toBe(seconds)
+      await navigate(page, second)
+      release()
+      await expect.poll(() => sent(page)).toContain('watched')
+      const writes = await page.evaluate(() => window.sent.slice(-2))
+      expect(writes).toMatchObject([
+        { video_id: first, action: 'progress', seconds: 0, key: 'Bearer ' + original },
+        { video_id: first, action: 'watched', key: 'Bearer ' + original },
+      ])
+    },
+  )
+}
+
+test('a second tab changing libraries invalidates an open tag draft before the next poll', async ({
+  page,
+  request,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    const interval = window.setInterval
+    window.setInterval = (fn, delay, ...args) => (delay === 1000 ? 0 : interval(fn, delay, ...args))
+  })
+  await fixture(page, request, 'watch?v=' + first)
+  const other = await context.newPage()
+  await other.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<body></body>' }))
+  await other.goto('https://www.youtube.com/')
+  await page.evaluate(() => {
+    const read = window.GM_getValue
+    window.GM_getValue = (k, f) =>
+      k === 'browserKey' ? localStorage.getItem('testPairing') || read(k, f) : read(k, f)
+  })
+  await click(page, 'Rate ▴')
+  await page.evaluate(() => window.panelRoot.querySelector('input').focus())
+  await page.keyboard.type('private draft')
+  await other.evaluate((key) => localStorage.setItem('testPairing', key), replacement)
+  await page.keyboard.press('Enter')
+  expect(await sent(page)).not.toContain('tag')
+  expect(await page.evaluate(() => window.panelRoot.querySelector('input').value)).toBe('')
+  await click(page, 'Rate ▴')
+  await click(page, 'Like')
+  expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+    key: 'Bearer ' + replacement,
+    action: 'save_rate',
+  })
+})
+
+test('a new user can pair while submitting a panel rating', async ({ page, request }) => {
+  await fixture(page, request, 'watch?v=' + first, { browserKey: '' })
+  await click(page, 'Rate ▴')
+  page.once('dialog', (d) => d.accept(original))
+  await click(page, 'Like')
+  await expect.poll(() => sent(page)).toEqual(['save_rate'])
+})
+
+for (const change of ['unpair', 'opt out']) {
+  test('pending completion respects ' + change, async ({ page, request }) => {
+    let release
+    const held = new Promise((resolve) => (release = resolve))
+    await fixture(
+      page,
+      request,
+      'watch?v=' + first,
+      { progress: true, watched: true },
+      async () => {
+        await held
+        return { ok: true }
+      },
+    )
+    await page.evaluate(() => {
+      const send = window.GM_xmlhttpRequest
+      window.GM_xmlhttpRequest = async (options) => {
+        await send(options)
+        setTimeout(() => (window.finished = true), 0)
+      }
+    })
+    await finish(page)
+    await expect.poll(() => sent(page)).toEqual(['progress'])
+    await page.evaluate((change) => {
+      if (change === 'unpair') window.store.browserKey = ''
+      else window.store.watched = false
+    }, change)
+    release()
+    await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
+    expect(await sent(page)).toEqual(['progress'])
+  })
+}

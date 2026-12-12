@@ -172,10 +172,13 @@ def browse(library, params, *, overview):
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
         for row in db.execute(
-            "SELECT item_id FROM watch_later WHERE item_id IN (SELECT value FROM json_each(?))",
+            """SELECT w.item_id,
+               EXISTS(SELECT 1 FROM watch_later WHERE position<w.position) AS has_previous,
+               EXISTS(SELECT 1 FROM watch_later WHERE position>w.position) AS has_next
+               FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
             (json.dumps(ids),),
         ):
-            rows[row[0]]["later"] = True
+            rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
         if overview:

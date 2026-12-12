@@ -125,14 +125,20 @@ function save() {
       many linked topics. No model downloads. Rebuild after edits or additions.
     </p>
     <p>
-      {{ data.index.indexed ? 'Built ' + data.index.indexed + ' UTC' : 'Disabled' }} ·
-      {{ data.index.vectors }} indexed of {{ data.index.total }}
+      <span v-if="data.index.stale">Library changed. Rebuild to find similar items.</span>
+      <span v-else>{{
+        data.index.indexed ? 'Built ' + data.index.indexed + ' UTC' : 'Disabled'
+      }}</span>
+      · {{ data.index.vectors }} indexed of {{ data.index.total }}
     </p>
     <div class="actions">
       <button @click="ui.change('/similarity', 'POST')">
-        {{ data.index.indexed ? 'Rebuild' : 'Build local index' }}
+        {{ data.index.indexed || data.index.stale ? 'Rebuild' : 'Build local index' }}
       </button>
-      <button v-if="data.index.indexed" @click="ui.change('/similarity', 'DELETE')">
+      <button
+        v-if="data.index.indexed || data.index.vectors"
+        @click="ui.change('/similarity', 'DELETE')"
+      >
         Disable and erase index
       </button>
     </div>

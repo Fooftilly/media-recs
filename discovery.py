@@ -163,6 +163,7 @@ def analysis(db):
         reasons = json.loads(raw)
         feedback.update(reasons)
         complaints = set(REASONS["What missed"]).intersection(reasons)
+        context = set(REASONS["Other context"]).intersection(reasons)
         fmt = content_format(kind, title or meta.get("title") or "", meta)
         duration = meta.get("duration_seconds")
         length = None
@@ -177,11 +178,15 @@ def analysis(db):
                 else "60+ min"
             )
 
-        def observe(group, value, negative, rating=rating, complaints=complaints):
+        def observe(group, value, negative, rating=rating, complaints=complaints, context=context):
             if value and rating:
                 # A targeted complaint is evidence for that dimension only.
                 signal = rating
-                if rating == "dislike" and complaints and not negative.intersection(complaints):
+                if (
+                    rating == "dislike"
+                    and (complaints or context)
+                    and not negative.intersection(complaints)
+                ):
                     signal = "other_reason"
                 buckets[group][value][signal] += 1
 
@@ -239,49 +244,56 @@ def evaluate(db):
 
 
 def learning_path(library, db, topic):
-    # Interleave no levels. Prefer liked, unseen material inside each stage.
-    ids = [
-        r[0]
-        for r in db.execute(
-            """SELECT id FROM items WHERE kind='video' AND status!='dismissed'
+    # Scan ordered candidates in bounded batches until every stage is full.
+    # Eligibility and classification precede each stage's limit.
+    stages = [[], [], []]
+    cursor = (2, 2, 2**63 - 1)
+    while not all(len(stage) == 5 for stage in stages):
+        candidates = db.execute(
+            """SELECT id,status='pending',coalesce(rating='like',0) FROM items
+       WHERE kind='video' AND status!='dismissed'
        AND metadata_status!='unavailable' AND coalesce(rating,'')!='dislike' AND
        (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),?)
        OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,?)))
-       ORDER BY status='pending' DESC,rating='like' DESC,id DESC LIMIT 100""",
-            (topic.casefold(), topic.casefold()),
-        )
-    ]
-    stages = [[], [], []]
-    if not ids:
-        return []
-    hydrated = {r["id"]: r for r in library.items(ids=ids, full=False)}
-    for key in ids:
-        row = hydrated[key]
-        if row["excluded"]:
-            continue
-        title = row["title"] or row["metadata"].get("title") or row["url"]
-        level = (
-            2
-            if re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
-            or "Too advanced" in row["feedback"]
-            else 0
-            if re.search(
-                r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
-                title,
-                re.I,
+       AND (status='pending',coalesce(rating='like',0),id)<(?,?,?)
+       ORDER BY status='pending' DESC,coalesce(rating='like',0) DESC,id DESC LIMIT 100""",
+            (topic.casefold(), topic.casefold(), *cursor),
+        ).fetchall()
+        if not candidates:
+            break
+        ids = [r[0] for r in candidates]
+        last, pending, liked = candidates[-1]
+        cursor = (pending, liked, last)
+        hydrated = {r["id"]: r for r in library.items(ids=ids, full=False)}
+        for key in ids:
+            row = hydrated[key]
+            if row["excluded"]:
+                continue
+            title = row["title"] or row["metadata"].get("title") or row["url"]
+            level = (
+                2
+                if re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
+                or "Too advanced" in row["feedback"]
+                else 0
+                if re.search(
+                    r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
+                    title,
+                    re.I,
+                )
+                or "Too basic" in row["feedback"]
+                else 1
             )
-            or "Too basic" in row["feedback"]
-            else 1
-        )
-        stages[level].append(
-            dict(
-                title=title,
-                url=row["url"],
-                stage=["Introductory", "Practice", "Advanced"][level],
-                status=row["status"],
+            if len(stages[level]) == 5:
+                continue
+            stages[level].append(
+                dict(
+                    title=title,
+                    url=row["url"],
+                    stage=["Introductory", "Practice", "Advanced"][level],
+                    status=row["status"],
+                )
             )
-        )
-    return [item for stage in stages for item in stage[:5]]
+    return [item for stage in stages for item in stage]
 
 
 def routes(app, library):
