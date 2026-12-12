@@ -40,7 +40,7 @@ function importFile() {
     !file ||
     (mode === 'restore' &&
       !confirm(
-        'Replace ALL links, groups and rules? Manual lookups in the archive will resume even if automatic requests are paused. Export your current library first.',
+        'Replace ALL links, groups, rules and taste profile? Manual lookups in the archive will resume even if automatic requests are paused. Export your current library first.',
       ))
   )
     return
@@ -87,7 +87,10 @@ function importPlaylist() {
     />
     <button>Import file</button>
   </form>
-  <p>Liked-video files set matching ratings to Like. Restore replaces links, groups and rules.</p>
+  <p>
+    Liked-video files set matching ratings to Like. Restore replaces links, groups, rules and taste
+    profile.
+  </p>
   <form class="actions" @submit.prevent="importPlaylist">
     <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
     <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>

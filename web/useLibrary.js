@@ -31,13 +31,14 @@ export function pageQuery(ui, page = ui.page, span = ui.span) {
     group_id: ui.group,
     query: ui.query.trim(),
   }))
-    if (v) params.set(k, v)
+    if (v || v === 0) params.set(k, v)
   return '?' + params
 }
 
 function initialState() {
   return {
     open: false,
+    refreshVersion: 0,
     writing: false,
     loadingPage: false,
     loadedQuery: null,
@@ -107,7 +108,11 @@ export function createLibrary() {
     },
     { immediate: true, flush: 'sync' },
   )
-  const refresh = () => run()
+  function refresh() {
+    // Explicit refresh also invalidates open panels with time-dependent data.
+    ui.refreshVersion++
+    return run()
+  }
   const change = (path, method, body) =>
     run(async () => {
       await ui.api(path, method, body)

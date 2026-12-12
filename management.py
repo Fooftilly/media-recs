@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from catalog import validate_corrections
 from library import Group, add_membership, insert_tags, tag_name
+from taste import write_profile
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
 
@@ -62,10 +63,21 @@ def check_version(db, item, version):
         raise StaleEdit("This item changed. Refresh and review it before saving.")
 
 
-def set_comment(library, item_id, comment, version):
+def save_profile(library, body):
+    with library.transaction() as db:
+        if not write_profile(db, body.profile, body.revision):
+            raise StaleEdit(
+                "Taste profile changed. Refresh and review the new values before saving."
+            )
+
+
+def set_comment(library, item_id, comment, version, feedback):
     with library.transaction() as db:
         check_version(db, item_id, version)
-        db.execute("UPDATE items SET user_comment=? WHERE id=?", (comment.strip(), item_id))
+        db.execute(
+            """UPDATE items SET user_comment=?, feedback=coalesce(?,feedback) WHERE id=?""",
+            (comment.strip(), json.dumps(feedback) if feedback is not None else None, item_id),
+        )
 
 
 def bulk(library, body: Bulk):
