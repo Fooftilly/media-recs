@@ -141,11 +141,11 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.user_comment, items.revision,
+        db.execute("""SELECT items.youtube_id, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
                       items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
-                      FROM items, rules, runtime, credentials, library_fts LIMIT 0""")
+                      FROM items, rules, runtime, credentials, library_fts, taste LIMIT 0""")
     except sqlite3.OperationalError as exc:
         raise ValueError(
             "Cannot open this database with the current schema. "
@@ -172,6 +172,7 @@ def initialize(db):
         source TEXT NOT NULL CHECK(source IN ('owner','agent')),
         rating TEXT CHECK(rating IN ('like','neutral','dislike')),
         user_comment TEXT NOT NULL DEFAULT '',
+        feedback TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
         agent TEXT,
         channel_hint TEXT,
@@ -206,8 +207,9 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,user_comment,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
+    db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
 
 
@@ -455,13 +457,13 @@ class Library:
             conditions.append("youtube_id=?" if kind == "video" else "url=?")
             args.append(key)
         if sample is not None:
-            conditions.append("(rating IS NOT NULL OR user_comment != '')")
+            conditions.append("(rating IS NOT NULL OR user_comment != '' OR feedback != '[]')")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         projection = (
             "*"
             if full
             else """id,edit_version,youtube_id,url,kind,title,reason,source,rating,created,
-            metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
+            feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,channel_hint,
             channel_id_hint,corrections,failure,transcript IS NOT NULL AS has_transcript"""
         )
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
@@ -503,6 +505,7 @@ class Library:
                 row.pop("ordinal", None)
                 row.pop("sampled_id", None)
                 row.pop("next_refresh", None)
+                row["feedback"] = json.loads(row["feedback"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
                 meta = row["metadata"]

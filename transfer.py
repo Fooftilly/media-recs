@@ -23,6 +23,7 @@ from library import (
     upsert_rule,
 )
 from metadata import failure, run_bounded
+from taste import Profile, Reasons, profile_state, write_profile
 
 VERSION = "yt-recs/1"
 HEADERS = ["record", "url", "title", "rating", "status", "data"]
@@ -48,6 +49,7 @@ class Record(BaseModel):
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: Literal["watched", "pending", "dismissed"] = "pending"
     source: Literal["owner", "agent"] = "owner"
+    feedback: Reasons = Field(default_factory=list)
     user_comment: str = Field(default="", max_length=2000)
     reason: str = Field(default="", max_length=600)
     tags: list[str] = []
@@ -72,6 +74,7 @@ def snapshot(library):
         groups = {r["id"]: r["name"] for r in db.execute("SELECT * FROM topics")}
         result = {
             "version": VERSION,
+            "profile": profile_state(db)["profile"],
             "groups": list(groups.values()),
             "rules": [dict(r) for r in db.execute("SELECT kind,value,preference FROM rules")],
             "items": [],
@@ -85,7 +88,7 @@ def snapshot(library):
             video = item.pop("youtube_id")
             if video:
                 item["url"] = WATCH_PREFIX + video
-            for field in ("corrections", "metadata"):
+            for field in ("corrections", "metadata", "feedback"):
                 item[field] = json.loads(item[field])
             item["groups"] = [
                 groups[r[0]]
@@ -219,6 +222,7 @@ def apply_records(library, data, mode):
     added = 0
     with library.transaction() as db:
         if mode == "restore":
+            write_profile(db, Profile.model_validate(data.get("profile", {})))
             db.execute("UPDATE runtime SET epoch=epoch+1,active=NULL")
             for table in ("items", "topics", "rules"):
                 db.execute(f"DELETE FROM {table}")
@@ -256,7 +260,7 @@ def apply_records(library, data, mode):
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )
-            for name in ("metadata", "corrections"):
+            for name in ("metadata", "corrections", "feedback"):
                 args[name] = json.dumps(args[name], allow_nan=False)
             if not args["created"]:
                 args.pop("created")

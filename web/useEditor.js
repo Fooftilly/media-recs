@@ -5,6 +5,7 @@ export function useEditor(ui, dialog) {
     mode: '',
     selected: null,
     comment: '',
+    feedback: [],
     tagText: '',
     title: '',
     name: '',
@@ -34,6 +35,7 @@ export function useEditor(ui, dialog) {
     form.transcript = text
     form.selected = item
     form.comment = item?.user_comment || ''
+    form.feedback = [...(item?.feedback || [])]
     form.tagText = ''
     form.mode = mode
     form.name = form.raw = form.title = ui.error = ''
@@ -100,8 +102,13 @@ export function useEditor(ui, dialog) {
         await ui.api('/items/' + form.selected.id + '/comment', 'PUT', {
           edit_version: form.selected.edit_version,
           user_comment: form.comment,
+          feedback: [...form.feedback],
         })
-        ui.notice = form.comment.trim() ? 'Comment saved' : 'Comment removed'
+        ui.notice = form.comment.trim()
+          ? 'Comment saved'
+          : form.feedback.length
+            ? 'Feedback saved'
+            : 'Feedback removed'
       } else if (form.mode === 'tags') {
         await ui.api('/items/' + form.selected.id + '/tags', 'POST', { tags: tags.value })
         ui.notice = 'Tags saved'

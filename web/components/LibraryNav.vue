@@ -1,6 +1,7 @@
 <script setup>
 import {
   Library,
+  Heart,
   CircleDashed,
   ThumbsUp,
   ThumbsDown,
@@ -24,6 +25,7 @@ const icons = {
   dislike: ThumbsDown,
 }
 const panels = [
+  ['Taste', Heart],
   ['Preferences', SlidersHorizontal],
   ['Library tools', Settings2],
   ['Metadata queue', HardDrive],

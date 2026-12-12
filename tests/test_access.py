@@ -27,6 +27,8 @@ class AccessTests(LibraryCase):
             {tool["name"] for tool in self.rpc("tools/list")["tools"]},
             {
                 "lookup",
+                "lookup_many",
+                "get_recommendation_context",
                 "sample_preferences",
                 "create_group",
                 "list_groups",
