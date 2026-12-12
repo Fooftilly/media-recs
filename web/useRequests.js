@@ -68,35 +68,39 @@ export function useRequests(ui, api, getQuery, broadcast) {
     ui.loadingPage = needsPage()
     if (mode === 'user' || mode === 'browse') ui.error = ui.notice = pollError = ''
     let committed = false
+    let query = getQuery()
+    // Browsing cannot cancel a write. Its refresh can still be superseded.
+    const stale = () => version !== generation || query !== getQuery()
     try {
       if (action) {
         await action()
+        // The action itself can change the group, filters or page.
+        query = getQuery()
         committed = true
         overviewDirty = true
         broadcast()
       }
       if (version !== generation) return
-      let query = getQuery()
       let data
       let overview = overviewDirty || ui.group !== ui.info.scope || mode === 'user'
       let page = overview || mode !== 'poll' || needsPage()
       if (!page) {
         data = await read('/queue')
-        if (version !== generation) return
+        if (stale()) return
         overview = data.overview_version !== ui.info.overview_version
         page = overview || data.metadata_version !== ui.info.metadata_version
       }
       if (page) {
         if (overview) overviewDirty = true
         data = await read((overview ? '/library' : '/page') + query)
-        if (version !== generation) return
+        if (stale()) return
         // A page can see a catalog change that occurred even after a queue check.
         // Do not combine newer rows with an older overview.
         if (!overview && data.overview_version !== ui.info.overview_version) {
           overviewDirty = true
           overview = true
           data = await read('/library' + query)
-          if (version !== generation) return
+          if (stale()) return
         }
         if (data.groups && ui.group && !data.groups.some((g) => g.id === ui.group)) {
           ui.group = null
@@ -104,15 +108,19 @@ export function useRequests(ui, api, getQuery, broadcast) {
           if (!ui.writing) return
           query = getQuery()
           data = await read('/library' + query)
-          if (version !== generation) return
+          if (stale()) return
         }
       }
       applySnapshot(ui, data)
       sessionStorage.setItem('owner', ui.ownerKey)
       ui.open = true
       if (page) {
-        ui.page = data.page
-        ui.loadedQuery = getQuery()
+        // Only a matching response may clamp the requested page.
+        if (ui.page !== data.page) {
+          ui.page = data.page
+          query = getQuery()
+        }
+        ui.loadedQuery = query
       }
       if (overview) overviewDirty = false
       failures = 0
@@ -133,6 +141,11 @@ export function useRequests(ui, api, getQuery, broadcast) {
       if (version === generation) {
         ui.writing = false
         ui.loadingPage = false
+        if (action && query !== getQuery()) {
+          // Even a previously loaded view can predate the write.
+          ui.loadedQuery = null
+          syncNeeded = true
+        }
         if (syncNeeded) {
           syncNeeded = false
           sync()

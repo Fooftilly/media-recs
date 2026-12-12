@@ -231,12 +231,13 @@ test('a transient thumbnail failure retries on re-entry and releases the image',
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview')
 })
 
-test('a clamped page becomes the current query without a duplicate browse', async () => {
+test.each(['refresh', 'save'])('%s accepts page clamping', async (operation) => {
   vi.useFakeTimers()
   vi.stubGlobal(
     'BroadcastChannel',
     class {
       close() {}
+      postMessage() {}
     },
   )
   const data = {
@@ -265,7 +266,8 @@ test('a clamped page becomes the current query without a duplicate browse', asyn
   try {
     await ui.refresh()
     expect(ui.page).toBe(3)
-    await ui.refresh()
+    if (operation === 'save') await ui.run(vi.fn())
+    else await ui.refresh()
     expect(ui.page).toBe(2)
     expect(ui.loadedQuery).toContain('page=2&')
     expect(ui.pageReady).toBe(true)
@@ -341,6 +343,70 @@ test('expired downloads clear all owner state and late results stay in their ori
     expect(ui.open).toBe(true)
     expect(ui.info.items[0].title).toBe('New')
     expect(sessionStorage.getItem('owner')).toBe('next')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+test('a sort change during a save refresh cannot expose the old page or overwrite the new page number', async () => {
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+      postMessage() {}
+    },
+  )
+  const snapshot = {
+    scope: null,
+    stats: { total: 51 },
+    total: 51,
+    groups: [],
+    items: [{ id: 10, edit_version: 0 }],
+    settings: { automatic: false },
+    page: 3,
+  }
+  const oldPage = Promise.withResolvers()
+  const currentPage = Promise.withResolvers()
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({}))
+    .mockReturnValueOnce(oldPage.promise)
+    .mockReturnValueOnce(currentPage.promise)
+  vi.stubGlobal('fetch', fetch)
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      ui.page = 3
+      provide(libraryKey, ui)
+      return () => (ui.open ? h(BulkControls) : null)
+    },
+  })
+  try {
+    await ui.refresh()
+    const save = ui.change('/items/10', 'PATCH', { rating: 'like' })
+    await flushPromises()
+    expect(fetch.mock.calls[2][0]).toBe('/library?page=3&size=25&sort=Newest')
+    expect(ui.writing).toBe(true)
+    await wrapper.get('[aria-label="Sort"]').setValue('Title')
+    expect(ui.pageReady).toBe(false)
+    oldPage.resolve(Response.json({ ...snapshot, page: 2, items: [{ id: 20, edit_version: 0 }] }))
+    await save
+    await nextTick()
+    expect(ui.pageReady).toBe(false)
+    expect(ui.page).toBe(1)
+    expect(wrapper.get('input[type=checkbox]').element.disabled).toBe(true)
+    expect(fetch.mock.calls[3][0]).toBe('/library?page=1&size=25&sort=Title')
+    currentPage.resolve(
+      Response.json({ ...snapshot, page: 1, items: [{ id: 30, edit_version: 0 }] }),
+    )
+    await flushPromises()
+    expect(ui.pageReady).toBe(true)
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(ui.checked).toEqual([30])
+    expect(ui.notice).toBe('Changes saved')
+    expect(fetch).toHaveBeenCalledTimes(4)
   } finally {
     wrapper.unmount()
   }

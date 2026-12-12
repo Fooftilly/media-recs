@@ -101,7 +101,10 @@ archive can resume manual work. Ordinary imports clear that marker.
   window without history or management lists. Both clamp page numbers and
   cap size at 100. Selection uses item IDs across pages. Hide old rows and
   block page selection and bulk actions until the response matches the
-  requested group, filters, page, size and sort order. Literal owner search
+  requested group, filters, page, size and sort order. If the query changes
+  during a post-save refresh, discard the old response and read the latest
+  view once the write ends. Only a matching response may adjust the page
+  number. Never repeat the write. Literal owner search
   preserves substring and URL matching. MCP search uses FTS5 prefix matching.
 - GET /queue returns status without links. Poll every five seconds while work
   is active or due, and every 60 seconds while idle, including when automatic
