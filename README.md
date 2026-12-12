@@ -17,7 +17,7 @@ npm ci --ignore-scripts
 python app.py
 ```
 
-Open [your library](http://127.0.0.1:8791). Paste the owner key from
+Open [your library](http://127.0.0.1:8793). Paste the owner key from
 the terminal. It changes when the server restarts. The browser keeps it
 in session storage. Use **Lock library** to clear it from the current tab.
 Keep this key private.
