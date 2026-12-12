@@ -6,23 +6,66 @@ import fcntl
 import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PYTHON = ".venv/bin/python"
 
 
-def run(*args):
-    subprocess.run(args, check=True)
+def checkout_lock():
+    # A self-update must keep the same open file description through exec.
+    inherited = os.environ.pop("_YT_RECS_LOCK_FD", None)
+    if inherited is None:
+        lock = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    else:
+        lock = int(inherited)
+        if not os.path.samestat(os.fstat(lock), os.stat(".")):
+            sys.exit("The inherited lock does not belong to this checkout.")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("yt-recs is already running from this checkout.")
+    os.set_inheritable(lock, True)
+    return lock
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+def run(lock, *args, capture=False, timeout=None, env=None):
+    # Keep the lock even if the supervisor dies. Isolate each command so a
+    # cancelled npm build also stops the shell and Vite processes it started.
+    with subprocess.Popen(
+        args,
+        pass_fds=(lock,),
+        start_new_session=True,
+        stdout=subprocess.PIPE if capture else None,
+        text=True,
+        env=env,
+    ) as child:
+        try:
+            output, _ = child.communicate(timeout=timeout)
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGTERM)
+            with suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=2)
+            # A wrapper may have exited while its children are still running.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+            raise
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, args)
+        if capture:
+            return output.strip()
 
 
-def check_source(update):
+def check_source(lock, update):
+    def git(*args):
+        return run(lock, "git", *args, capture=True)
+
     if not Path(".git").exists() or not shutil.which("git"):
         if update:
             sys.exit("Updating requires Git and a checkout with an origin remote.")
@@ -30,18 +73,16 @@ def check_source(update):
         return
     print("Checking origin/main…", flush=True)
     try:
-        subprocess.run(
-            [
-                "git",
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "origin",
-                "refs/heads/main:refs/remotes/origin/main",
-            ],
+        run(
+            lock,
+            "git",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "origin",
+            "refs/heads/main:refs/remotes/origin/main",
             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             timeout=15,
-            check=True,
         )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         if update:
@@ -63,23 +104,31 @@ def check_source(update):
         sys.exit("Local commits found. Resolve the differences with origin/main before updating.")
     else:
         launcher = Path("start.py").read_bytes()
-        run("git", "merge", "--ff-only", target)
+        run(lock, "git", "merge", "--ff-only", target)
         if Path("start.py").read_bytes() != launcher:
-            # Run updated setup rules without applying another update.
-            args = [arg for arg in sys.argv[1:] if arg != "--update"]
-            os.execv(sys.executable, [sys.executable, "start.py", *args])
+            restart(lock)
 
 
-def prepare_python():
+def restart(lock):
+    # Run updated setup rules without applying another update.
+    args = [arg for arg in sys.argv[1:] if arg != "--update"]
+    os.execve(
+        sys.executable,
+        [sys.executable, "start.py", *args],
+        {**os.environ, "_YT_RECS_LOCK_FD": str(lock)},
+    )
+
+
+def prepare_python(lock):
     if not Path(".venv").exists():
-        run("uv", "venv", "--python", "3.12", ".venv")
+        run(lock, "uv", "venv", "--python", "3.12", ".venv")
     if not Path(".venv/pyvenv.cfg").is_file() or not Path(PYTHON).is_file():
         sys.exit("Incomplete .venv. Check the environment before trying again.")
-    version = subprocess.check_output([PYTHON, "--version"], text=True).strip()
+    version = run(lock, PYTHON, "--version", capture=True)
     if not version.startswith("Python 3.12."):
         sys.exit(f"Expected Python 3.12 in .venv. Found {version}.")
-    run("uv", "pip", "install", "--python", PYTHON, "-r", "requirements.txt")
-    run("uv", "pip", "check", "--python", PYTHON)
+    run(lock, "uv", "pip", "install", "--python", PYTHON, "-r", "requirements.txt")
+    run(lock, "uv", "pip", "check", "--python", PYTHON)
 
 
 def fingerprint(*paths):
@@ -93,7 +142,7 @@ def fingerprint(*paths):
     return digest.hexdigest()
 
 
-def prepare_ui():
+def prepare_ui(lock):
     stamp = Path(".venv/ui-build")
     inputs = fingerprint(
         Path("package.json"), Path("package-lock.json"), Path("vite.config.js"), Path("web")
@@ -107,9 +156,13 @@ def prepare_ui():
         print("Web interface is up to date.")
         return
     print("Preparing the web interface…", flush=True)
-    run("npm", "ci", "--include=dev", "--ignore-scripts")
-    run("npm", "run", "build")
+    run(lock, "npm", "ci", "--include=dev", "--ignore-scripts")
+    run(lock, "npm", "run", "build")
     stamp.write_text(inputs + fingerprint(dist))
+
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 def main():
@@ -124,24 +177,20 @@ def main():
     )
     args = parser.parse_args()
     os.chdir(ROOT)
-    # Keep the checkout locked through setup and the owner server's lifetime.
-    lock = os.open(".", os.O_RDONLY)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit("yt-recs is already running from this checkout.")
+    lock = checkout_lock()
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, interrupted)
     for command in ("uv", "node", "npm"):
         if not shutil.which(command):
             sys.exit(f"Missing {command}. Install it and run ./start.py again.")
     if args.offline:
         os.environ.update(UV_OFFLINE="1", npm_config_offline="true")
     else:
-        check_source(args.update)
-    prepare_python()
-    prepare_ui()
-    run(PYTHON, "manage.py", "doctor")
+        check_source(lock, args.update)
+    prepare_python(lock)
+    prepare_ui(lock)
+    run(lock, PYTHON, "manage.py", "doctor")
     if not args.prepare:
-        os.set_inheritable(lock, True)
         os.execv(PYTHON, [PYTHON, "app.py"])
 
 
@@ -153,5 +202,3 @@ if __name__ == "__main__":
         sys.exit(f"Startup stopped. {exc.cmd[0]} exited with status {exc.returncode}.")
     except OSError as exc:
         sys.exit(f"Startup stopped. {exc}")
-    except KeyboardInterrupt:
-        sys.exit(130)

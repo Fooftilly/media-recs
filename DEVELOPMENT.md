@@ -1,12 +1,14 @@
 # Development
 
-Use Python 3.12 and Node 24. Follow the [setup steps](README.md#start-the-web-app)
-and activate the virtual environment. Use a separate development database.
+Use Python 3.12, uv, Node 24 and npm. Set a separate development database
+before setup. The Linux launcher creates a virtual environment without
+bundling pip. Use uv to manage packages in that environment.
 
 ```sh
 export YT_RECS_DB="$PWD/dev.sqlite3"
-python -m pip install -r requirements-dev.txt
-npm run build
+./start.py --prepare
+uv pip install --python .venv/bin/python -r requirements-dev.txt
+. .venv/bin/activate
 python app.py
 ```
 
@@ -41,7 +43,9 @@ access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
 The launcher uses the Python standard library before the virtual environment
-exists. It locks the checkout while it prepares and runs the owner app.
+exists. Setup commands, launcher self-updates and the owner server share
+the same checkout lock. On interruption the launcher stops the active
+setup process group and waits for its direct child before exiting.
 An unchanged launch needs only the built UI. If you add a Vite input outside
 `web/`, include it in `prepare_ui` alongside the package manifests and Vite
 config. The launcher records input and output hashes in `.venv/ui-build`
@@ -151,7 +155,7 @@ state in the component, submit through the shared request lifecycle and
 cover success, stale data and errors.
 
 ```sh
-python -m pip check
+uv pip check --python .venv/bin/python
 ruff check .
 ruff format --check .
 npm run lint

@@ -1,7 +1,11 @@
 import contextlib
 import io
+import os
+import select
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +18,8 @@ class LauncherTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(contextlib.chdir(root))
+        self.lock = os.open(root, os.O_RDONLY)
+        self.addCleanup(os.close, self.lock)
 
     def test_build_reused_until_inputs_or_published_assets_change(self):
         Path(".venv").mkdir()
@@ -21,30 +27,31 @@ class LauncherTests(unittest.TestCase):
         Path("web/main.js").write_text("first")
         Path("package-lock.json").write_text("{}")
 
-        def build(*cmd):
+        def build(lock, *cmd):
+            self.assertEqual(lock, self.lock)
             if cmd == ("npm", "run", "build"):
                 Path("dist").mkdir(exist_ok=True)
                 Path("dist/index.html").touch()
                 Path("dist/site.js").write_text("built")
 
         with patch("start.run", side_effect=build) as run:
-            start.prepare_ui()
+            start.prepare_ui(self.lock)
             self.assertIn("--ignore-scripts", run.call_args_list[0].args)
             self.assertEqual(run.call_count, 2)
-            start.prepare_ui()
+            start.prepare_ui(self.lock)
             self.assertEqual(run.call_count, 2)
             Path("web/main.js").write_text("second")
-            start.prepare_ui()
+            start.prepare_ui(self.lock)
             self.assertEqual(run.call_count, 4)
             Path("dist/site.js").unlink()
-            start.prepare_ui()
+            start.prepare_ui(self.lock)
             self.assertEqual(run.call_count, 6)
             Path("package-lock.json").write_text('{"lockfileVersion": 3}')
             run.side_effect = subprocess.CalledProcessError(1, "npm")
             with self.assertRaises(subprocess.CalledProcessError):
-                start.prepare_ui()
+                start.prepare_ui(self.lock)
             run.side_effect = build
-            start.prepare_ui()
+            start.prepare_ui(self.lock)
             self.assertEqual(run.call_count, 9)
 
     def test_existing_broken_environment_is_preserved(self):
@@ -52,16 +59,19 @@ class LauncherTests(unittest.TestCase):
         marker = Path(".venv/keep")
         marker.touch()
         with patch("start.run") as run, self.assertRaisesRegex(SystemExit, "Incomplete"):
-            start.prepare_python()
+            start.prepare_python(self.lock)
         run.assert_not_called()
         self.assertTrue(marker.exists())
 
     @unittest.skipUnless(shutil.which("git"), "requires Git")
     def test_check_then_fast_forward_only_on_clean_main(self):
+        def git(*args):
+            return start.run(self.lock, "git", *args, capture=True)
+
         def commit(repo, value):
             Path(repo, "file").write_text(value)
-            start.git("-C", repo, "add", ".")
-            start.git(
+            git("-C", repo, "add", ".")
+            git(
                 "-C",
                 repo,
                 "-c",
@@ -73,41 +83,111 @@ class LauncherTests(unittest.TestCase):
                 value,
             )
 
-        start.git("init", "-q", "-b", "main", "upstream")
+        git("init", "-q", "-b", "main", "upstream")
         Path("upstream/start.py").touch()
         commit("upstream", "one")
-        start.git("clone", "-q", "upstream", "checkout")
+        git("clone", "-q", "upstream", "checkout")
         commit("upstream", "two")
         with contextlib.chdir("checkout"):
             with contextlib.redirect_stdout(io.StringIO()) as output:
-                start.check_source(False)
+                start.check_source(self.lock, False)
             self.assertIn("1 behind", output.getvalue())
             self.assertEqual(Path("file").read_text(), "one")
             Path("file").write_text("my changes")
             with self.assertRaisesRegex(SystemExit, "clean main"):
-                start.check_source(True)
+                start.check_source(self.lock, True)
             self.assertEqual(Path("file").read_text(), "my changes")
-            start.git("restore", "file")
-            start.git("switch", "-qc", "work")
+            git("restore", "file")
+            git("switch", "-qc", "work")
             with self.assertRaisesRegex(SystemExit, "clean main"):
-                start.check_source(True)
-            start.git("switch", "-q", "main")
-            start.check_source(True)
+                start.check_source(self.lock, True)
+            git("switch", "-q", "main")
+            start.check_source(self.lock, True)
             self.assertEqual(Path("file").read_text(), "two")
             commit(".", "local")
             commit("../upstream", "remote")
             with self.assertRaisesRegex(SystemExit, "Local commits"):
-                start.check_source(True)
+                start.check_source(self.lock, True)
             self.assertEqual(Path("file").read_text(), "local")
 
     def test_failed_fetch_allows_local_start_but_stops_explicit_update(self):
         Path(".git").mkdir()
         with (
             patch("start.shutil.which", return_value="git"),
-            patch("start.subprocess.run", side_effect=subprocess.TimeoutExpired("git", 15)),
+            patch("start.run", side_effect=subprocess.TimeoutExpired("git", 15)),
             contextlib.redirect_stderr(io.StringIO()) as error,
         ):
-            start.check_source(False)
+            start.check_source(self.lock, False)
             self.assertIn("Using the local checkout", error.getvalue())
             with self.assertRaisesRegex(SystemExit, "Update cancelled"):
-                start.check_source(True)
+                start.check_source(self.lock, True)
+
+    def test_interrupted_setup_keeps_lock_until_child_cleanup(self):
+        shutil.copy(start.__file__, "start.py")
+        # The child pauses during cleanup until we complete a competing launch.
+        uv = Path("uv")
+        uv.write_text("""#!/usr/bin/env python3
+import os, signal, sys
+
+def stop(*args):
+    print("cleaning", flush=True)
+    sys.stdin.readline()
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+print(os.getpid(), flush=True)
+signal.pause()
+""")
+        uv.chmod(0o755)
+        for tool in ("node", "npm"):
+            Path(tool).symlink_to(uv)
+        cmd = [sys.executable, "start.py", "--offline", "--prepare"]
+        env = {**os.environ, "PATH": f"{Path.cwd()}:{os.environ['PATH']}"}
+        with subprocess.Popen(
+            cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        ) as launcher:
+
+            def read():
+                self.assertTrue(select.select([launcher.stdout], [], [], 5)[0])
+                return launcher.stdout.readline().strip()
+
+            pid = None
+            try:
+                pid = int(read())
+                launcher.terminate()
+                self.assertEqual(read(), "cleaning")
+                second = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=3)
+                self.assertNotEqual(second.returncode, 0)
+                self.assertIn("already running", second.stderr)
+                launcher.stdin.close()
+                self.assertEqual(launcher.wait(timeout=5), 128 + signal.SIGTERM)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+                pid = None
+                os.close(start.checkout_lock())
+            finally:
+                if launcher.poll() is None:
+                    launcher.kill()
+                if pid is not None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+
+    def test_launcher_reexec_has_no_unlocked_window(self):
+        shutil.copy(start.__file__, "launcher.py")
+        # Check the lock before any setup code in the replacement interpreter.
+        Path("start.py").write_text("""
+import fcntl, os
+from launcher import checkout_lock
+
+try:
+    fcntl.flock(os.open('.', os.O_RDONLY), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    checkout_lock()
+else:
+    raise SystemExit("lost the checkout lock during exec")
+""")
+        script = """
+import launcher
+launcher.restart(launcher.checkout_lock())
+"""
+        subprocess.run([sys.executable, "-c", script], check=True, timeout=5)
