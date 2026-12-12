@@ -29,6 +29,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | companion.py, web/public/assets/yt-recs.user.js | Owner-managed browser keys and explicit saves from YouTube |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
+| sessions.py | Batch details, indexed session history, portable session validation and ID remapping |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
 | insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
@@ -111,6 +112,7 @@ stable release, introduce explicit schema versions and tested migrations.
 | Table or projection | Invariants |
 | --- | --- |
 | items | Autoincrement ID. Unique 11-character YouTube ID or unique normalized page URL. Rating may be null. Review status is independent. UTC creation time and ID break date ties. Agent and reason record provenance. |
+| recommendation_sessions | One header per nonempty agent batch of up to 25 videos. Only new items get a session ID. The final deletion removes the header. Portable imports assign fresh IDs and skip duplicate picks without moving them. |
 | taste | One explicit profile. A matching revision is required on owner saves. Archive replacement advances the revision and restores the saved profile or defaults. |
 | topics, memberships | Group names are unique under SQLite NOCASE. Each item and group pair is unique. Cascading deletes remove memberships. Deleting a group preserves its items. |
 | item_tags | One normalized, case-folded key per item. Store display spelling and source. Delete with the item. |
