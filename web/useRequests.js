@@ -145,6 +145,17 @@ export function useRequests(ui, api, getQuery, broadcast) {
           if (stale()) return
         }
       }
+      if (ui.activeView && data.views) {
+        const view = data.views.find((v) => v.id === ui.activeView)
+        if (!view) ui.activeView = null
+        else if (Object.entries(view.tag_rules).some(([key, value]) => ui.filters[key] !== value)) {
+          // The rows in this response still use the old tag rules. The filter
+          // watcher schedules a new read, or finally does so during a write.
+          ui.filters = { ...ui.filters, ...view.tag_rules }
+          ui.activeView = view.id
+          return
+        }
+      }
       applySnapshot(ui, data)
       sessionStorage.setItem('owner', ui.ownerKey)
       ui.open = true

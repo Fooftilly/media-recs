@@ -23,6 +23,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | Module | Responsibility |
 | --- | --- |
 | start.py | Linux owner launcher, optional Git fast-forward, environment setup, UI build checks and diagnostics |
+| tunnel_keys.py | Optional per-tunnel Linux Secret Service storage through the system secret-tool |
 | chatgpt_setup.py | Optional tunnel-client installation, guided prompts, stdio configuration and polling checks |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
@@ -68,13 +69,18 @@ Resolve the last explicit `--database` argument before changing directories.
 Use the trusted directory walk shared with database setup. Pin its target in
 the launcher environment, remembered preferences and re-exec arguments,
 including repeated options. Do not resolve the original alias again.
+Translate a no-argument menu selection into the same flags as a CLI launch.
+Skip the menu when continuing a self-update, even if only --update was passed.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
 Give the tunnel client 60 seconds without a healthy check. Extend that window
 for a scheduled retry or active poll through its deadline plus five seconds.
-Use the client's observation time for idle and backpressured states. A
-frozen health response must never advance the watchdog. Display the actual
+Use the client's observation time for idle and backpressured states.
+If the client omits it, use the last successful poll with zero failures.
+Keep the first monotonic deadline for each unchanged observation, even
+across missed probes and clock adjustments. A frozen health response
+must never advance the watchdog. Display the actual
 last successful poll time.
 Restart exited or stalled tunnels with capped backoff and keep the UI running.
 Stop the tunnel first. Signal the owner
@@ -89,7 +95,16 @@ or already existing path and for every path after diagnostics. These paths must 
 including on launcher restart and tunnel retry. Never recreate their directories
 or files during initialization. Pass the runtime key and
 proxy and CA settings to the tunnel client's doctor and run commands.
-Strip them before executing the stdio agent. Keep profile, endpoint
+Strip them before executing the stdio agent.
+Reuse a valid saved tunnel ID. Key storage requires a separate confirmation
+after the local check. Scope keyring entries to the tunnel ID and keep the
+application identifier stable across display name changes. Pass the key
+to the system helper via standard input. Never log helper output or place
+keys in arguments, files, preferences or backups. Use a hidden prompt when
+the keyring is unavailable. Check matching paths across all collections
+with busctl before using secret-tool. Confirm removal across locked and
+unlocked collections. Tests must isolate the user's actual keyring.
+Keep profile, endpoint
 and MCP target overrides out of the tunnel environment.
 Keep config and downloads outside tracked files. Never connect a tunnel
 to the owner port. The tunnel's local readiness probe alone does not prove
@@ -123,6 +138,9 @@ schema, SQLite integrity and foreign keys in a consistent private snapshot.
 Checkouts that share a library lock its backup directory from snapshot
 creation through verification, publication and pruning. Keep this lock
 separate from the checkout lock and from the preferences directory lock.
+Reserve `.yt-recs-stage.sqlite3` and its SQLite sidecars in the private
+backup directory. Clean them under that lock on exit and before each copy
+so an interrupted backup cannot accumulate files or dirty the checkout.
 Initialize the history index on new and existing current-format libraries.
 Keep the schema check read-only.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite
@@ -263,5 +281,8 @@ The independent saved_views, watch_later and recycle tables store owner state.
 They invalidate the overview on writes. Item deletion cascades to queue entries.
 The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.
+Tag and membership records contain only changed keys. Compare surviving
+shortcuts before undo. Keep the active shortcut's tag rules in sync with
+the overview until the owner edits the filters.
 Reject earlier schemas on open and restore. reports.py shares bounded
 report queries between owner routes and the audited MCP tools.

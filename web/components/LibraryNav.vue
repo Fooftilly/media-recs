@@ -50,6 +50,7 @@ function open(view) {
     if (typeof spec.group_id === 'number' && !ui.info.groups.some((g) => g.id === spec.group_id))
       throw Error('This view references a deleted group.')
     applyView(ui, spec)
+    ui.activeView = view.id
     emit('navigate')
   })
 }
