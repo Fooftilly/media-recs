@@ -412,3 +412,20 @@ class MediaTests(LibraryCase):
             self.assertIsNotNone(db.execute("SELECT indexed FROM discovery").fetchone()[0])
             db.execute("UPDATE items SET creator='Other author' WHERE id=1")
             self.assertIsNone(db.execute("SELECT indexed FROM discovery").fetchone()[0])
+
+    def test_topic_exclusions_cover_creator_in_preview_cards_and_learning_paths(self):
+        self.add(title="Routing basics", creator="Crypto Academy")
+        self.owner.post("/rules", json={"kind": "topic", "value": "crypto"}).raise_for_status()
+        candidate = dict(FILM, creator="Crypto Academy")
+        for tool in ("check_media_candidates", "recommend_media"):
+            self.assertEqual(
+                self.call(tool, items=[candidate])["result"][0]["blocked"], "Excluded topic"
+            )
+        self.assertEqual(self.owner.get("/page").json()["items"][0]["excluded"], "Excluded topic")
+        self.assertEqual(self.owner.get("/path?topic=routing").json(), [])
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Routing basics", "creator": "Network Academy", "corrections": {}},
+        ).raise_for_status()
+        self.assertIsNone(self.owner.get("/page").json()["items"][0]["excluded"])
+        self.assertEqual([r["id"] for r in self.owner.get("/path?topic=routing").json()], [1])

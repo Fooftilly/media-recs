@@ -211,9 +211,11 @@ web search and MCP search include the selected labels.
   channel preferences. Remove a rule to undo it. A preference about one
   video does not set a channel preference.
 - The server checks new agent picks against the submitted video ID,
-  channel, title, reason, topics and group name. Creator exclusions require
+  channel, creator, title, reason, topics and group name. Creator exclusions require
   channel name and ID for YouTube or a creator name for other media. Topic checks use case-insensitive phrase
-  boundaries. Incomplete or inaccurate agent data can miss a match.
+  boundaries and include creator credits. Saved items use the current credit
+  or, for pages without one, the effective author. Incomplete or inaccurate
+  agent data can miss a match.
   The UI flags later matches using fetched metadata. Rules cannot control
   what a model says outside MCP.
 

@@ -305,7 +305,7 @@ def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
         policy,
         video,
         [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
-        [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+        [title, reason, creator, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
     )
 
 
