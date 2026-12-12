@@ -230,11 +230,15 @@ def chatgpt(lock, prepare, change=False):
             else:
                 publication_failed = False
 
-        def wait(owner, seconds):
+        def wait(owner, seconds, tunnel=None):
             until = time.monotonic() + seconds
             while True:
                 if owner.poll() is not None:
                     sys.exit(f"Owner UI exited with status {owner.returncode}. Stopping tunnel.")
+                # Notice a dead tunnel on the same cadence as owner exit.
+                # Only live clients need to wait for the next health probe.
+                if tunnel is not None and tunnel.poll() is not None:
+                    return
                 remaining = until - time.monotonic()
                 if remaining <= 0:
                     return
@@ -276,7 +280,7 @@ def chatgpt(lock, prepare, change=False):
                                     report("Interrupted", "Tunnel health check failed.")
                                 else:
                                     report(state["state"])
-                            wait(owner, 2)
+                            wait(owner, 2, tunnel)
                         else:
                             report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
                 except OSError as exc:

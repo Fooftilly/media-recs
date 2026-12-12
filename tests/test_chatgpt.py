@@ -199,7 +199,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             response.status = 503
             self.assertFalse(setup.poll_health(path).connected)
 
-    def supervise_polls(self, snapshot, until, wall=lambda t: t):
+    def supervise_polls(self, snapshot, until, wall=lambda t: t, *, first_exit=None):
         # Run the real supervisor and HTTP parser on a virtual clock.
         now = 0.0
         attempts = []
@@ -213,7 +213,13 @@ class ChatGPTSetupTests(unittest.TestCase):
         def launch(*args, **kwargs):
             attempts.append(now)
             args[-1].write_text("http://127.0.0.1:54321")
-            yield Mock(poll=lambda: None)
+
+            def poll():
+                if len(attempts) == 1 and first_exit is not None and now >= first_exit:
+                    return 5
+                return None
+
+            yield Mock(poll=poll, returncode=5)
 
         owner = Mock(poll=lambda: None if now < until else 0, returncode=0)
         with (
@@ -233,6 +239,12 @@ class ChatGPTSetupTests(unittest.TestCase):
             start.chatgpt(3, False)
         ui.assert_called_once()
         return attempts, reports
+
+    def test_exit_during_health_wait_starts_backoff_without_waiting_for_next_probe(self):
+        attempts, reports = self.supervise_polls(lambda _: {}, 4, first_exit=0.1)
+        self.assertEqual(len(attempts), 2)
+        self.assertAlmostEqual(attempts[1], 1.4)
+        self.assertTrue(any(s.get("error") == "Tunnel exited with status 5." for _, s in reports))
 
     def test_status_write_failure_does_not_restart_healthy_children(self):
         children = []
