@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from catalog import Rule
-from library import WATCH_PREFIX, Group, normalize, tag_name
+from library import WATCH_PREFIX, Group, normalize, tag_name, upsert_rule
 from metadata import failure, run_bounded
 
 VERSION = "yt-recs/1"
@@ -200,11 +200,7 @@ def apply_archive(library, body):
         for name in data["groups"]:
             group_id(name)
         for value in data["rules"] if body.mode == "restore" else []:
-            rule = Rule.model_validate(value)
-            db.execute(
-                "INSERT OR IGNORE INTO rules(kind,value,preference) VALUES(?,?,?)",
-                (rule.kind, rule.value, rule.preference),
-            )
+            upsert_rule(db, Rule.model_validate(value))
         for entry in data["items"]:
             record = Record.model_validate(entry)
             key, kind = normalize(record.url)
