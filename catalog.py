@@ -269,6 +269,16 @@ def excluded(policy, video, channels, topics, require_channel=False):
     return None
 
 
+def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
+    """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
+    return excluded(
+        policy,
+        video,
+        [meta.get("channel"), meta.get("channel_id"), *credits],
+        [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+    )
+
+
 def compact(item):
     data = {
         key: item[key]

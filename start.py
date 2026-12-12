@@ -245,17 +245,16 @@ def chatgpt(lock, prepare):
                             except chatgpt_setup.Rejected as exc:
                                 report("Access rejected", str(exc))
                                 break
+                            # Repeated or missing observations cannot renew this deadline.
+                            restart_at = max(restart_at, health.poll_until)
                             if health.connected:
                                 if not announced:
                                     chatgpt_setup.instructions()
                                     announced = True
-                                state["last_success"] = int(time.time())
+                                state["last_success"] = int(health.last_success)
                                 report("Connected")
-                                restart_at = max(time.monotonic() + 60, health.poll_until)
                                 delay = 1
                             else:
-                                # A missing probe must not cancel a previously observed retry.
-                                restart_at = max(restart_at, health.poll_until)
                                 if time.monotonic() >= restart_at:
                                     report(
                                         "Retrying", "OpenAI polling stalled. Restarting the tunnel."

@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from tests.support import PAGE, PICK, LibraryCase
 
 
@@ -224,3 +226,20 @@ class DiscoveryTests(LibraryCase):
         self.owner.post("/similarity").raise_for_status()
         self.assertFalse(self.call("find_similar", item_id=1)["index"]["stale"])
         self.assertEqual(self.call("find_similar", item_id=1)["items"], [])
+
+    def test_large_path_hydrates_only_final_stage_picks(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source)
+                VALUES(?,'video',?,'','owner')""",
+                [(f"{i:011d}", f"Routing lesson L{i}") for i in range(1000)]
+                + [(f"{i:011d}", "Blocked routing basics") for i in range(1000, 1100)],
+            )
+        self.owner.post("/rules", json={"kind": "topic", "value": "blocked"}).raise_for_status()
+        with patch.object(self.db, "items", wraps=self.db.items) as hydrate:
+            result = self.owner.get("/path?topic=routing").json()
+        self.assertEqual(
+            [r["title"] for r in result], [f"Routing lesson L{i}" for i in range(999, 994, -1)]
+        )
+        self.assertLessEqual(hydrate.call_count, 1)
+        self.assertEqual(sum(len(c.kwargs["ids"]) for c in hydrate.call_args_list), 5)

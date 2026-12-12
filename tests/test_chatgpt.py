@@ -172,8 +172,19 @@ class ChatGPTSetupTests(unittest.TestCase):
             response.status = 200
             response.read.side_effect = [
                 b'{"details":{}}',
-                b'{"details":{"last_success":"now","consecutive_failures":1}}',
-                b'{"details":{"last_success":"now","consecutive_failures":0}}',
+                *[
+                    json.dumps(
+                        {
+                            "state": "idle",
+                            "observed_at": datetime.now(UTC).isoformat(),
+                            "details": {
+                                "last_success": datetime.now(UTC).isoformat(),
+                                "consecutive_failures": failures,
+                            },
+                        }
+                    ).encode()
+                    for failures in (1, 0)
+                ],
             ]
             self.assertFalse(setup.poll_health(path).connected)
             self.assertFalse(setup.poll_health(path).connected)
@@ -226,7 +237,11 @@ class ChatGPTSetupTests(unittest.TestCase):
 
         def snapshot(now):
             if now < 30 or now >= 154:
-                return {"details": {"last_success": timestamp(now), "consecutive_failures": 0}}
+                return {
+                    "state": "idle",
+                    "observed_at": timestamp(now),
+                    "details": {"last_success": timestamp(now), "consecutive_failures": 0},
+                }
             if 104 <= now < 124:
                 return {}  # Miss the retry boundary without losing the last known schedule.
             details = {
@@ -245,6 +260,39 @@ class ChatGPTSetupTests(unittest.TestCase):
         self.assertEqual(attempts, [0])
         self.assertEqual(reports[-1][1]["state"], "Connected")
         self.assertTrue(all(s["state"] == "Interrupted" for t, s in reports if 30 <= t < 154))
+
+    def test_frozen_success_expires_and_stopped_or_invalid_polls_do_not_connect(self):
+        stamp = "1970-01-01T00:00:00Z"
+        for state in ("idle", "backpressured", "stopped", "polling"):
+            with self.subTest(state=state):
+                snapshot = {
+                    "state": state,
+                    "observed_at": stamp,
+                    "details": {
+                        "last_success": stamp,
+                        "consecutive_failures": 0,
+                        "last_attempt": stamp,
+                        "deadline_seconds": -1,
+                    },
+                }
+                attempts, reports = self.supervise_polls(lambda _, value=snapshot: value, 65)
+                self.assertEqual(attempts, [0, 61])
+                connected = [s for _, s in reports if s["state"] == "Connected"]
+                self.assertEqual(bool(connected), state in ("idle", "backpressured"))
+                self.assertTrue(all(s["last_success"] == 0 for s in connected))
+
+    def test_advancing_backpressure_is_progress_without_another_success(self):
+        def snapshot(now):
+            return {
+                "state": "backpressured",
+                "observed_at": datetime.fromtimestamp(now, UTC).isoformat(),
+                "details": {"last_success": "1970-01-01T00:00:00Z", "consecutive_failures": 0},
+            }
+
+        attempts, reports = self.supervise_polls(snapshot, 180)
+        self.assertEqual(attempts, [0])
+        self.assertEqual(reports[-1][1]["state"], "Connected")
+        self.assertEqual(reports[-1][1]["last_success"], 0)
 
     def test_stalled_tunnel_restarts_even_if_schedule_is_frozen(self):
         for health, restart in (

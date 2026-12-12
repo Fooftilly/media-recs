@@ -71,7 +71,9 @@ Launcher tests use local Git repositories and need no GitHub access.
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
 Give the tunnel client 60 seconds without a healthy check. Extend that window
 for a scheduled retry or active poll through its deadline plus five seconds.
-Use the client's timestamps so a frozen observation eventually expires.
+Use the client's observation time for idle and backpressured states. A
+frozen health response must never advance the watchdog. Display the actual
+last successful poll time.
 Restart exited or stalled tunnels with capped backoff and keep the UI running.
 Stop the tunnel first. Signal the owner
 with SIGTERM and hold the checkout lock until the owner has joined its

@@ -243,57 +243,78 @@ def evaluate(db):
     return results
 
 
+def path_stage(title, feedback):
+    reasons = json.loads(feedback)
+    if (
+        re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
+        or "Too advanced" in reasons
+    ):
+        return 2
+    if (
+        re.search(
+            r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
+            title,
+            re.I,
+        )
+        or "Too basic" in reasons
+    ):
+        return 0
+    return 1
+
+
 def learning_path(library, db, topic):
-    # Scan ordered candidates in bounded batches until every stage is full.
-    # Eligibility and classification precede each stage's limit.
-    stages = [[], [], []]
-    cursor = (2, 2, 2**63 - 1)
-    while not all(len(stage) == 5 for stage in stages):
-        candidates = db.execute(
-            """SELECT id,status='pending',coalesce(rating='like',0) FROM items
-       WHERE kind='video' AND status!='dismissed'
-       AND metadata_status!='unavailable' AND coalesce(rating,'')!='dislike' AND
-       (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),?)
-       OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,?)))
-       AND (status='pending',coalesce(rating='like',0),id)<(?,?,?)
-       ORDER BY status='pending' DESC,coalesce(rating='like',0) DESC,id DESC LIMIT 100""",
-            (topic.casefold(), topic.casefold(), *cursor),
-        ).fetchall()
-        if not candidates:
-            break
-        ids = [r[0] for r in candidates]
-        last, pending, liked = candidates[-1]
-        cursor = (pending, liked, last)
-        hydrated = {r["id"]: r for r in library.items(ids=ids, full=False)}
-        for key in ids:
-            row = hydrated[key]
-            if row["excluded"]:
-                continue
-            title = row["title"] or row["metadata"].get("title") or row["url"]
-            level = (
-                2
-                if re.search(r"\b(advanced|expert|deep dive|masterclass)\b", title, re.I)
-                or "Too advanced" in row["feedback"]
-                else 0
-                if re.search(
-                    r"\b(beginner[s]?|intro(?:duction)?|basics|101|fundamentals|getting started)\b",
-                    title,
-                    re.I,
-                )
-                or "Too basic" in row["feedback"]
-                else 1
-            )
-            if len(stages[level]) == 5:
-                continue
-            stages[level].append(
-                dict(
-                    title=title,
-                    url=row["url"],
-                    stage=["Introductory", "Practice", "Advanced"][level],
-                    status=row["status"],
-                )
-            )
-    return [item for stage in stages for item in stage]
+    policy = [rule for rule in catalog.rules(db) if rule["preference"] == "exclude"]
+
+    def eligible(video, title, reason, meta, credits, tags, groups):
+        return not catalog.saved_exclusion(
+            policy,
+            video,
+            title,
+            reason,
+            json.loads(meta),
+            json.loads(credits),
+            json.loads(tags),
+            json.loads(groups),
+        )
+
+    db.create_function("path_stage", 2, path_stage, deterministic=True)
+    db.create_function("path_eligible", 7, eligible, deterministic=True)
+    # Rank eligible rows once. A rare or absent stage must not force repeated
+    # searches or full hydration of every matching item.
+    matches = db.execute(
+        """WITH candidates AS MATERIALIZED (
+            SELECT id, status='pending' AS pending, coalesce(rating='like',0) AS liked,
+                path_stage(coalesce(nullif(title,''),
+                    nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
+            FROM items WHERE kind='video' AND status!='dismissed' AND metadata_status!='unavailable'
+              AND coalesce(rating,'')!='dislike'
+              AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
+                OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
+              AND (:unrestricted OR path_eligible(youtube_id,title,reason,json_patch(metadata,corrections),
+                   json_array(channel_hint,channel_id_hint),
+                   (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
+                   (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
+                    WHERE item_id=items.id)))
+        ), ranked AS (
+            SELECT id,stage,row_number() OVER (
+                PARTITION BY stage ORDER BY pending DESC,liked DESC,id DESC
+            ) AS position FROM candidates
+        ) SELECT id,stage FROM ranked WHERE position<=5 ORDER BY stage,position""",
+        {"term": topic.casefold(), "unrestricted": not policy},
+    ).fetchall()
+    if not matches:
+        return []
+    ids = [key for key, _ in matches]
+    rows = {r["id"]: r for r in library.items(ids=ids, full=False)}
+    return [
+        dict(
+            title=rows[key]["title"] or rows[key]["metadata"].get("title") or rows[key]["url"],
+            url=rows[key]["url"],
+            stage=["Introductory", "Practice", "Advanced"][level],
+            status=rows[key]["status"],
+        )
+        for key, level in matches
+    ]
 
 
 def routes(app, library):
