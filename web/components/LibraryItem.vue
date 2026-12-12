@@ -1,22 +1,21 @@
 <script setup>
 import { useLibrary } from '../useLibrary'
+import { MessageSquare, Tag, Folder, X, Plus, Trash2 } from '@lucide/vue'
+import MediaCover from './MediaCover.vue'
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
-const { info, checked } = toRefs(ui)
+const { info } = toRefs(ui)
 defineProps({ item: { type: Object, required: true } })
 const editing = ref(false)
 const { show } = ui
-import { thumbnail as vThumbnail } from '../thumbnail'
-function details(item) {
+function byline(item) {
   const m = item.metadata
   return [
-    m.channel || m.author,
-    m.published,
-    m.duration_seconds != null ? Math.ceil(m.duration_seconds / 60) + ' min' : '',
-    m.language,
+    m.channel || m.author || (item.youtube_id ? 'YouTube' : 'Web page'),
     m.view_count != null ? m.view_count.toLocaleString() + ' views' : '',
+    m.published || 'Saved ' + item.created.slice(0, 10),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -39,35 +38,46 @@ function remove(item) {
 }
 </script>
 <template>
-  <article>
-    <input
-      type="checkbox"
-      :checked="checked.includes(item.id)"
-      @change="ui.toggle(item, $event.target.checked)"
-      :aria-label="'Select item ' + item.id"
-    />
-    <img
-      v-if="info.settings.automatic && item.youtube_id"
-      class="thumbnail"
-      alt=""
-      v-thumbnail="{ id: item.id, api: ui.api }"
-    />
-    <div v-else class="icon" :class="item.kind">{{ item.kind === 'video' ? '▶' : '▤' }}</div>
+  <article :class="{ selected: ui.checked.includes(item.id) }">
+    <MediaCover :item="item" />
     <div class="entry">
-      <small
-        >{{ item.source === 'agent' ? item.agent || 'Agent pick' : 'Your link' }} ·
-        {{ item.kind === 'video' ? 'YouTube' : 'Web page' }} · {{ item.created + ' UTC' }}</small
+      <a
+        class="title"
+        :href="item.url"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="item.title || item.metadata.title || item.url"
+        >{{ item.title || item.metadata.title || item.url }}</a
       >
-      <a :href="item.url" target="_blank" rel="noopener noreferrer"
-        >{{ item.title || item.metadata.title || item.url }} ↗</a
-      >
-      <p v-if="details(item)">{{ details(item) }}</p>
-      <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
-      <ItemMetadata :item="item" />
-      <p v-if="item.reason">Agent reason · {{ item.reason }}</p>
-      <p class="feedback" v-if="item.user_comment">
-        <small>Your comment</small>{{ item.user_comment }}
+      <p class="byline">{{ byline(item) }}</p>
+      <p v-if="item.source === 'agent'" class="reason">
+        {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>
+      <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
+      <RatingControls :item="item" />
+      <div class="item-tools">
+        <button
+          @click="show('comment', item)"
+          :aria-label="item.user_comment ? 'Edit comment' : 'Add comment'"
+        >
+          <MessageSquare />{{ item.user_comment ? 'Edit comment' : 'Comment' }}
+        </button>
+        <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
+        <button :aria-expanded="editing" @click="editing = !editing">
+          <Folder />Groups ({{ item.groups.length }})
+        </button>
+      </div>
+      <div v-if="editing" class="actions memberships">
+        <label v-for="g in info.groups" :key="g.id">
+          <input
+            type="checkbox"
+            :checked="item.groups.includes(g.id)"
+            @change="membership(item, g, $event)"
+          />{{ g.name }}
+        </label>
+        <button @click="show('topic')"><Plus />New group</button>
+      </div>
+      <p class="feedback" v-if="item.user_comment">{{ item.user_comment }}</p>
       <div class="tags" v-if="item.tags.length">
         <button
           v-for="tag in item.tags"
@@ -76,27 +86,14 @@ function remove(item) {
           :aria-label="'Remove tag ' + tag"
           title="Remove tag"
         >
-          {{ tag }} ×
+          {{ tag }}<X />
         </button>
       </div>
-      <div class="actions">
-        <RatingControls :item="item" />
-        <button @click="show('comment', item)">
-          {{ item.user_comment ? 'Edit comment' : 'Add comment' }}
+      <div class="item-footer">
+        <ItemMetadata :item="item" />
+        <button class="icon danger" title="Delete" aria-label="Delete" @click="remove(item)">
+          <Trash2 />
         </button>
-        <button @click="show('tags', item)">Add tags</button>
-        <button @click="editing = !editing">Groups ({{ item.groups.length }})</button>
-        <button class="danger" @click="remove(item)">Delete</button>
-      </div>
-      <div v-if="editing" class="actions">
-        <label v-for="g in info.groups" :key="g.id"
-          ><input
-            type="checkbox"
-            :checked="item.groups.includes(g.id)"
-            @change="membership(item, g, $event)"
-          />{{ g.name }}</label
-        >
-        <button @click="show('topic')">＋ New group</button>
       </div>
     </div>
   </article>

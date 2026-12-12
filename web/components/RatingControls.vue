@@ -1,7 +1,14 @@
 <script setup>
-import { useLibrary, options, ratings } from '../useLibrary'
+import { ThumbsUp, Meh, ThumbsDown, Clock, CircleCheck, CircleMinus } from '@lucide/vue'
+import { useLibrary, ratings } from '../useLibrary'
 const ui = useLibrary()
 defineProps({ item: { type: Object, required: true } })
+const icons = { like: ThumbsUp, neutral: Meh, dislike: ThumbsDown }
+const statuses = [
+  { value: 'pending', label: 'Pending', icon: Clock },
+  { value: 'watched', label: 'Watched', icon: CircleCheck },
+  { value: 'dismissed', label: 'Dismissed', icon: CircleMinus },
+]
 function rate(item, id) {
   ui.run(() =>
     ui.api('/items/' + item.id, 'PATCH', {
@@ -10,9 +17,8 @@ function rate(item, id) {
     }),
   )
 }
-function setStatus(item, event) {
-  const value = event.target.value
-  event.target.value = item.status
+function setStatus(item, value) {
+  if (value === item.status) return
   return ui.change('/bulk', 'POST', {
     ids: [item.id],
     versions: { [item.id]: item.edit_version },
@@ -22,16 +28,31 @@ function setStatus(item, event) {
 }
 </script>
 <template>
-  <button
-    v-for="r in ratings"
-    :key="r.id"
-    :class="r.id"
-    :aria-pressed="item.rating === r.id"
-    @click="rate(item, r.id)"
-  >
-    {{ r.label }}
-  </button>
-  <select :value="item.status" @change="setStatus(item, $event)" :aria-label="'Status ' + item.id">
-    <option v-for="s in options.status" :key="s">{{ s }}</option>
-  </select>
+  <div class="rating-strip">
+    <div class="ratings" role="group" aria-label="Rating">
+      <button
+        v-for="r in ratings"
+        :key="r.id"
+        :class="r.id"
+        :title="r.label"
+        :aria-label="r.label"
+        :aria-pressed="item.rating === r.id"
+        @click="rate(item, r.id)"
+      >
+        <component :is="icons[r.id]" />
+      </button>
+    </div>
+    <div class="statuses" role="group" aria-label="Status">
+      <button
+        v-for="s in statuses"
+        :key="s.value"
+        :title="s.label"
+        :aria-label="s.label"
+        :aria-pressed="item.status === s.value"
+        @click="setStatus(item, s.value)"
+      >
+        <component :is="s.icon" /><span v-if="item.status === s.value">{{ s.label }}</span>
+      </button>
+    </div>
+  </div>
 </template>

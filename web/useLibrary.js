@@ -10,6 +10,11 @@ export const ratings = [
   { id: 'neutral', name: 'Neutral', label: 'Neutral' },
   { id: 'dislike', name: 'Disliked', label: 'Dislike' },
 ]
+export const libraryTabs = [
+  { id: 'all', name: 'All links' },
+  { id: 'pending', name: 'Unrated' },
+  ...ratings,
+]
 export const options = {
   kind: ['video', 'page'],
   status: ['pending', 'watched', 'dismissed'],
@@ -40,6 +45,7 @@ function initialState() {
     info: { items: [], groups: [], total: 0 },
     settings: {},
     panel: '',
+    view: 'grid',
     checked: [],
     versions: {},
     filters: {},

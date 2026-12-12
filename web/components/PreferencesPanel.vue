@@ -1,4 +1,5 @@
 <script setup>
+import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary } from '../useLibrary'
 import { reactive, toRefs } from 'vue'
 const ui = useLibrary()
@@ -19,17 +20,23 @@ function saveRule() {
     guide future picks.
   </p>
   <form class="actions" @submit.prevent="saveRule">
-    <select v-model="rule.kind" aria-label="Rule type" @change="rule.preference = 'exclude'">
-      <option>video</option>
-      <option>channel</option>
-      <option>topic</option>
-    </select>
-    <input required placeholder="Channel, topic or video" v-model.trim="rule.value" />
-    <select v-model="rule.preference" aria-label="Preference">
-      <option>exclude</option>
-      <option v-if="rule.kind === 'channel'">prefer</option>
-      <option v-if="rule.kind === 'channel'">avoid</option>
-    </select>
+    <ChoiceButtons
+      label="Rule type"
+      v-model="rule.kind"
+      :options="['video', 'channel', 'topic']"
+      @update:model-value="rule.preference = 'exclude'"
+    />
+    <input
+      aria-label="Channel, topic or video"
+      required
+      placeholder="Channel, topic or video"
+      v-model.trim="rule.value"
+    />
+    <ChoiceButtons
+      label="Preference"
+      v-model="rule.preference"
+      :options="rule.kind === 'channel' ? ['exclude', 'prefer', 'avoid'] : ['exclude']"
+    />
     <button class="primary">Save rule</button>
   </form>
   <div class="actions" v-for="r in info.rules" :key="r.id">

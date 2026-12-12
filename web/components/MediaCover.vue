@@ -1,0 +1,53 @@
+<script setup>
+import { FileText, Play } from '@lucide/vue'
+import { useLibrary } from '../useLibrary'
+import { thumbnail as vThumbnail } from '../thumbnail'
+const ui = useLibrary()
+defineProps({ item: { type: Object, required: true } })
+function duration(seconds) {
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = Math.floor(seconds % 60)
+  return [...(h ? [h, String(m).padStart(2, '0')] : [m]), String(s).padStart(2, '0')].join(':')
+}
+function domain(url) {
+  return new URL(url).hostname.replace(/^www\./, '')
+}
+</script>
+<template>
+  <div class="cover" :style="{ '--hue': [214, 163, 259, 16, 193, 327][item.id % 6] }">
+    <a
+      class="preview"
+      :href="item.url"
+      target="_blank"
+      rel="noopener noreferrer"
+      tabindex="-1"
+      :aria-label="item.title || item.metadata.title || item.url"
+    >
+      <div class="art">
+        <template v-if="item.youtube_id"><Play fill="currentColor" /></template>
+        <template v-else
+          ><FileText /><span>{{ domain(item.url) }}</span></template
+        >
+      </div>
+      <img
+        v-if="ui.info.settings.automatic && item.youtube_id"
+        class="thumbnail"
+        alt=""
+        v-thumbnail="{ id: item.id, api: ui.api }"
+      />
+      <span class="stamp" v-if="!item.youtube_id">Article</span>
+      <span class="stamp" v-else-if="item.metadata.duration_seconds != null">{{
+        duration(item.metadata.duration_seconds)
+      }}</span>
+    </a>
+    <label class="choose">
+      <input
+        type="checkbox"
+        :checked="ui.checked.includes(item.id)"
+        @change="ui.toggle(item, $event.target.checked)"
+        :aria-label="'Select item ' + item.id"
+      />
+    </label>
+  </div>
+</template>

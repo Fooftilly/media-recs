@@ -48,6 +48,18 @@ links again after signing in. Keep this key private.
 
 ## Manage the library
 
+- The library opens in a thumbnail grid. Choose **List view** for compact
+  rows. Click a cover or title to open the source in a new tab. When
+  automatic requests are off, video cards show local artwork. Articles
+  show their website name without fetching an image.
+- Use the buttons under a title to set a rating or choose **Pending**,
+  **Watched** or **Dismissed**. The selected status includes its name.
+  Use **Comment**, **Tags** or **Groups** to organize the link. Expand
+  **Metadata** for corrections and transcripts.
+- Use the navigation button beside the logo to show or hide rating filters,
+  topics and management tools. On small screens navigation starts closed.
+  Choose a sort button above the results and a page size below them.
+
 - **Filters** combines rating, topic, tag, source, content type, channel,
   metadata state, added dates and review status. Sort by date added,
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.

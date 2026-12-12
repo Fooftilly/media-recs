@@ -16,6 +16,14 @@ function refreshMetadata(item) {
 <template>
   <details>
     <summary>Metadata · {{ item.metadata_status }}</summary>
+    <p>
+      {{ item.source === 'agent' ? item.agent || 'Agent pick' : 'Your link' }} ·
+      {{ item.created }} UTC
+    </p>
+    <p v-if="item.metadata.language">Language · {{ item.metadata.language }}</p>
+    <p v-if="item.metadata.duration_seconds != null">
+      Duration · {{ item.metadata.duration_seconds }} seconds
+    </p>
     <p v-if="item.refreshed_at">
       Last successful update · {{ new Date(item.refreshed_at * 1000).toLocaleString() }}
     </p>
@@ -28,8 +36,10 @@ function refreshMetadata(item) {
     <p v-if="item.metadata.description">{{ item.metadata.description }}</p>
     <p v-if="item.metadata.categories?.length">{{ item.metadata.categories.join(' · ') }}</p>
     <p v-if="item.metadata.tags?.length">{{ item.metadata.tags.join(', ') }}</p>
-    <button @click="refreshMetadata(item)">Refresh metadata</button>
-    <button @click="show('edit', item)">Edit title and metadata</button>
-    <button v-if="item.youtube_id" @click="readTranscript(item)">Transcript</button>
+    <div class="actions">
+      <button @click="refreshMetadata(item)">Refresh metadata</button>
+      <button @click="show('edit', item)">Edit title and metadata</button>
+      <button v-if="item.youtube_id" @click="readTranscript(item)">Transcript</button>
+    </div>
   </details>
 </template>
