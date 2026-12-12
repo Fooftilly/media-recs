@@ -50,7 +50,7 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(self.owner.get("/library", headers={"Origin": "https://example.org"}).status_code, 403)
         self.assertEqual({tool["name"] for tool in self.rpc("tools/list")["tools"]},
                          {"lookup", "sample_preferences", "create_group", "list_groups",
-                          "recommend_videos", "add_to_group"})
+                          "recommend_videos", "add_to_group", "add_tags"})
 
     def test_pending_and_duplicate(self):
         self.call("recommend_videos", videos=[PICK])
@@ -232,3 +232,75 @@ class LibraryTest(unittest.TestCase):
         row, = self.call("sample_preferences")["result"]
         self.assertEqual(row["rating"], "like")
         self.assertEqual(row["metadata"]["title"], "From worker")
+
+    def test_video_comment_is_independent_owner_feedback(self):
+        self.call("recommend_videos", videos=[PICK])
+        path = "/items/1/comment"
+        note = "Keep the topic, but prefer hands-on demos."
+        body = {"user_comment": note}
+        self.assertEqual(self.owner.put(path, json=body, headers={
+            "Authorization": "Bearer agent"}).status_code, 401)
+        rejected = self.rpc("tools/call", name="recommend_videos",
+                            arguments={"videos": [dict(PICK, **body)]})
+        self.assertTrue(rejected["isError"])
+        self.owner.put(path, json=body).raise_for_status()
+        row, = self.call("sample_preferences")["result"]
+        self.assertIsNone(row["rating"])
+        self.assertEqual(row["user_comment"], note)
+        self.assertEqual(row["reason"], PICK["reason"])
+        self.owner.patch("/items/1", json={"rating": "dislike"}).raise_for_status()
+        self.call("recommend_videos", videos=[PICK])
+        with patch("metadata.fetch", return_value={"title": "Updated"}):
+            metadata.process_one(self.db)
+        self.assertEqual(self.call("lookup", url=WATCH)["result"][0]["user_comment"], note)
+        self.owner.put(path, json={"user_comment": "  Too much theory.  "}).raise_for_status()
+        row, = Library(self.db.path).items()
+        self.assertEqual((row["rating"], row["user_comment"]), ("dislike", "Too much theory."))
+        self.owner.put(path, json={"user_comment": " "}).raise_for_status()
+        self.assertEqual(self.db.items()[0]["user_comment"], "")
+        self.owner.patch("/items/1", json={"rating": None}).raise_for_status()
+        self.assertEqual(self.call("sample_preferences")["result"], [])
+
+    def test_comment_migration_and_scope(self):
+        self.owner.post("/items", json={"urls": [PAGE, VIDEO], "rating": "neutral"}).raise_for_status()
+        with self.db.connect() as db:
+            db.execute("ALTER TABLE items DROP COLUMN user_comment")
+        migrated = Library(self.db.path)
+        self.assertEqual([item["user_comment"] for item in migrated.items()], ["", ""])
+        self.assertEqual(self.owner.put("/items/1/comment", json={"user_comment": "Page"}).status_code, 400)
+        self.assertEqual(self.owner.put("/items/2/comment", json={
+            "user_comment": "x" * 2001}).status_code, 422)
+        self.assertEqual(self.owner.put("/items/2/comment", json={}).status_code, 422)
+
+    def test_shared_tags_and_owner_removal(self):
+        self.call("recommend_videos", videos=[PICK])
+        self.assertEqual(self.call("add_tags", item_id=1, tags=["Piano", "piano", "Jazz"]),
+                         {"added": ["Piano", "Jazz"]})
+        self.assertEqual(self.call("sample_preferences", tag="PIANO")["result"], [])
+        self.owner.put("/items/1/comment", json={"user_comment": "More live music"}).raise_for_status()
+        self.owner.post("/items/1/tags", json={"tags": ["PIANO", "Live   music"]}).raise_for_status()
+        self.owner.post("/items", json={"urls": [PAGE], "rating": "like", "tags": ["Theory"]}).raise_for_status()
+        self.call("add_tags", item_id=2, tags=["Jazz"])
+        row, = self.call("sample_preferences", tag="live music")["result"]
+        self.assertEqual(row["tags"], ["Jazz", "Live music", "Piano"])
+        self.assertEqual(len(self.call("sample_preferences", tag="Jazz")["result"]), 2)
+        self.assertEqual(self.call("lookup", url=PAGE)["result"][0]["tags"], ["Jazz", "Theory"])
+        self.assertEqual(self.owner.delete("/items/1/tags?tag=jazz", headers={
+            "Authorization": "Bearer agent"}).status_code, 401)
+        self.owner.delete("/items/1/tags?tag=Jazz").raise_for_status()
+        self.assertEqual(self.call("sample_preferences", tag="Jazz")["result"][0]["url"], PAGE)
+        with patch("metadata.fetch", return_value={"tags": ["Publisher"]}):
+            metadata.process_one(self.db)
+        video, = self.db.items(url=VIDEO)
+        self.assertEqual(video["tags"], ["Live music", "Piano"])
+        self.assertEqual(video["metadata"]["tags"], ["Publisher"])
+        self.owner.delete("/items/1").raise_for_status()
+        with self.db.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM item_tags WHERE item_id=1").fetchone()[0], 0)
+
+    def test_invalid_tags_rollback(self):
+        self.call("recommend_videos", videos=[PICK])
+        for tags in [[], ["ok", " "], ["ok", "x" * 61], ["a,b"], ["a"] * 26]:
+            result = self.rpc("tools/call", name="add_tags", arguments={"item_id": 1, "tags": tags})
+            self.assertTrue(result["isError"])
+        self.assertEqual(self.db.items()[0]["tags"], [])
