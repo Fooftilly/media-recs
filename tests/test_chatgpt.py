@@ -29,6 +29,7 @@ class ChatGPTSetupTests(unittest.TestCase):
         self.enterContext(contextlib.chdir(self.root))
         self.enterContext(patch.dict(os.environ, HOME=str(self.root)))
         self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(patch("tunnel_keys.SECRET_TOOL", self.root / "absent-secret-tool"))
         self.saved = self.root / ".config/yt-recs/tunnel-id"
         setup.MANAGED.parent.mkdir(parents=True)
 
@@ -97,7 +98,7 @@ class ChatGPTSetupTests(unittest.TestCase):
                 YT_RECS_DB="custom.sqlite",
                 YT_RECS_AGENT_KEY="owner-only",
             ),
-            patch("builtins.input", side_effect=["incorrect", ID, ""]),
+            patch("builtins.input", side_effect=["incorrect", ID]),
             patch("getpass.getpass", return_value=secret),
         ):
             setup.configure(3, runner, True)
@@ -151,7 +152,7 @@ class ChatGPTSetupTests(unittest.TestCase):
             patch("start.process") as process,
             self.assertRaises(subprocess.CalledProcessError),
         ):
-            start.chatgpt(3, False)
+            start.chatgpt(3, False, change=True)
         process.assert_not_called()
         self.assertEqual(self.saved.read_text(), ID)
 

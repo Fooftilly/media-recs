@@ -18,6 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
 
+import tunnel_keys
+
+TUNNEL_ID = re.compile(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}")
 REPO = "openai/tunnel-client"
 MANAGED = Path(".venv/bin/tunnel-client")
 SETTINGS = "https://platform.openai.com/settings/organization/tunnels"
@@ -112,9 +115,34 @@ def tunnel_id(previous):
     while True:
         default = f" [Enter to reuse {previous}]" if previous else ""
         value = input(f"Tunnel ID{default}: ").strip() or previous
-        if re.fullmatch(r"tunnel_(?:[a-z0-9]{4}_)?[a-z0-9]{32}", value):
+        if TUNNEL_ID.fullmatch(value):
             return value
         print("Copy the complete ID starting with tunnel_ from OpenAI.")
+
+
+def saved_tunnel():
+    path = Path.home() / ".config/yt-recs/tunnel-id"
+    value = path.read_text().strip() if path.is_file() else ""
+    return path, value if TUNNEL_ID.fullmatch(value) else ""
+
+
+def forget_key():
+    _, selected = saved_tunnel()
+    if not selected:
+        sys.exit("No tunnel selected. Use --configure-chatgpt first.")
+    if not confirm(f"Remove the saved runtime key for {selected} from the desktop keyring?"):
+        return
+    if not tunnel_keys.forget(selected):
+        sys.exit(
+            "No saved key found or the desktop keyring could not remove it. Check the keyring."
+        )
+    print("Removed the saved key. The tunnel ID is still selected.")
+
+
+def valid_key(key):
+    return bool(
+        key and key.startswith("sk-") and key.isascii() and key.isprintable() and " " not in key
+    )
 
 
 def runtime_key():
@@ -123,25 +151,34 @@ def runtime_key():
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            key = getpass.getpass("Runtime API key (hidden, never saved): ").strip()
+            key = getpass.getpass("Runtime API key (hidden): ").strip()
         except getpass.GetPassWarning:
             sys.exit("Cannot hide key input. Run setup in an interactive terminal.")
-    if not key.startswith("sk-") or not key.isascii() or not key.isprintable() or " " in key:
+    if not valid_key(key):
         sys.exit("Expected an OpenAI runtime key starting with sk- and no spaces.")
     return key
 
 
-def configure(lock, run, prepare):
+def configure(lock, run, prepare, change=False):
     print("\nChatGPT setup • Ctrl+C to cancel")
     try:
-        client = choose_client(prepare)
-        path = Path.home() / ".config/yt-recs/tunnel-id"
-        previous = path.read_text().strip() if path.is_file() else ""
-        selected = tunnel_id(previous)
+        client = choose_client(prepare and not change)
+        path, previous = saved_tunnel()
+        selected = tunnel_id(previous) if change or not previous else previous
+        saved_key = None if change else tunnel_keys.lookup(selected)
+        reuse = valid_key(saved_key)
+        if reuse:
+            print("Using the saved tunnel key. Use --configure-chatgpt to change it.")
+        elif not tunnel_keys.available():
+            print(
+                "Key storage unavailable. Install secret-tool (libsecret on Arch Linux) to save a key."
+            )
+        elif not change:
+            print("No usable key found. Check that your desktop keyring is unlocked.")
         # Do not load other tunnel profiles, extra MCP targets or endpoint overrides.
         allowed = ("HOME", "PATH", "LANG", "YT_RECS_DB", "_YT_RECS_SAVED_DB", *TRANSPORT)
         env = {k: os.environ[k] for k in allowed if k in os.environ}
-        env[KEY] = runtime_key()
+        env[KEY] = saved_key if reuse else runtime_key()
     except EOFError:
         sys.exit("Setup cancelled. Run ./start.py --chatgpt in a terminal.")
     except (ValueError, zipfile.BadZipFile, http.client.HTTPException) as error:
@@ -158,6 +195,20 @@ def configure(lock, run, prepare):
     if previous != selected:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         replace_file(path, (selected + "\n").encode(), 0o600)
+    if not reuse and tunnel_keys.available():
+        try:
+            store = confirm("Save or replace this tunnel's runtime key in your desktop keyring?")
+        except EOFError:
+            store = False
+        if store:
+            if tunnel_keys.save(selected, env[KEY]):
+                print("Runtime key saved in the desktop keyring.")
+            else:
+                print(
+                    "Could not confirm keyring storage. Check your desktop keyring before the next launch."
+                )
+        elif change:
+            print("Any existing keyring entry is unchanged.")
     print("Local configuration checked. A live ChatGPT tool call still needs testing.")
     if prepare:
         print("Run ./start.py --chatgpt to start both processes.")
@@ -262,7 +313,7 @@ def poll_health(url_file):
                     return PollHealth()
                 if details.get("http_status") in (401, 403, 404):
                     raise Rejected(
-                        "OpenAI rejected this tunnel. Check the ID, runtime key and permissions."
+                        "OpenAI rejected this tunnel. Check permissions or run ./start.py --configure-chatgpt."
                     )
                 return observation(status, details)
         except (OSError, http.client.HTTPException, ValueError):

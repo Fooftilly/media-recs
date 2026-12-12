@@ -10,7 +10,8 @@ ratings or delete entries.
 Use `./start.py --database /absolute/path/to/library.sqlite3 --chatgpt --remember`
 to save the active path and mode. Directory links are resolved at launch.
 Remembering a path saves the checked target. Override with `--local`, `--database` or
-`YT_RECS_DB`. The runtime key is never saved. Agents shows the current tunnel
+`YT_RECS_DB`. Saving a runtime key requires separate consent and a desktop
+keyring. Agents shows the current tunnel
 state, last successful poll, last error and most recent MCP operation. The
 launcher lets the tunnel client retry temporary failures and respects rate
 limits. If the tunnel stalls or exits, the launcher restarts it with backoff
@@ -48,15 +49,24 @@ On Linux, install Git, Python 3, uv, Node.js and npm. From your checkout, run:
 ./start.py
 ```
 
+With no arguments, choose a number from the launcher menu. Press **Enter**
+for your remembered startup mode (local by default), **H** for all options
+or **Q** to quit. Choose **2** to start with ChatGPT. Passing command-line
+options skips the menu. Use `./start.py --local` for unattended local startup.
+
 The launcher checks `origin/main` and runs your local checkout. It creates
 `.venv` with Python 3.12 if needed, installs and checks the pinned Python
 packages, and builds the web interface on first use. Later launches skip
 npm if the sources, lockfile, build configuration and built assets match.
 It runs `manage.py doctor` before starting the owner server. Stop it with
-Ctrl+C. By default, the launcher starts only the owner UI.
+Ctrl+C.
 
 | Command | Behaviour |
 | --- | --- |
+| `./start.py --local` | Start the owner UI without the tunnel. |
+| `./start.py --chatgpt --remember` | Start with ChatGPT and make this mode and database the menu default. |
+| `./start.py --configure-chatgpt` | Change the tunnel ID or enter a replacement runtime key, run local checks and exit. |
+| `./start.py --forget-chatgpt-key` | Confirm removal of the selected tunnel's saved key. Keep the tunnel ID. |
 | `./start.py --update` | Fast-forward a clean `main` from `origin/main` and start. Stop other processes using this checkout first. |
 | `./start.py --prepare` | Run setup and diagnostics, then exit. Combine with `--update` to install updates without starting. |
 | `./start.py --chatgpt` | [Guide ChatGPT setup](#chatgpt-web), then run the UI and private tunnel together. |
@@ -310,9 +320,14 @@ Run this in an interactive terminal on the PC that has your library.
    client per tunnel. Never share this tunnel with other users.
 3. Enter an [OpenAI runtime key](https://platform.openai.com/settings/organization/api-keys)
    with Tunnels Read and Use at the hidden prompt. Keep keys out of chat.
-   The launcher saves only the ID in `~/.config/yt-recs/tunnel-id` after
-   local checks. On later runs press Enter to reuse it or paste a replacement.
-   Enter the runtime key each time. Neither the owner key nor an agent key is needed.
+   After local checks, the launcher remembers the ID in
+   `~/.config/yt-recs/tunnel-id`. If you have `/usr/bin/secret-tool` (Arch Linux
+   package `libsecret`) and an unlocked Secret Service keyring, answer **y**
+   to save the runtime key there. On subsequent launches the launcher reuses
+   the ID and looks up the key for that tunnel. Your desktop may ask to unlock
+   the keyring. If lookup fails, enter the key at the hidden prompt.
+   The launcher never writes the key to a settings file or database.
+   Neither the owner key nor an agent key is needed.
 4. Wait for the first successful OpenAI poll. In [ChatGPT Plugins](https://chatgpt.com/plugins),
    select **+ → Add custom MCP server**. Name it **yt-recs**, select **Tunnel**,
    choose your tunnel and select **No authentication** for the stdio server.
@@ -322,6 +337,13 @@ Run this in an interactive terminal on the PC that has your library.
    changing anything. Check **Agents → Latest operations** for a successful
    `stdio` call. To verify a preference, save a unique comment in the UI
    and ask ChatGPT to sample that item's tag and report the comment.
+
+Use menu **8** to change the tunnel or key. Press Enter at the ID prompt
+to keep the current tunnel. A new key replaces the previous entry only
+if you agree to store it. The local check does not verify OpenAI access.
+Menu **9** removes the selected tunnel's saved key from the keyring.
+Switching tunnels leaves other entries intact. Removing a local key does
+not revoke it at OpenAI or stop a running tunnel.
 
 The tunnel starts `agents.py` directly. Anyone with access can read the
 library and add entries, groups and tags. The owner UI stays local.

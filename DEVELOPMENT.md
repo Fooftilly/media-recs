@@ -23,6 +23,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | Module | Responsibility |
 | --- | --- |
 | start.py | Linux owner launcher, optional Git fast-forward, environment setup, UI build checks and diagnostics |
+| tunnel_keys.py | Optional per-tunnel Linux Secret Service storage through the system secret-tool |
 | chatgpt_setup.py | Optional tunnel-client installation, guided prompts, stdio configuration and polling checks |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
@@ -68,6 +69,8 @@ Resolve the last explicit `--database` argument before changing directories.
 Use the trusted directory walk shared with database setup. Pin its target in
 the launcher environment, remembered preferences and re-exec arguments,
 including repeated options. Do not resolve the original alias again.
+Translate a no-argument menu selection into the same flags as a CLI launch.
+Skip the menu when continuing a self-update, even if only --update was passed.
 Launcher tests use local Git repositories and need no GitHub access.
 
 `--chatgpt` keeps the launcher alive to supervise two process groups. Owner exit stops the tunnel.
@@ -92,7 +95,14 @@ or already existing path and for every path after diagnostics. These paths must 
 including on launcher restart and tunnel retry. Never recreate their directories
 or files during initialization. Pass the runtime key and
 proxy and CA settings to the tunnel client's doctor and run commands.
-Strip them before executing the stdio agent. Keep profile, endpoint
+Strip them before executing the stdio agent.
+Reuse a valid saved tunnel ID. Key storage requires a separate confirmation
+after the local check. Scope keyring entries to the tunnel ID and keep the
+application identifier stable across display name changes. Pass the key
+to the system helper via standard input. Never log helper output or place
+keys in arguments, files, preferences or backups. Use a hidden prompt when
+the keyring is unavailable. Tests must isolate the user's actual keyring.
+Keep profile, endpoint
 and MCP target overrides out of the tunnel environment.
 Keep config and downloads outside tracked files. Never connect a tunnel
 to the owner port. The tunnel's local readiness probe alone does not prove
