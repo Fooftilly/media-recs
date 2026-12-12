@@ -1,6 +1,7 @@
 """Catalog schema, full-text projection and explicit recommendation policy."""
 
 import re
+import unicodedata
 from datetime import date
 from typing import Literal
 
@@ -106,9 +107,13 @@ def rules(db):
     return [dict(row) for row in db.execute("SELECT * FROM rules ORDER BY id")]
 
 
+def normalize_phrase(value):
+    return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
 def excluded(policy, video, channels, topics, require_channel=False):
     names = {v.strip().casefold() for v in channels if v}
-    texts = [str(v).casefold() for v in topics if v]
+    texts = [normalize_phrase(str(v)).casefold() for v in topics if v]
     for rule in policy:
         if rule["preference"] != "exclude":
             continue
@@ -121,7 +126,8 @@ def excluded(policy, video, channels, topics, require_channel=False):
             if value.casefold() in names:
                 return "Excluded channel"
         if kind == "topic" and any(
-            re.search(r"(?<!\w)" + re.escape(value.casefold()) + r"(?!\w)", text) for text in texts
+            re.search(r"(?<!\w)" + re.escape(normalize_phrase(value).casefold()) + r"(?!\w)", text)
+            for text in texts
         ):
             return "Excluded topic"
     return None
