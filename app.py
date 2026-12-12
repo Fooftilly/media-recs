@@ -17,7 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from agents import build_mcp
 from metadata import worker
-from library import Group, Library
+from library import Group, Library, tag_name
 
 OWNER_PORT = 8793
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +30,15 @@ class ImportLinks(BaseModel):
     rating: Rating
     group_id: int | None = None
     title: str = Field(default="", max_length=250)
+    tags: list[str] = Field(default_factory=list, max_length=25)
+
+
+class VideoComment(BaseModel):
+    user_comment: str = Field(max_length=2000)
+
+
+class Tags(BaseModel):
+    tags: list[str] = Field(min_length=1, max_length=25)
 
 
 class Feedback(BaseModel):
@@ -97,12 +106,26 @@ def owner_app(db, key):
     def add(body: ImportLinks):
         title = body.title.strip() if len(body.urls) == 1 else ""
         return db.insert([(url, title, "") for url in body.urls], source="owner",
-                         rating=body.rating, group_id=body.group_id)
+                         rating=body.rating, group_id=body.group_id, tags=body.tags)
 
     @app.post("/items/{item_id}/refresh", status_code=202)
     def refresh_metadata(item_id: int):
         db.owner_change("UPDATE items SET metadata_status='queued', next_refresh=-1 WHERE id=?",
                         (item_id,))
+
+    @app.put("/items/{item_id}/comment")
+    def set_comment(item_id: int, body: VideoComment):
+        db.owner_change("UPDATE items SET user_comment=? WHERE id=? AND kind='video'",
+                        (body.user_comment.strip(), item_id))
+
+    @app.post("/items/{item_id}/tags")
+    def add_tags(item_id: int, body: Tags):
+        return db.add_tags(item_id, body.tags, source="owner")
+
+    @app.delete("/items/{item_id}/tags")
+    def remove_tag(item_id: int, tag: str):
+        db.owner_change("DELETE FROM item_tags WHERE item_id=? AND tag_key=?",
+                        (item_id, tag_name(tag).casefold()))
 
     @app.patch("/items/{item_id}")
     def rate(item_id: int, body: Feedback):
