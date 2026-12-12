@@ -62,7 +62,8 @@ def channels(db, query="", offset=0, limit=30, *, exact=False):
         match = f"max(channel_key({NAME})=channel_key(?)) OR {KEY}='id:'||?"
         args = (query.strip(), query.strip())
     else:
-        match = f"instr(fold(coalesce(min({NAME}),'')),?) OR instr(fold({KEY}),?)"
+        # Match any recorded name in the group without filtering links out of its totals.
+        match = f"max(instr(fold({NAME}),?)) OR instr(fold({KEY}),?)"
         args = (query.casefold(), query.casefold())
     return rows(
         db,

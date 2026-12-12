@@ -148,6 +148,33 @@ class OrganizerTests(LibraryCase):
         self.owner.delete("/items/1").raise_for_status()
         check_channel([2], {"like": 1})
 
+    def test_channel_search_matches_all_names_without_splitting_counts(self):
+        channel_id = "UC" + "A" * 22
+        for item_id, name in enumerate(("Alpha Lab", "Zeta Lab"), 1):
+            self.owner.put(
+                f"/items/{item_id}/details",
+                json={
+                    "title": "Example",
+                    "corrections": {"channel": name, "channel_id": channel_id},
+                },
+            ).raise_for_status()
+
+        def search(query):
+            return self.owner.get("/organize", params={"kind": "channels", "q": query}).json()
+
+        [row] = search("")
+        self.assertEqual(row["creator"], "id:" + channel_id)
+        self.assertEqual(
+            (row["links"], row["rated"], row["liked"], row["recommended"]), (2, 1, 1, 1)
+        )
+        for query in ("alp", "ZETA", channel_id):
+            with self.subTest(query=query):
+                self.assertEqual(search(query), [row])
+        self.assertEqual(search("unrelated"), [])
+        profile = self.call("get_channel_profile", creator="Zeta Lab")
+        self.assertEqual(profile["creator"], row["creator"])
+        self.assertEqual([item["id"] for item in profile["history"]], [2, 1])
+
     def test_exact_profile_is_not_lost_in_substring_results(self):
         with self.db.connect() as db:
             db.executemany(
