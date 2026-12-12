@@ -595,3 +595,31 @@ test('switching away and back invalidates a pending confirmation even for the sa
   await pause(page, 35)
   expect(await sent(page)).toEqual([])
 })
+
+for (const change of ['library', 'pairing', 'video']) {
+  test(
+    'restart cancels if confirmation outlives the current ' + change,
+    async ({ page, request }) => {
+      await fixture(page, request, 'watch?v=' + first, {}, () => ({
+        item_id: 1,
+        revision: 3,
+        seconds: 90,
+      }))
+      await page.evaluate(
+        ({ change, replacement, second }) => {
+          document.querySelector('video').currentTime = 90
+          window.confirm = () => {
+            if (change === 'library') window.store.browserKey = replacement
+            if (change === 'pairing') window.store.pairingId = 'reconnected'
+            if (change === 'video') history.pushState({}, '', '/watch?v=' + second)
+            return true
+          }
+        },
+        { change, replacement, second },
+      )
+      await menu(page, 'Restart playback')
+      expect(await sent(page)).toEqual(['resume'])
+      expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(90)
+    },
+  )
+}

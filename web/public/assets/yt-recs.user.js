@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         yt-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/yt-recs
-// @version      2.1.5
+// @version      2.1.6
 // @description  Save, rate and organize YouTube videos in your local yt-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -253,7 +253,8 @@
   async function menu(name) {
     syncPairing()
     const id = currentVideoId(),
-      key = keyNow()
+      key = keyNow(),
+      pairing = pairingId()
     if (!id || !portOf(key)) return alert('Open a video and connect yt-recs first.')
     const state = current
     if (!state || state.id !== id) return
@@ -277,27 +278,33 @@
       if (!group) return
       values = { group }
     }
-    if (currentVideoId() !== id || key !== keyNow()) return
     const manual = name === 'resume' || name === 'restart'
     const session = state.playback
-    const active = () => (manual ? current?.playback === session : current === state)
+    const active = () =>
+      pairing === pairingId() &&
+      key === keyNow() &&
+      id === currentVideoId() &&
+      (manual ? current?.playback === session : current === state)
     if (manual) {
       if (session.manual) return
       session.manual = true
     }
     try {
       if (manual && session.updating) await session.updating
-      if (!active() || keyNow() !== key || currentVideoId() !== id) return
+      if (!active()) return
       if (name === 'restart') {
         // A new, deliberate restart may supersede another tab. Bind the
         // confirmation to the revision observed before the user agrees.
         const { item_id, revision } = await action(key, id, 'resume')
-        if (!active() || keyNow() !== key || !player(id)) return
+        if (!active() || !player(id)) return
         if (!confirm('Clear the saved position and play from the start?')) return
+        // Allow cross-tab changes to arrive after the blocking dialog closes.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        if (!active() || !player(id)) return
         values = { seconds: 0, item_id, revision }
       }
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
-      if (id !== currentVideoId() || key !== keyNow() || !active()) return
+      if (!active()) return
       if (name === 'save_rate') {
         if (result?.ok !== true) throw 502
         hideRated(state, key)
