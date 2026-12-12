@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.4
+// @version      2.2.6
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -104,7 +104,11 @@
   }
 
   const keyNow = () => GM_getValue('browserKey', '')
-  const enabled = (name) => GM_getValue(name, false) === true
+  // Keep opt-ins and queue identity in one record per pairing. Even a delayed
+  // write to a previous record cannot enable a feature for its replacement.
+  const pairingId = () => GM_getValue('pairingId', 'initial')
+  const optIns = (id = pairingId()) => GM_getValue('optIns:' + id, {})
+  const enabled = (name) => optIns()[name] === true
   const action = (key, id, name, values = {}) =>
     send(key, 'action', { video_id: id, action: name, ...values })
   const options = {
@@ -113,20 +117,44 @@
     watched: 'Mark completed videos watched',
     offline: 'Queue offline saves locally',
   }
-  function queued() {
-    if (!enabled('offline')) return []
-    const prefix = 'pending:' + GM_getValue('queueId', '') + ':'
+  function queued(queueId = optIns().queueId) {
+    if (!queueId) return []
+    const prefix = 'pending:' + queueId + ':'
     return GM_listValues().filter((k) => k.startsWith(prefix))
   }
-  function discard() {
-    for (const k of queued()) GM_deleteValue(k)
+  function consentState() {
+    const id = pairingId()
+    return { key: keyNow(), id, settings: optIns(id) }
+  }
+  function stillCurrent(before) {
+    const now = consentState()
+    if (
+      before.key === now.key &&
+      before.id === now.id &&
+      before.settings.revision === now.settings.revision &&
+      before.settings.queueId === now.settings.queueId
+    )
+      return true
+    alert(
+      'The library or its settings changed in another tab. Review the current settings and try again.',
+    )
+    return false
+  }
+  function discard(queueId) {
+    if (queueId) for (const k of queued(queueId)) GM_deleteValue(k)
   }
   function pair(key) {
-    if (key !== keyNow()) {
-      if (queued().length && !confirm('Discard queued saves before changing libraries?'))
+    const before = consentState()
+    if (key !== before.key) {
+      if (
+        queued(before.settings.queueId).length &&
+        !confirm('Discard queued saves before changing libraries?')
+      )
         return false
-      discard()
-      for (const name of Object.keys(options)) GM_setValue(name, false)
+      if (!stillCurrent(before)) return false
+      GM_setValue('pairingId', crypto.randomUUID())
+      discard(before.settings.queueId)
+      if (before.settings.revision) GM_deleteValue('optIns:' + before.id)
       rated.clear()
       GM_setValue('browserKey', key)
       activeKey = key
@@ -137,7 +165,7 @@
     return true
   }
   function pending(id) {
-    return 'pending:' + GM_getValue('queueId', '') + ':' + id
+    return 'pending:' + (optIns().queueId || '') + ':' + id
   }
   async function save(key, id, title = titleFor(id)) {
     const data = { video_id: id, title }
@@ -225,7 +253,8 @@
   async function menu(name) {
     syncPairing()
     const id = currentVideoId(),
-      key = keyNow()
+      key = keyNow(),
+      pairing = pairingId()
     if (!id || !portOf(key)) return alert('Open a video and connect media-recs first.')
     const state = current
     if (!state || state.id !== id) return
@@ -249,27 +278,33 @@
       if (!group) return
       values = { group }
     }
-    if (currentVideoId() !== id || key !== keyNow()) return
     const manual = name === 'resume' || name === 'restart'
     const session = state.playback
-    const active = () => (manual ? current?.playback === session : current === state)
+    const active = () =>
+      pairing === pairingId() &&
+      key === keyNow() &&
+      id === currentVideoId() &&
+      (manual ? current?.playback === session : current === state)
     if (manual) {
       if (session.manual) return
       session.manual = true
     }
     try {
       if (manual && session.updating) await session.updating
-      if (!active() || keyNow() !== key || currentVideoId() !== id) return
+      if (!active()) return
       if (name === 'restart') {
         // A new, deliberate restart may supersede another tab. Bind the
         // confirmation to the revision observed before the user agrees.
         const { item_id, revision } = await action(key, id, 'resume')
-        if (!active() || keyNow() !== key || !player(id)) return
+        if (!active() || !player(id)) return
         if (!confirm('Clear the saved position and play from the start?')) return
+        // Allow cross-tab changes to arrive after the blocking dialog closes.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        if (!active() || !player(id)) return
         values = { seconds: 0, item_id, revision }
       }
       const result = await action(key, id, name === 'restart' ? 'progress' : name, values)
-      if (id !== currentVideoId() || key !== keyNow() || !active()) return
+      if (!active()) return
       if (name === 'save_rate') {
         if (result?.ok !== true) throw 502
         hideRated(state, key)
@@ -885,10 +920,11 @@
   for (const [name, caption] of Object.entries(options)) {
     GM_registerMenuCommand('media-recs · ' + caption, () => toggleOption(name))
   }
-  function toggleOption(name) {
+  async function toggleOption(name) {
     const caption = name === 'status' ? 'check saved status and hide rated videos' : options[name]
-    if (!portOf(keyNow())) return alert('Connect media-recs first.')
-    const on = enabled(name)
+    const before = consentState()
+    if (!portOf(before.key)) return alert('Connect media-recs first.')
+    const on = before.settings[name] === true
     if (
       !confirm(
         (on ? 'Disable ' : 'Enable ') +
@@ -900,11 +936,13 @@
       )
     )
       return
-    if (name === 'offline') {
-      if (on) discard()
-      else GM_setValue('queueId', crypto.randomUUID())
-    }
-    GM_setValue(name, !on)
+    // Let storage changes from other tabs reach this tab after the modal dialog.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    if (!stillCurrent(before)) return
+    const settings = { ...before.settings, revision: crypto.randomUUID(), [name]: !on }
+    if (name === 'offline') settings.queueId = on ? '' : crypto.randomUUID()
+    GM_setValue('optIns:' + before.id, settings)
+    if (name === 'offline' && on) discard(before.settings.queueId)
     current?.host.remove()
     render()
   }

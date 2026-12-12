@@ -24,12 +24,14 @@ async function fixture(page, request, route, storage = {}, respond = () => ({ ok
         if (this.id === 'yt-recs-companion') window.panelRoot = root
         return root
       }
-      window.store = values
+      const { browserKey, ...settings } = values
+      window.store = { browserKey, 'optIns:initial': settings }
       window.commands = {}
       window.sent = []
       window.GM_getValue = (k, f) => window.store[k] ?? f
       window.GM_setValue = (k, v) => (window.store[k] = v)
       window.GM_registerMenuCommand = (n, fn) => (window.commands[n] = fn)
+      window.realConfirm = window.confirm
       window.confirm = () => true
       window.alert = (t) => (window.notice = t)
       window.GM_xmlhttpRequest = async ({ headers, data, url, onload, onerror }) => {
@@ -359,7 +361,7 @@ for (const change of ['unpair', 'opt out']) {
     await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
     await page.evaluate((change) => {
       if (change === 'unpair') window.store.browserKey = ''
-      else window.store.watched = false
+      else window.store['optIns:initial'].watched = false
     }, change)
     release()
     await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
@@ -510,6 +512,115 @@ for (const delayed of [false, true]) {
         'Bearer ' + replacement,
       ])
       expect(await sent(page)).toEqual(['save', 'save'])
+    },
+  )
+}
+
+for (const option of ['Track playback position', 'Queue offline saves locally']) {
+  test(
+    'a stale confirmation cannot change another library · ' + option,
+    async ({ page, request, context }) => {
+      const other = await context.newPage()
+      for (const tab of [page, other]) {
+        await fixture(tab, request, 'watch?v=' + first)
+        // Shared userscript storage, with synchronous reads and writes in each tab.
+        await tab.evaluate(() => {
+          window.GM_getValue = (k, fallback) =>
+            JSON.parse(localStorage.getItem(k)) ?? window.store[k] ?? fallback
+          window.GM_setValue = (k, v) => localStorage.setItem(k, JSON.stringify(v))
+          window.GM_listValues = () => Object.keys(localStorage)
+          window.currentSettings = () =>
+            window.GM_getValue('optIns:' + window.GM_getValue('pairingId', 'initial'), {})
+          window.GM_deleteValue = (k) => localStorage.removeItem(k)
+        })
+      }
+      const offline = option === 'Queue offline saves locally'
+      if (offline) await menu(page, option)
+      await page.evaluate(() => {
+        window.confirm = window.realConfirm
+      })
+      const dialog = page.waitForEvent('dialog')
+      const pending = menu(page, option)
+      const confirmation = await dialog
+      try {
+        await other.evaluate((key) => {
+          window.prompt = () => key
+          window.commands['Connect media-recs']()
+        }, replacement)
+        if (offline) {
+          await menu(other, option)
+          await other.evaluate(() => {
+            const id = window.currentSettings().queueId
+            window.queueSlot = 'pending:' + id + ':ytPanel0001'
+            window.GM_setValue(window.queueSlot, { video_id: 'ytPanel0001', title: 'Queued' })
+          })
+        }
+      } finally {
+        await confirmation.accept()
+        await pending
+      }
+      if (offline) {
+        expect(
+          await other.evaluate(() => window.GM_getValue(window.queueSlot, null)),
+        ).toMatchObject({ title: 'Queued' })
+        expect(await other.evaluate(() => window.currentSettings().offline)).toBe(true)
+      } else {
+        await pause(page, 35)
+        expect(await sent(page)).toEqual([])
+        expect(await other.evaluate(() => window.currentSettings().progress === true)).toBe(false)
+      }
+      expect(await other.evaluate(() => window.GM_getValue('browserKey'))).toBe(replacement)
+    },
+  )
+}
+
+test('switching away and back invalidates a pending confirmation even for the same key', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'watch?v=' + first)
+  await page.evaluate(
+    ({ original, replacement }) => {
+      window.confirm = () => {
+        for (const key of [replacement, original]) {
+          window.prompt = () => key
+          window.commands['Connect media-recs']()
+        }
+        return true
+      }
+    },
+    { original, replacement },
+  )
+  await menu(page, 'Track playback position')
+  expect(await page.evaluate(() => window.notice)).toContain('changed')
+  await pause(page, 35)
+  expect(await sent(page)).toEqual([])
+})
+
+for (const change of ['library', 'pairing', 'video']) {
+  test(
+    'restart cancels if confirmation outlives the current ' + change,
+    async ({ page, request }) => {
+      await fixture(page, request, 'watch?v=' + first, {}, () => ({
+        item_id: 1,
+        revision: 3,
+        seconds: 90,
+      }))
+      await page.evaluate(
+        ({ change, replacement, second }) => {
+          document.querySelector('video').currentTime = 90
+          window.confirm = () => {
+            if (change === 'library') window.store.browserKey = replacement
+            if (change === 'pairing') window.store.pairingId = 'reconnected'
+            if (change === 'video') history.pushState({}, '', '/watch?v=' + second)
+            return true
+          }
+        },
+        { change, replacement, second },
+      )
+      await menu(page, 'Restart playback')
+      expect(await sent(page)).toEqual(['resume'])
+      expect(await page.locator('video').evaluate((node) => node.currentTime)).toBe(90)
     },
   )
 }

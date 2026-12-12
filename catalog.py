@@ -34,8 +34,18 @@ class Filters(BaseModel):
     tags_all: str = Field(default="", max_length=1525)
     tags_any: str = Field(default="", max_length=1525)
     tags_none: str = Field(default="", max_length=1525)
-    min_minutes: int | None = Field(default=None, ge=1, le=1440)
-    max_minutes: int | None = Field(default=None, ge=1, le=1440)
+    min_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Minimum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
+    max_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Maximum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
     language: str | None = Field(default=None, max_length=64)
     live_status: Literal["not_live", "is_live", "is_upcoming", "was_live", "post_live"] | None = (
         None
@@ -190,13 +200,7 @@ def criteria(filters, query):
         tests.append(f"({match}){op}")
         args.extend(values)
     phrase = (filters.transcript_text or "").strip()
-    if (
-        filters.min_minutes
-        or filters.max_minutes
-        or filters.live_status
-        or filters.captions
-        or phrase
-    ):
+    if filters.live_status or filters.captions or phrase:
         tests.append("kind='video'")
     for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
         if minutes:
@@ -265,6 +269,7 @@ CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||chan
 
 
 CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
+YOUTUBE_DOMAINS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 
 
 def source_site(video, url):
@@ -278,9 +283,16 @@ def source_site(video, url):
         return f"[{host}]"
     while host.startswith("www.") and host.count(".") >= 2:
         host = host[4:]
-    if host in {"youtu.be", "youtube-nocookie.com", "m.youtube.com", "music.youtube.com"}:
+    if host in YOUTUBE_DOMAINS or host in {"m.youtube.com", "music.youtube.com"}:
         return "youtube.com"
     return host
+
+
+def site_matches(host, domain):
+    # A YouTube-wide rule covers every alias tree. Keep narrower rules on
+    # their original host so news.youtu.be never also blocks news.youtube.com.
+    domains = YOUTUBE_DOMAINS if domain == "youtube.com" else (domain,)
+    return any(host == root or host.endswith("." + root) for root in domains)
 
 
 def rule_key(kind, value):
@@ -301,7 +313,7 @@ def excluded(policy, video, channels, topics, *, site, channel_ids, required_cha
         value = rule_key(kind, rule["value"])
         if kind == "video" and video == value:
             return "Excluded video"
-        if kind == "site" and site and (site == value or site.endswith("." + value)):
+        if kind == "site" and site and site_matches(site, value):
             return "Excluded site"
         if kind == "channel":
             if CHANNEL_ID.fullmatch(value):

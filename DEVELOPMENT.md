@@ -60,6 +60,9 @@ revision inside the write transaction. Resume registers an initial zero
 position if absent. Recycle undo advances the restored playback revision.
 Portable replacement allocates new item IDs. Bind result card labels to the
 current pairing without exposing the key in the document.
+Keep automatic opt-ins and the offline queue ID together under a fresh
+pairing ID. Recheck the pairing and settings revision after confirmation.
+Discard only the queue that was selected when the dialog opened.
 Restart and completion write zero and advance the revision even if no position
 was saved. Confirm restart against a fresh read. Automatic completion uses
 the session revision and must never retry a stale write. Resume at zero

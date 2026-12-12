@@ -147,3 +147,38 @@ class SourceBlockTests(LibraryCase):
         self.assertEqual([r["site"] for r in self.owner.get("/page").json()["items"]], [None, None])
         self.block("example.org")
         self.assertEqual(self.db.items(url=urls[1])[0]["excluded"], "Excluded site")
+
+    def test_youtube_alias_rules_cover_descendants_at_domain_boundaries(self):
+        for alias in ("youtube-nocookie.com", "youtu.be"):
+            with self.subTest(alias=alias):
+                self.block(alias)
+                urls = [
+                    f"https://news.media.{alias}/article",
+                    f"https://not{alias}/article",
+                    f"https://{alias}.example/article",
+                ]
+                picks = [dict(PICK, media_type="article", url=url) for url in urls]
+                rows = self.call("check_media_candidates", items=picks)["result"]
+                self.assertEqual([r["status"] for r in rows], ["blocked", "eligible", "eligible"])
+                self.assertEqual(
+                    self.call("recommend_media", items=picks[:1])["result"][0]["blocked"],
+                    "Excluded site",
+                )
+                added = self.owner.post(
+                    "/items", json={"urls": urls, "tags": [alias], "rating": "like"}
+                )
+                added.raise_for_status()
+                self.assertEqual(self.db.items(url=urls[0])[0]["excluded"], "Excluded site")
+                self.assertEqual(
+                    {r["url"] for r in self.owner.get("/path", params={"topic": alias}).json()},
+                    set(urls[1:]),
+                )
+
+    def test_specific_alias_subdomain_does_not_block_other_youtube_hosts(self):
+        self.block("news.youtu.be")
+        urls = ["https://media.news.youtu.be/article", "https://news.youtube.com/article", VIDEO]
+        rows = self.call(
+            "check_media_candidates",
+            items=[dict(PICK, media_type="video", url=url) for url in urls],
+        )["result"]
+        self.assertEqual([r["status"] for r in rows], ["blocked", "eligible", "eligible"])

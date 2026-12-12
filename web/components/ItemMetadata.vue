@@ -58,6 +58,7 @@ function refreshMetadata(item) {
         kind="channel"
         :value="item.metadata.channel_id?.trim()"
       />
+      <small v-else-if="item.excluded === 'Excluded site'">Blocked in Preferences</small>
       <BlockSource v-else-if="item.site" kind="site" :value="item.site" />
       <small v-else-if="item.url">Site blocking requires a full domain or IP address.</small>
     </div>

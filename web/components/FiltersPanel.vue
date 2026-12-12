@@ -107,7 +107,8 @@ function reset() {
     /></label>
   </div>
   <p>
-    Duration, broadcast and transcript filters apply to videos. Search reads saved captions only.
+    Duration filters use the saved duration for any media, with or without a link. Broadcast and
+    transcript filters require a YouTube link. Search reads saved captions only.
   </p>
   <div
     class="choices scroll-choices"
