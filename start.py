@@ -50,16 +50,22 @@ def process(lock, *args, capture=False, env=None):
     ) as child:
         try:
             yield child
+            if child.poll() is None:
+                stop_process(child)
         except BaseException:
-            with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGTERM)
-            with suppress(subprocess.TimeoutExpired):
-                child.wait(timeout=2)
-            # A wrapper may have exited while its children are still running.
-            with suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
+            stop_process(child)
             raise
+
+
+def stop_process(child):
+    with suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGTERM)
+    with suppress(subprocess.TimeoutExpired):
+        child.wait(timeout=2)
+    # A wrapper may have exited while its children are still running.
+    with suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGKILL)
+    child.wait()
 
 
 def run(lock, *args, capture=False, timeout=None, env=None):
@@ -252,7 +258,7 @@ def chatgpt(lock, prepare):
                                 report("Interrupted", "Tunnel health check failed.")
                             else:
                                 report(state["state"])
-                            wait(owner, 3)
+                            wait(owner, 2)
                         else:
                             report("Retrying", f"Tunnel exited with status {tunnel.returncode}.")
                 except OSError as exc:

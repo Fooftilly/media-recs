@@ -173,6 +173,11 @@ signal.pause()
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(pid, signal.SIGKILL)
 
+    def test_normal_exit_reaps_a_still_running_tunnel(self):
+        with start.process(self.lock, sys.executable, "-c", "import time; time.sleep(5)") as child:
+            self.assertIsNone(child.poll())
+        self.assertLess(child.returncode, 0)
+
     def test_launcher_reexec_has_no_unlocked_window(self):
         shutil.copy(start.__file__, "launcher.py")
         # Check the lock before any setup code in the replacement interpreter.
