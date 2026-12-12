@@ -144,3 +144,25 @@ class DiscoveryTests(LibraryCase):
         self.assertEqual(creators["id:" + two]["dislikes"], 1)
         self.assertEqual(creators["id:" + three]["likes"], 1)
         self.assertEqual(creators["name:my lab"]["likes"], 2)
+
+    def test_cooldown_uses_corrected_creator_in_preview_and_save(self):
+        old, new = "UC" + "a" * 22, "UC" + "b" * 22
+        self.call("recommend_videos", videos=[pick(1, "Wrong", "Science", channel_id=old)])
+        self.owner.put("/discovery?revision=0", json={"channel_days": 2}).raise_for_status()
+        with self.db.connect() as db:
+            db.execute(
+                "UPDATE items SET corrections=json_object('channel','Actual','channel_id',?)",
+                (new,),
+            )
+        candidates = [
+            pick(2, "Wrong", "Art", channel_id=old),
+            pick(3, "Actual", "Science", channel_id=new),
+        ]
+        self.assertEqual(
+            [r["status"] for r in self.call("check_candidates", videos=candidates)["result"]],
+            ["eligible", "blocked"],
+        )
+        self.assertEqual(
+            [r["inserted"] for r in self.call("recommend_videos", videos=candidates)["result"]],
+            [True, False],
+        )

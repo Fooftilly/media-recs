@@ -126,3 +126,13 @@ class OrganizerTests(LibraryCase):
         self.assertEqual(self.db.items(item_id=1)[0]["groups"], [])
         self.revert().raise_for_status()
         self.assertEqual(self.db.items(item_id=1)[0]["groups"], [1])
+
+    def test_exact_profile_is_not_lost_in_substring_results(self):
+        with self.db.connect() as db:
+            db.executemany(
+                """INSERT INTO items(youtube_id,kind,title,reason,source,channel_hint)
+              VALUES(?,'video','Course','','owner',?)""",
+                [(f"{i:011d}", f"Lab {i // 2}") for i in range(210)],
+            )
+        self.assertEqual(self.call("get_channel_profile", creator="  lab ")["history"][0]["id"], 1)
+        self.assertEqual(self.call("get_channel_profile", creator="Lab")["history"][0]["id"], 1)

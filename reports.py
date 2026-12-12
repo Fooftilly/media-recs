@@ -57,16 +57,22 @@ def page(library, db, before, limit, filters):
     }
 
 
-def channels(db, query="", offset=0, limit=30):
+def channels(db, query="", offset=0, limit=30, *, exact=False):
+    if exact:
+        match = f"max(channel_key({NAME})=channel_key(?)) OR {KEY}='id:'||?"
+        args = (query.strip(), query.strip())
+    else:
+        match = f"instr(fold(coalesce(min({NAME}),'')),?) OR instr(fold({KEY}),?)"
+        args = (query.casefold(), query.casefold())
     return rows(
         db,
         f"""SELECT {KEY} AS creator,coalesce(min({NAME}),{KEY}) AS name,
         count(*) links,count(rating) rated,count(*) FILTER(WHERE rating='like') liked,
         count(*) FILTER(WHERE source='agent') recommended
         FROM items WHERE kind='video' AND ({NAME} IS NOT NULL OR {channel_field("channel_id")} IS NOT NULL)
-        GROUP BY {KEY} HAVING instr(fold(coalesce(min({NAME}),'')),?) OR instr(fold({KEY}),?)
+        GROUP BY {KEY} HAVING {match}
         ORDER BY links DESC, creator LIMIT ? OFFSET ?""",
-        (query.casefold(), query.casefold(), limit, offset),
+        (*args, limit, offset),
     )
 
 
@@ -75,11 +81,7 @@ def profile(db, creator):
     if not creator.strip():
         raise ValueError("Choose a creator.")
     if not creator.startswith(("id:", "name:")):
-        matches = [
-            c
-            for c in channels(db, creator, 0, 100)
-            if c["name"].casefold() == creator.casefold() or c["creator"] == "id:" + creator
-        ]
+        matches = channels(db, creator, limit=100, exact=True)
         if len(matches) != 1:
             return {"matches": matches, "hint": "Use the exact creator key."}
         creator = matches[0]["creator"]

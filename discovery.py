@@ -66,8 +66,7 @@ class Batch:
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
               AND (channel_key({catalog.channel_field("channel")}) IN names OR
-                   channel_key({catalog.channel_field("channel_id")}) IN names OR
-                   channel_key(channel_hint) IN names OR channel_key(channel_id_hint) IN names) LIMIT 1""",
+                   channel_key({catalog.channel_field("channel_id")}) IN names) LIMIT 1""",
                 (json.dumps(sorted(channels)), self.last, f"-{c.channel_days} days"),
             ).fetchone()
         ):
