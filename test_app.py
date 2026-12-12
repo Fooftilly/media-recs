@@ -1,10 +1,16 @@
+import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app import OWNER_PORT, Library, agent_app, owner_app
+import metadata
+from app import OWNER_PORT, agent_app, owner_app
+from library import Library, normalize
 
 VIDEO = "https://youtu.be/abcdefghijk"
 WATCH = "https://www.youtube.com/watch?v=abcdefghijk&t=30"
@@ -84,3 +90,145 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(len(self.db.items()), 4)
         rows = self.call("sample_preferences", limit=3)["result"]
         self.assertEqual({r["rating"] for r in rows}, {"like", "neutral", "dislike"})
+
+    def test_video_identity_and_invalid_batch(self):
+        for url in [WATCH, VIDEO + "?si=share", "https://youtube.com/shorts/abcdefghijk/",
+                    "https://www.youtube-nocookie.com/embed/abcdefghijk"]:
+            self.assertEqual(normalize(url), ("abcdefghijk", "video"))
+        self.owner.post("/items", json={"urls": [WATCH], "rating": "like"}).raise_for_status()
+        with self.db.connect() as db:
+            row = db.execute("SELECT youtube_id,url FROM items").fetchone()
+            self.assertEqual(tuple(row), ("abcdefghijk", None))
+        for url in [VIDEO + "/not-a-video", WATCH.replace("watch", "watch/other"),
+                    WATCH.replace(".com", ".com:12345"), WATCH + "&v=abcdefghijk",
+                    "https://youtu.be/other/../abcdefghijk", VIDEO + "//"]:
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    self.db.items(url=url)
+                response = self.owner.post("/items", json={
+                    "urls": [VIDEO, PAGE, url], "rating": "dislike"})
+                self.assertEqual(response.status_code, 400)
+                saved, = self.db.items()
+                self.assertEqual(saved["rating"], "like")
+                self.assertEqual(saved["url"], WATCH.split("&")[0])
+
+    def test_page_polarity(self):
+        expected = {}
+        for rating in ["like", "neutral", "dislike"]:
+            url = PAGE + "/" + rating
+            self.owner.post("/items", json={"urls": [url], "rating": rating}).raise_for_status()
+            expected[url] = rating
+        sample = self.call("sample_preferences")["result"]
+        self.assertEqual({r["url"]: r["rating"] for r in sample}, expected)
+
+    def test_metadata_cache_and_retry(self):
+        self.call("recommend_videos", videos=[PICK])
+        self.owner.patch("/items/1", json={"rating": "neutral"}).raise_for_status()
+        info = {"id": "abcdefghijk", "title": "Publisher title", "channel": "Channel",
+                "channel_id": "UC1", "description": "Content", "duration": 15,
+                "categories": ["Music"], "tags": ["Piano"], "upload_date": "20240305",
+                "language": "en", "thumbnail": "https://example.org/thumb", "view_count": 120}
+        with patch("metadata.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps(info)
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertIn("--skip-download", run.call_args.args[0])
+            self.assertFalse(metadata.process_one(self.db))
+        saved, = self.call("sample_preferences")["result"]
+        self.assertEqual(saved["metadata_status"], "ready")
+        self.assertEqual(saved["metadata"]["published"], "2024-03-05")
+        self.assertEqual(saved["metadata"]["duration_seconds"], 15)
+        self.assertEqual(saved["metadata"]["title"], "Publisher title")
+        self.assertEqual(saved["title"], PICK["title"])
+        self.assertEqual(saved["reason"], PICK["reason"])
+        self.assertEqual(saved["rating"], "neutral")
+        for failure, status in [(TimeoutError, "failed"), (metadata.Unavailable, "unavailable")]:
+            self.owner.post("/items/1/refresh").raise_for_status()
+            with patch("metadata.fetch", side_effect=failure):
+                self.assertTrue(metadata.process_one(self.db))
+            row, = self.db.items()
+            self.assertEqual(row["metadata_status"], status)
+            self.assertEqual(row["refreshed_at"], saved["refreshed_at"])
+            self.assertEqual(row["metadata"], saved["metadata"])
+        self.db.owner_change("UPDATE items SET next_refresh=1 WHERE id=?", (1,))
+        with patch("metadata.fetch", return_value={"title": "New title"}):
+            self.assertTrue(metadata.process_one(self.db))
+        self.assertEqual(self.db.items()[0]["metadata"]["title"], "New title")
+
+    def test_delete_during_fetch(self):
+        self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()
+
+        def remove_and_replace(item):
+            self.owner.delete("/items/1").raise_for_status()
+            self.owner.post("/items", json={"urls": [PAGE], "rating": "neutral"}).raise_for_status()
+            return {"title": "Old page"}
+
+        with patch("metadata.fetch", side_effect=remove_and_replace):
+            metadata.process_one(self.db)
+        row, = self.db.items()
+        self.assertEqual((row["id"], row["metadata"], row["rating"]), (2, {}, "neutral"))
+
+    def test_article_fields(self):
+        with patch("metadata.public_connection") as connect:
+            response = connect.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.headers.get_content_type.return_value = "text/html"
+            response.headers.get_content_charset.return_value = "utf-8"
+            response.read.return_value = b"""<title>A &amp; B</title>
+                <meta property="og:description" content="Details">
+                <meta name="author" content="Author">
+                <meta property="article:published_time" content="2025-05-01">"""
+            self.assertEqual(metadata.page_metadata(PAGE), {
+                "title": "A & B", "description": "Details",
+                "author": "Author", "published": "2025-05-01",
+            })
+        with self.assertRaises(ValueError):
+            metadata.page_metadata("http://127.0.0.1/article")
+
+    def test_migrate_original_database(self):
+        path = self.db.path.with_name("original.sqlite3")
+        with sqlite3.connect(path) as db:
+            db.executescript("""
+                CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT UNIQUE NOT NULL,
+                    kind TEXT, title TEXT, reason TEXT, source TEXT, rating TEXT, created TEXT);
+                CREATE TABLE topics(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE);
+                CREATE TABLE memberships(item_id INTEGER REFERENCES items ON DELETE CASCADE,
+                    group_id INTEGER REFERENCES topics ON DELETE CASCADE, PRIMARY KEY(item_id,group_id));
+                INSERT INTO topics VALUES(1,'Music');
+                INSERT INTO items VALUES(4,'https://www.youtube.com/watch?v=abcdefghijk',
+                    'video','Title','Why','agent','like','2026-01-01');
+                INSERT INTO items VALUES(6,'https://example.org/article',
+                    'page','Page','','owner','neutral','2026-01-01');
+                INSERT INTO memberships VALUES(4,1);
+            """)
+        db.close()
+        migrated = Library(path)
+        self.assertEqual(migrated.items(), Library(path).items())
+        page, video = migrated.items()
+        self.assertEqual(page["url"], PAGE)
+        self.assertEqual(video["groups"], [1])
+        self.assertEqual(video["youtube_id"], "abcdefghijk")
+        self.assertEqual(video["rating"], "like")
+        self.assertEqual(video["reason"], "Why")
+        self.assertEqual(video["metadata_status"], "queued")
+
+    def test_owner_worker_processes_pending_mcp_insert(self):
+        self.call("recommend_videos", videos=[PICK])
+        started = Event()
+        resume = Event()
+
+        def fetch(item):
+            started.set()
+            if not resume.wait(5):
+                raise TimeoutError
+            return {"title": "From worker"}
+
+        with patch("metadata.fetch", side_effect=fetch), self.owner:
+            try:
+                self.assertTrue(started.wait(3))
+                self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+            finally:
+                resume.set()
+        row, = self.call("sample_preferences")["result"]
+        self.assertEqual(row["rating"], "like")
+        self.assertEqual(row["metadata"]["title"], "From worker")
