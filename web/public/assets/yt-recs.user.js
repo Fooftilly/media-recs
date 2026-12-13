@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.3.0
+// @version      2.3.1
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -1001,8 +1001,12 @@
         })
         .catch((status) => {
           if (!valid()) return
+          // A revoked grant invalidates the cached decision. A transient failure does not.
+          if (status === 403) {
+            rated.delete(id)
+            state.permission('status')
+          }
           host.hidden = rated.has(id)
-          if (status === 403) state.permission('status')
           state.layout()
         })
     }
