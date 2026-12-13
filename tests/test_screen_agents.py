@@ -341,6 +341,59 @@ class ScreenAgentTests(LibraryCase):
         for match in (screen, SHOW):
             self.owner.post("/items", json=dict(data, screen=match)).raise_for_status()
 
+    def test_undo_allows_shared_screen_ids_and_restores_unclaimed_ids(self):
+        match = dict(
+            provider="TMDB",
+            tmdb_type="movie",
+            source_id="51",
+            title="First",
+            imdb_id="tt1234567",
+            overview="Original synopsis",
+        )
+        for path, screen in (("one", dict(match, wikidata_id="Q51")), ("two", match)):
+            self.owner.post(
+                "/items",
+                json=dict(
+                    urls=[f"https://example.org/{path}"],
+                    media_type="film",
+                    screen=screen,
+                    title="First",
+                    rating="like",
+                ),
+            ).raise_for_status()
+        original = self.db.items(item_id=1)[0]["screen"]
+        for change in (dict(overview="New synopsis"), dict(wikidata_id="Q52")):
+            version = self.db.items(item_id=1)[0]["edit_version"]
+            self.call(
+                "edit_media",
+                item_id=1,
+                edit_version=version,
+                changes=dict(screen=dict(match, wikidata_id="Q51") | change),
+            )
+            [record] = self.owner.get("/recycle").json()
+            self.owner.post(f"/recycle/{record['id']}").raise_for_status()
+            restored = self.db.items(item_id=1)[0]
+            self.assertEqual(restored["screen"], original)
+            self.assertEqual(restored["rating"], "like")
+            self.assertEqual(len(self.db.items()), 2)
+
+    def test_undo_rejects_a_new_imdb_conflict_even_when_provider_is_unchanged(self):
+        self.call(
+            "recommend_media",
+            items=[
+                dict(PICK, url="https://example.org/show", screen=dict(SHOW, imdb_id="tt1234567"))
+            ],
+        )
+        self.call("edit_media", item_id=1, edit_version=0, changes=dict(screen=SHOW))
+        self.owner.post(
+            "/items",
+            json=dict(urls=[PICK["url"]], media_type="tv_show", title="Other", rating=None),
+        ).raise_for_status()
+        [record] = self.owner.get("/recycle").json()
+        self.assertEqual(self.owner.post(f"/recycle/{record['id']}").status_code, 400)
+        self.assertIsNone(self.db.items(item_id=1)[0]["screen"]["imdb_id"])
+        self.assertEqual(self.owner.get("/recycle").json(), [record])
+
     def test_undo_rejects_a_screen_identity_claimed_by_another_work(self):
         match = dict(provider="TMDB", tmdb_type="movie", source_id="51", title="First")
         film = dict(

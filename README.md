@@ -834,9 +834,11 @@ distinguish channels with the same name. Page publisher IDs do not identify auth
 Deleted items stay in the recycle bin until you choose **Undo** or
 **Delete permanently**. Other undo records cover the latest 50 agent edits
 and 50 owner actions such as bulk changes and group removals. Undoing an
-agent edit preserves unrelated changes and episode progress. Undo stops if
-the same field changed, another entry claimed the match or restoring the
-previous match would discard progress. **Forget** removes an undo record. Full SQLite backups include this
+agent edit preserves unrelated changes and episode progress. You can
+undo a synopsis edit even if two links share a match. Undo stops if the
+same field changed, restoring an ID would create a new conflict with
+another entry, or restoring the previous match would discard progress.
+**Forget** removes an undo record. Full SQLite backups include this
 private history, shortcuts and queue. Portable link archives omit them.
 Replacing the library from a portable archive clears them.
 

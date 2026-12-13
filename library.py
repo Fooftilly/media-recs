@@ -230,9 +230,23 @@ def existing_item_id(db, kind, key, screen):
     return item["id"]
 
 
-def screen_item(db, screen, imdb, *, exclude_id=0):
+def screen_claims(screen: media.ScreenMatch | None, url: str | None):
+    """Use one key for a Wikidata title whether primary or linked from TMDB."""
+    claims = {}
+    if screen and screen.provider != "Wikidata":
+        claims["provider"] = screen.identity
+    if screen and screen.wikidata_key:
+        claims["wikidata"] = screen.wikidata_key
+    if imdb := (screen.imdb_id if screen else None) or imdb_title(url):
+        claims["imdb"] = imdb
+    return claims
+
+
+def screen_item(db, claims, *, exclude_id=0):
     """Look up a provider identity or an explicit cross-provider link."""
-    if screen:
+    provider = claims.get("provider")
+    wikidata = claims.get("wikidata")
+    if provider or wikidata:
         found = db.execute(
             """SELECT id FROM items WHERE id!=? AND screen!='null' AND (
                 (json_extract(screen,'$.provider')=? AND json_extract(screen,'$.tmdb_type') IS ?
@@ -241,11 +255,11 @@ def screen_item(db, screen, imdb, *, exclude_id=0):
                         THEN json_extract(screen,'$.source_id')
                         ELSE json_extract(screen,'$.wikidata_id') END = ?)
                 LIMIT 1""",
-            (exclude_id, *screen.identity, screen.wikidata_key),
+            (exclude_id, *(provider or (None, None, None)), wikidata),
         ).fetchone()
         if found:
             return found
-    if imdb:
+    if imdb := claims.get("imdb"):
         return db.execute(
             """SELECT id FROM items WHERE id!=? AND (
                 (screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
@@ -261,16 +275,10 @@ def candidate_details(db, policy, key, kind, candidate, group):
     existing = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
     screen = getattr(candidate, "screen", None)
     creator = candidate.work_creator
-    identities = {key}
-    if screen:
-        identities.add(screen.identity)
-        if screen.wikidata_key:
-            identities.add(("wikidata", screen.wikidata_key))
-    imdb = (screen.imdb_id if screen else None) or imdb_title(key)
-    if imdb:
-        identities.add(("imdb", imdb))
+    claims = screen_claims(screen, key)
+    identities = {key, *claims.items()}
     if not existing:
-        existing = screen_item(db, screen, imdb)
+        existing = screen_item(db, claims)
     if not existing:
         identity = media.work_key(
             media.classify(candidate.media_type, kind),

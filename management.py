@@ -8,7 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import media
 from catalog import validate_corrections
-from library import Group, add_membership, bind_imdb, insert_tags, screen_item, tag_name
+from library import (
+    Group,
+    add_membership,
+    bind_imdb,
+    insert_tags,
+    screen_claims,
+    screen_item,
+    tag_name,
+)
 from organizer import record_edit, remember, renamed_views
 from taste import write_profile
 
@@ -113,7 +121,7 @@ def edit(library, item_id: int, body: Edit):
         write_details(db, item_id, body)
 
 
-def write_details(db, item_id, body: Edit):
+def write_details(db, item_id, body: Edit, *, check_new_matches=False):
     validate_corrections(body.corrections)
     check_version(db, item_id, body.edit_version)
     row = db.execute(
@@ -125,11 +133,17 @@ def write_details(db, item_id, body: Edit):
     year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
     screen = body.screen
     saved = json.loads(row["screen"])
+    previous = media.ScreenDetails.model_validate(saved) if saved else None
     if "screen" not in body.model_fields_set and media_type == row["media_type"]:
-        screen = media.ScreenDetails.model_validate(saved) if saved else None
+        screen = previous
     bind_imdb(screen, row["url"])
-    if saved and saved.get("watched_episodes"):
-        previous = media.ScreenDetails.model_validate(saved)
+    if check_new_matches and screen:
+        current = screen_claims(previous, row["url"])
+        restored = screen_claims(screen, row["url"])
+        added = dict(restored.items() - current.items())
+        if added and screen_item(db, added, exclude_id=item_id):
+            raise ValueError("Another item already holds this screen match.")
+    if previous and previous.watched_episodes:
         if screen and screen.identity == previous.identity:
             screen.watched_episodes = previous.watched_episodes
         elif not body.discard_progress:
@@ -257,12 +271,9 @@ def undo_agent_edit(db, data):
             raise ValueError("The screen match changed. Cannot undo these metadata edits.")
         restore(screen, data["metadata"])
     body = Edit.model_validate(current)
-    if body.screen and ("screen" in data["fields"] or "metadata" in data):
-        if screen_item(db, body.screen, body.screen.imdb_id, exclude_id=item_id):
-            raise ValueError("Another item already holds this screen match.")
     # Recompute the work key from the merged fields. The normal write also
     # preserves progress for the same match and rejects a destructive switch.
-    write_details(db, item_id, body)
+    write_details(db, item_id, body, check_new_matches=True)
 
 
 def edit_media(library, item_id, version, changes, agent):
