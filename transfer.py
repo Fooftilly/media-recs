@@ -19,6 +19,7 @@ from library import (
     Group,
     add_membership,
     ensure_group,
+    existing_item_id,
     insert_tags,
     normalize,
     upsert_rule,
@@ -45,11 +46,11 @@ class Playlist(BaseModel):
     group_id: int | None = None
 
 
-class Record(media.MediaFields):
+class Record(media.OwnerMedia):
     url: str | None
     title: str = Field(default="", max_length=250)
     rating: Literal["like", "dislike", "neutral"] | None = None
-    status: Literal["watched", "pending", "dismissed"] = "pending"
+    status: media.ReviewStatus = "pending"
     source: Literal["owner", "agent"] = "owner"
     feedback: Reasons = Field(default_factory=list)
     user_comment: str = Field(default="", max_length=2000)
@@ -95,7 +96,7 @@ def snapshot(library):
             video = item.pop("youtube_id")
             if video:
                 item["url"] = WATCH_PREFIX + video
-            for field in ("corrections", "metadata", "feedback"):
+            for field in ("corrections", "metadata", "feedback", "screen"):
                 item[field] = json.loads(item[field])
             item["groups"] = [
                 groups[r[0]]
@@ -291,14 +292,18 @@ def apply_records(library, data, mode):
             args.update(
                 kind=kind,
                 work_key=media.work_key(
-                    record.media_type, record.title, record.creator, record.release_year
+                    record.media_type,
+                    record.title,
+                    record.creator,
+                    record.release_year,
+                    record.screen,
                 )
                 if kind == "work"
                 else None,
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )
-            for name in ("metadata", "corrections", "feedback"):
+            for name in ("metadata", "corrections", "feedback", "screen"):
                 args[name] = json.dumps(args[name], allow_nan=False)
             if not args["created"]:
                 args.pop("created")
@@ -311,6 +316,8 @@ def apply_records(library, data, mode):
             if not cursor.rowcount:
                 if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")
+                if mode == "merge" and record.screen:
+                    existing_item_id(db, kind, args["work_key"] or key, record.screen)
                 if mode == "likes":
                     db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue

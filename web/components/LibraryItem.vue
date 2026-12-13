@@ -1,5 +1,5 @@
 <script setup>
-import { mediaLabels } from '../media'
+import { mediaLabels, isScreen } from '../media'
 import { useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
@@ -15,6 +15,14 @@ const props = defineProps({ item: { type: Object, required: true } })
 const editing = ref(false)
 const { show } = ui
 function byline(item) {
+  if (isScreen(item.media_type))
+    return [
+      mediaLabels[item.media_type],
+      item.work_credit || (!item.youtube_id && item.metadata.author) || item.screen?.network,
+      item.release_year || item.screen?.year,
+    ]
+      .filter(Boolean)
+      .join(' · ')
   const m = item.metadata
   return [
     mediaLabels[item.media_type],
@@ -41,8 +49,8 @@ function remove(item) {
       ui.toggle(item, false)
     })
 }
-function later(action, target) {
-  ui.change('/later/' + props.item.id, 'POST', { action, target })
+function later(action) {
+  ui.change('/later/' + props.item.id, 'POST', { action, media_type: ui.filters.media_type })
 }
 function startDrag(e) {
   if (!ui.filters.later || ui.writing || !ui.pageReady) return

@@ -10,7 +10,9 @@ Your connected assistant can recommend any format from your feedback across all 
    and media type. Add the creator, year, tags and your rating if known.
    **Unrated** keeps an existing item's rating. Each link in a batch gets the
    same type, or choose **Detect from link** for YouTube videos and web pages.
-2. Use **Media type** above the results. **All reading** includes books, papers,
+2. Open a media page above the results. On small screens, choose **Media type**.
+   Bookmark a page such as `/#/media/tv_show` or `/#/media/book`. Search, rating counts
+   and new entries follow the selected type. **All media** shows the combined library. **All reading** includes books, papers,
    articles and online texts. Edit details to classify a saved link. A documentary
    can have a YouTube link or a publisher page. Mark a book **Read**, music
    **Listened**, a course **Completed** or a film **Watched** separately from rating it.
@@ -51,7 +53,7 @@ to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-export YT_RECS_DB="$HOME/.yt-recs/media-library.sqlite3"
+export YT_RECS_DB="$HOME/.yt-recs/media-library-27.sqlite3"
 ./start.py --update --chatgpt --remember
 ```
 
@@ -179,8 +181,9 @@ web search and MCP search include the selected labels.
   metadata state, added or publication dates, language, duration, broadcast
   status, saved transcript text and review status. Sort by date added,
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
-- Use **pending**, **watched** and **dismissed** independently of the
-  rating. Dismissing a video keeps its record for duplicate detection.
+- Use **pending**, **in progress**, **watched** and **dismissed** independently of the
+  rating. Choose **In progress** under Shortcuts to resume books, papers, series or
+  other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
   **Statistics** shows like rate among rated agent picks and the share
   of all picks rated, watched, dismissed or liked. A dash means there is
   no denominator yet. Choose a topic and compare channels, overlapping
@@ -226,8 +229,9 @@ web search and MCP search include the selected labels.
   checks agent picks during preview and again on save. A channel ID exclusion
   requires a valid ID on every YouTube pick. Name exclusions require
   channel name and ID for YouTube or a creator name for other media. Topic checks use case-insensitive phrase
-  boundaries and include creator credits. Saved items use the current credit
-  or, for pages without one, the effective author. Incomplete or inaccurate
+  boundaries and include creator credits. Saved films and documentaries use
+  the matched director when Creator is blank. YouTube channel IDs still
+  identify the uploader. Pages without a work credit use the effective author. Incomplete or inaccurate
   agent data can miss a match.
   The UI flags later matches using fetched metadata. Rules cannot control
   what a model says outside MCP.
@@ -379,7 +383,7 @@ playback permission. Automatic features require separate opt-in.
   playback in the manager menu before tracking continues. If another tab
   clears the position, Resume keeps your current time. Restart seeks to zero.
 - Mark completed videos watched clears the saved position when playback
-  ends, even without position tracking. It changes only pending videos to
+  ends, even without position tracking. It changes pending and in-progress videos to
   watched. The manual Watched button leaves the position intact. A delayed
   completion cannot change a deleted and restored or re-added video. Update the
   userscript along with the app to get this protection. Neither playback
@@ -581,6 +585,9 @@ The UI and MCP share these optional filters:
   1440. They use the saved duration, including corrections, for any media type
   with or without a link. A maximum of 10 minutes excludes a 601-second item.
 - `language` matches a case-insensitive language code and its variants.
+  For matched films and series, the filter checks each language reported by
+  the provider. Film matches keep Wikidata's ISO codes alongside the display
+  names. You can also search for a language by its full label.
   For example, `en` matches `en-GB`. Missing metadata cannot match a
   duration, language, publication date or broadcast constraint.
 - `live_status` uses `not_live`, `is_live`, `is_upcoming`, `was_live` or
@@ -623,7 +630,34 @@ and any saved transcript. No MCP read triggers external retrieval.
 
 ## Metadata and privacy
 
-The assistant discovers media in chat. Entries without a URL stay offline.
+### Films, documentaries and TV shows
+
+In **Add media** or **Edit details**, choose one film, documentary or TV show.
+Enter a search title and choose **Search Wikidata** for films and documentaries
+or **Search TVmaze** for shows. Only this action sends the search title to
+the provider. No provider key is required. Review the year, director or network,
+choose the match and save. You can enter details manually if no match appears.
+Searches use English Wikidata descriptions and may miss some releases.
+
+The saved record includes the provider ID, available credits, genres, language,
+country, year and runtime (episode length for TV). TV records can include
+series status and a summary adapted from [TVmaze](https://www.tvmaze.com/)
+under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+Film records link to [Wikidata](https://www.wikidata.org/).
+**Linked source details** keeps trailer and web page information separate.
+Refreshing the link keeps your match. Removing the match keeps previously
+saved title, creator and year. Changing the media type or adding a second
+link clears unsaved automatic values and keeps your edits.
+
+For entries without a link, duplicate checks use the type, title, creator
+and year. A match supplies a missing year and, for films and documentaries,
+a missing director. If an existing entry has the same details or link but
+a different match, saving or merging stops to protect the saved rating.
+Use **Edit details** to change the match. Archives include the match and review status.
+
+### Link metadata
+
+Entries without a URL skip the background queue.
 For agent-submitted web pages, only an owner request triggers a metadata lookup. The web server fetches metadata
 in the background without a YouTube API key. It processes one entry at a
 time. If only MCP is running,
@@ -731,7 +765,11 @@ Use Filters to combine required, alternative and excluded tags (comma-separated)
 Save the current rules as a smart group or a search shortcut. Both refresh on
 open and as the library changes. Smart groups are computed views. Editing a
 regular group changes membership directly. Use the clock on a card to queue it.
-In Save for later, drag a card before another or use Up and Down.
+**Save for later**, **In progress**, **Blocked videos** and browsing from
+**Organize** keep the current media page. Saved searches and smart groups
+use their own filters. In **Save for later**, the count and Up and Down
+buttons follow the current media type. You can also drag a card before
+another. Open **All media** to see the full queue.
 
 Open Organize for health checks, tag cleanup, channel histories and the recycle
 bin. Creator histories include attributed media. YouTube channel IDs

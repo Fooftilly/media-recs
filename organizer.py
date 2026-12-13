@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from catalog import BLOCKED_VIDEO
+from catalog import BLOCKED_VIDEO, Filters, criteria
+from media import MediaFilter
 
 
 def install(db):
@@ -28,7 +29,13 @@ def install(db):
 TAG_FIELDS = ("tag", "tags_all", "tags_any", "tags_none")
 
 
-def overview(db):
+def queue_scope(media_type):
+    tests, args = criteria(Filters(media_type=media_type), None)
+    return " AND ".join([f"NOT {BLOCKED_VIDEO}", *tests]), args
+
+
+def overview(db, media_type):
+    scope, args = queue_scope(media_type)
     return dict(
         views=[
             dict(
@@ -42,7 +49,7 @@ def overview(db):
             )
         ],
         later=db.execute(
-            f"SELECT count(*) FROM watch_later JOIN items ON items.id=item_id WHERE NOT {BLOCKED_VIDEO}"
+            f"SELECT count(*) FROM watch_later JOIN items ON items.id=item_id WHERE {scope}", args
         ).fetchone()[0],
     )
 
@@ -50,6 +57,7 @@ def overview(db):
 class Move(BaseModel):
     action: Literal["add", "remove", "before", "after", "up", "down"]
     target: int | None = None
+    media_type: MediaFilter | None = None
 
 
 def move(db, item, body):
@@ -63,14 +71,18 @@ def move(db, item, body):
         db.execute("DELETE FROM watch_later WHERE item_id=?", (item,))
         return
     if body.action in ("up", "down"):
-        row = db.execute("SELECT position FROM watch_later WHERE item_id=?", (item,)).fetchone()
+        scope, args = queue_scope(body.media_type)
+        row = db.execute(
+            f"SELECT position FROM watch_later JOIN items ON items.id=item_id WHERE item_id=? AND {scope}",
+            (item, *args),
+        ).fetchone()
         if row is None:
-            raise ValueError("This item is no longer queued.")
+            raise ValueError("This item is no longer in this queue.")
         order = "DESC" if body.action == "up" else "ASC"
         op = "<" if body.action == "up" else ">"
         neighbor = db.execute(
-            f"SELECT item_id,position FROM watch_later JOIN items ON items.id=item_id WHERE position{op}? AND NOT {BLOCKED_VIDEO} ORDER BY position {order} LIMIT 1",
-            (row[0],),
+            f"SELECT item_id,position FROM watch_later JOIN items ON items.id=item_id WHERE position{op}? AND {scope} ORDER BY position {order} LIMIT 1",
+            (row[0], *args),
         ).fetchone()
         if neighbor is not None:
             db.executemany(

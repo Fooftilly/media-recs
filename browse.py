@@ -84,6 +84,7 @@ def conditions(params, *, exact_channel=False):
         # Preserve literal substring and URL search, including punctuation.
         tests.append(
             f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
+            OR EXISTS(SELECT 1 FROM json_each(screen) WHERE instr(fold(value),:term))
             OR instr(fold(creator),:term) OR instr(media_type,:term) OR instr(coalesce(release_year,''),:term)
             OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
             OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id,'')),:term)
@@ -121,9 +122,12 @@ def queue(db):
     return state
 
 
-def dashboard(db, group_id, blocked):
+def dashboard(db, group_id, blocked, media_type):
     tests, args = group_scope(group_id)
     tests.append(BLOCKED_VIDEO if blocked else "NOT " + BLOCKED_VIDEO)
+    media_tests, media_args = criteria(Filters(media_type=media_type), None)
+    tests.extend(media_tests)
+    args.extend(media_args)
     counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0}
     counts.update(
         db.execute(
@@ -138,13 +142,15 @@ def dashboard(db, group_id, blocked):
         db.execute("""SELECT count(*) total,count(rating) rated,
             count(*) FILTER(WHERE source='agent') recommended,
             count(*) FILTER(WHERE source='agent' AND rating='like') accepted,
+            count(*) FILTER(WHERE status='in_progress') in_progress,
             count(*) FILTER(WHERE status='watched') watched,
             count(*) FILTER(WHERE status='dismissed') dismissed FROM items""").fetchone()
     )
     return dict(
-        **organizer.overview(db),
+        **organizer.overview(db, media_type),
         scope=group_id,
         blocked_scope=blocked,
+        media_scope=media_type,
         counts=counts,
         stats=stats,
         taste=profile_state(db),
@@ -178,16 +184,17 @@ def browse(library, params, *, overview):
         ]
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
+        scope, scope_args = organizer.queue_scope(params.media_type)
         for row in db.execute(
             f"""SELECT w.item_id,
-               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position<w.position AND NOT {BLOCKED_VIDEO}) AS has_previous,
-               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position>w.position AND NOT {BLOCKED_VIDEO}) AS has_next
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position<w.position AND {scope}) AS has_previous,
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position>w.position AND {scope}) AS has_next
                FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
-            (json.dumps(ids),),
+            (*scope_args, *scope_args, json.dumps(ids)),
         ):
             rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
         if overview:
-            result.update(dashboard(db, params.group_id, params.blocked))
+            result.update(dashboard(db, params.group_id, params.blocked, params.media_type))
         return result

@@ -107,6 +107,7 @@ export function useRequests(ui, api, getQuery, broadcast) {
       let overview =
         overviewDirty ||
         ui.group !== ui.info.scope ||
+        (ui.filters?.media_type || null) !== (ui.info.media_scope || null) ||
         !!ui.filters?.blocked !== !!ui.info.blocked_scope ||
         mode === 'user'
       let page = overview || mode !== 'poll' || needsPage()

@@ -9,7 +9,7 @@ const permissions = {
   tag: 'Add tags',
   group: 'Add to existing groups',
   progress: 'Read and write playback position',
-  watched: 'Mark pending videos watched and clear playback on completion',
+  watched: 'Mark pending or in-progress videos watched and clear playback on completion',
 }
 </script>
 <template>

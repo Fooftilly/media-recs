@@ -64,7 +64,7 @@ revision inside the write transaction. Resume registers an initial zero
 position if absent. Recycle undo advances the restored playback revision.
 Portable replacement allocates new item IDs. Automatic completion must use
 the original item ID and playback revision. Reset playback, increment its
-revision and mark pending videos watched in one transaction. Never retry
+revision and mark pending or in-progress videos watched in one transaction. Never retry
 a stale completion against a fresh target. The watched grant allows
 watch_target to register a baseline and return only that ID and revision.
 Validate both inside the complete transaction. If an end overlaps an
@@ -157,13 +157,21 @@ Import only the Lucide icons each component needs.
 The UI groups types in `web/media.js`. Store `media_type`, `creator` and
 `release_year` on the item. `kind` selects the transport. For a title-only
 work store a unique normalized key from type, title, creator and year.
-Preserve the original wording for display. A known URL or a matching
+Use `media.work_key` on insert, edit, import and candidate lookup. For missing
+fields use the matched year and, for films and documentaries, the director.
+Keep the original fields for display and editing. If an incoming match
+conflicts with the saved entry, reject the insert or archive merge before
+changing feedback. A known URL or a matching
 manual identity must never let an agent overwrite the owner's feedback.
 `watched` is the stored completion status across formats.
 
-Use the channel ID for YouTube identity when available. For other media,
-prefer explicit credits, then corrected or fetched author names, then
-channel hints. Use the same identity in profiles, filters and taste reports.
+Use the channel ID for YouTube identity when available. Keep the uploader
+separate from the work credit. `catalog.WORK_CREDIT` prefers the explicit
+creator and falls back to the matched director for films and documentaries.
+Use it for screen bylines and exclusion checks before ranking. Keep the
+original creator field for editing and archive round trips. For non-YouTube
+identity, prefer the work credit, then the corrected or fetched author,
+then channel hints. Use the same identity in profiles, filters and taste reports.
 Apply exclusions to all submitted channel hints as well as creator credits.
 Use `catalog.BLOCKED_VIDEO` before paging and ranking. Match only YouTube
 channel IDs, including the original channel hint. The owner can inspect
@@ -193,6 +201,14 @@ directory must belong to the current user and exclude shared writes. Check
 existing database and sidecar files before opening. Use SQLite URI mode `rw`
 for subsequent connections so they cannot recreate a missing file with
 default permissions.
+
+The media-recs-core-27.1 schema adds `in_progress` to the review status
+constraint and `items.screen` for an optional JSON film or TV match. The
+owner-only `/screen/search` endpoint sends an explicit title query outside
+any transaction. Keep the response a draft until owner save, validate type
+and provider on writes and archive imports, and keep it separate from link
+refreshes. The FTS projection indexes both. Type changes clear stale matches.
+The owner page hash selects the media scope for both paging and rating counts.
 
 Bump schema.version in the same commit as any incompatible schema change.
 The launcher compares this contract before updating and verifies the existing

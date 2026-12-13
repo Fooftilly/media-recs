@@ -162,6 +162,22 @@ def group_name(db, group_id):
     return group[0]
 
 
+IDENTITY_COLUMN = {"video": "youtube_id", "page": "url", "work": "work_key"}
+
+
+def existing_item_id(db, kind, key, screen):
+    """A duplicate key must not silently discard a different selected match."""
+    column = IDENTITY_COLUMN[kind]
+    item = db.execute(f"SELECT id,screen FROM items WHERE {column}=?", (key,)).fetchone()
+    if screen:
+        saved = json.loads(item["screen"]) or {}
+        if (saved.get("provider"), saved.get("source_id")) != (screen.provider, screen.source_id):
+            raise ValueError(
+                "This entry is already saved without this match. Review the saved item in Edit details."
+            )
+    return item["id"]
+
+
 def candidate_details(db, policy, key, kind, candidate, group):
     if kind != "video" and not isinstance(candidate, MediaRecommendation):
         raise ValueError("Use direct YouTube video links.")
@@ -231,7 +247,7 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
+        db.execute("""SELECT items.youtube_id, items.screen, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
@@ -276,6 +292,7 @@ def initialize(db):
         media_type TEXT NOT NULL DEFAULT 'video',
         creator TEXT NOT NULL DEFAULT '',
         release_year INTEGER,
+        screen TEXT NOT NULL DEFAULT 'null',
         work_key TEXT UNIQUE,
         title TEXT NOT NULL,
         reason TEXT NOT NULL,
@@ -283,7 +300,7 @@ def initialize(db):
         rating TEXT CHECK(rating IN ('like','neutral','dislike')),
         user_comment TEXT NOT NULL DEFAULT '',
         feedback TEXT NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','watched','dismissed')),
         agent TEXT,
         session_id INTEGER REFERENCES recommendation_sessions(id)
             CHECK(session_id IS NULL OR (source='agent' AND kind!='work')),
@@ -328,7 +345,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
@@ -409,6 +426,9 @@ class Library:
             1,
             lambda text: catalog.transcript_or_none(text) is not None,
             deterministic=True,
+        )
+        db.create_function(
+            "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
@@ -515,6 +535,7 @@ class Library:
             for index, (raw, title, reason) in enumerate(entries, 1):
                 candidate = candidates[index - 1] if candidates else None
                 details = candidate or fields or media.MediaFields()
+                screen = details.screen if isinstance(details, media.OwnerMedia) else None
                 if raw is None and source == "owner":
                     kind = "work"
                     key = media.work_key(
@@ -522,6 +543,7 @@ class Library:
                         title,
                         details.creator,
                         details.release_year,
+                        screen,
                     )
                 else:
                     try:
@@ -532,7 +554,7 @@ class Library:
                     rating is not None or (kind != "video" and not candidate)
                 ):
                     raise ValueError("Agents can only add unrated recommendations.")
-                column = {"video": "youtube_id", "page": "url", "work": "work_key"}[kind]
+                column = IDENTITY_COLUMN[kind]
                 topics = []
                 if candidate:
                     topics, block, existing = candidate_details(
@@ -553,8 +575,8 @@ class Library:
                 result = db.execute(
                     f"""
                     INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
-                                      media_type,creator,release_year,metadata_status)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                                      media_type,creator,release_year,screen,metadata_status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
                 """,
                     (
                         key,
@@ -569,13 +591,14 @@ class Library:
                         media.classify(details.media_type, kind),
                         details.creator.strip(),
                         details.release_year,
+                        screen.model_dump_json() if screen else "null",
                         "manual"
                         if kind == "work" or (kind == "page" and source == "agent")
                         else "queued",
                     ),
                 )
                 added = bool(result.rowcount)
-                item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
+                item_id = result.lastrowid if added else existing_item_id(db, kind, key, screen)
                 if added and candidate:
                     discovery.record(db, item_id, candidate, strategy)
                 if added and topics:
@@ -637,10 +660,11 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,media_type,creator,release_year,title,reason,source,rating,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,screen,creator,release_year,title,reason,source,rating,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
+        projection += f", {catalog.WORK_CREDIT} AS work_credit"
         if include_defaults:
             projection += f", {catalog.AUTOMATIC_METADATA} AS automatic_metadata"
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
@@ -694,6 +718,7 @@ class Library:
                 row.pop("next_refresh", None)
                 row.pop("work_key", None)
                 row["feedback"] = json.loads(row["feedback"])
+                row["screen"] = json.loads(row["screen"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
                 meta = row["metadata"]
@@ -719,7 +744,7 @@ class Library:
                     row["title"],
                     row["reason"],
                     meta,
-                    [row["channel_hint"], row["channel_id_hint"], row["creator"]],
+                    [row["channel_hint"], row["channel_id_hint"], row["work_credit"]],
                     row["tags"],
                     [groups[i] for i in row["groups"]],
                     site=site,

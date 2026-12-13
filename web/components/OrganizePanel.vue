@@ -1,7 +1,8 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { useLibrary } from '../useLibrary'
-import { applyView, useReport } from '../useReport'
+import { applyPageFilters, useLibrary } from '../useLibrary'
+import { useReport } from '../useReport'
+import { mediaPages } from '../media'
 import BlockSource from './BlockSource.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
@@ -32,6 +33,9 @@ const { data, error } = useReport(() =>
         q: creator.value || q.value,
         offset: offset.value,
         rare: rare.value,
+        ...(kind.value === 'health' && ui.filters.media_type
+          ? { media_type: ui.filters.media_type }
+          : {}),
       }),
 )
 const issues = {
@@ -62,11 +66,12 @@ function changeTag(drop) {
   <p v-else-if="!data">Loading…</p>
   <template v-else-if="kind === 'health'">
     <p>
-      {{ data.summary.total }} links · {{ data.summary.groups }} groups ·
+      Entire library · {{ data.summary.total }} items · {{ data.summary.groups }} groups ·
       {{ data.summary.tags }} tags · {{ data.summary.with_metadata }} with metadata
     </p>
+    <h3 v-if="ui.filters.media_type">Health checks · {{ mediaPages[ui.filters.media_type] }}</h3>
     <div class="grid">
-      <button v-for="(title, k) in issues" :key="k" @click="applyView(ui, { health: k })">
+      <button v-for="(title, k) in issues" :key="k" @click="applyPageFilters(ui, { health: k })">
         {{ title }} · {{ data.health[k] }}
       </button>
     </div>
@@ -87,7 +92,7 @@ function changeTag(drop) {
   <template v-else-if="creator">
     <div class="actions">
       <button @click="creator = ''">Back to creators</button
-      ><button @click="applyView(ui, { creator })">Browse creator</button>
+      ><button @click="applyPageFilters(ui, { creator })">Browse creator</button>
       <BlockSource
         v-if="creator.startsWith('id:')"
         kind="channel"
@@ -109,7 +114,7 @@ function changeTag(drop) {
           v-model.trim="target"
         /><button :disabled="!target" @click="changeTag(false)">Rename or merge</button
         ><button class="danger" @click="changeTag(true)">Remove everywhere</button
-        ><button @click="applyView(ui, { tag })">Browse tag</button>
+        ><button @click="applyPageFilters(ui, { tag })">Browse tag</button>
       </div>
       <div v-for="row in data" :key="row.name" class="actions row">
         <button

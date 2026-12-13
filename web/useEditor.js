@@ -1,7 +1,9 @@
-import { computed, nextTick, reactive, toRefs } from 'vue'
+import { computed, watch, nextTick, reactive, toRefs } from 'vue'
 
 export function useEditor(ui, dialog) {
   const form = reactive({
+    screen: null,
+    generation: 0,
     mode: '',
     selected: null,
     comment: '',
@@ -33,8 +35,30 @@ export function useEditor(ui, dialog) {
       .filter(Boolean),
   )
 
+  // Track automatic values for the entire draft, even when the lookup remounts.
+  const filled = new Map()
+  function chooseMatch(match) {
+    form.screen = match
+    for (const [field, value] of [
+      ['title', match?.title],
+      ['year', match?.year],
+      ['creator', match?.director?.length <= 200 ? match.director : null],
+    ]) {
+      const autoFilled = filled.has(field) && form[field] === filled.get(field)
+      filled.delete(field)
+      if (autoFilled || !String(form[field] || '').trim()) {
+        form[field] = value || ''
+        if (value) filled.set(field, value)
+      }
+    }
+  }
+  watch([() => form.mediaType, () => urls.value.length > 1], () => chooseMatch(null), {
+    flush: 'sync',
+  })
   function show(mode, item = null, text = '') {
     if (form.saving) return
+    filled.clear()
+    form.generation++
     form.transcript = text
     form.selected = item
     form.comment = item?.user_comment || ''
@@ -44,6 +68,7 @@ export function useEditor(ui, dialog) {
     form.name = form.raw = form.title = ui.error = ''
     form.mediaType = item?.media_type || ui.filters?.media_type || ''
     if (form.mediaType === 'reading') form.mediaType = ''
+    form.screen = item?.screen || null
     form.creator = item?.creator || ''
     form.year = item?.release_year || ''
     if (mode === 'edit') {
@@ -68,6 +93,7 @@ export function useEditor(ui, dialog) {
     form.saving = true
     await ui.run(async () => {
       const media = {
+        ...(form.screen || form.selected?.screen ? { screen: form.screen } : {}),
         media_type: form.mediaType || null,
         creator: form.creator,
         release_year: form.year || null,
@@ -135,5 +161,5 @@ export function useEditor(ui, dialog) {
     })
     form.saving = false
   }
-  return { ...toRefs(form), tags, urls, submit, show }
+  return { ...toRefs(form), tags, urls, submit, show, chooseMatch }
 }

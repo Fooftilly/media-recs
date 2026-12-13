@@ -11,6 +11,7 @@ import launch_guard
 import management
 import organizer
 import reports
+import screen_metadata
 from browse import Browse, browse, queue
 from catalog import Rule
 from insights import Report, recommendation_stats
@@ -28,7 +29,7 @@ from management import (
     retry,
     settings,
 )
-from media import MediaFields
+from media import OwnerMedia
 from sessions import history
 from taste import ProfileEdit, Reasons
 from thumbnails import ThumbnailUnavailable
@@ -36,7 +37,7 @@ from thumbnails import ThumbnailUnavailable
 Rating = Literal["like", "neutral", "dislike"]
 
 
-class ImportLinks(MediaFields):
+class ImportLinks(OwnerMedia):
     urls: list[str] = Field(max_length=200)
     rating: Rating | None
     group_id: int | None = None
@@ -61,6 +62,7 @@ class Feedback(BaseModel):
 
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
+    app.post("/screen/search")(screen_metadata.lookup)
     reports.routes(app, db)
     discovery.routes(app, db)
 
@@ -153,6 +155,8 @@ def routes(app, db, thumbnails):
     @app.post("/items")
     def add(body: ImportLinks):
         title = body.title.strip() if len(body.urls) <= 1 else ""
+        if len(body.urls) > 1 and body.screen:
+            raise ValueError("Choose one work per metadata match.")
         if len(body.urls) > 1 and (body.creator or body.release_year):
             raise ValueError("Enter creator and year for one work at a time.")
         return db.insert(

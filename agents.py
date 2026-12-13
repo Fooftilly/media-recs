@@ -177,7 +177,7 @@ def build_mcp(library: Library):
                         "id": item,
                         "url": picks[item]["url"],
                         "media_type": picks[item]["media_type"],
-                        "creator": picks[item]["creator"],
+                        "creator": picks[item]["work_credit"] or "",
                         "title": picks[item]["title"] or picks[item]["metadata"].get("title"),
                         "channel": picks[item]["metadata"].get("channel"),
                         "created": picks[item]["created"],

@@ -1,4 +1,6 @@
 <script setup>
+import ScreenLookup from './ScreenLookup.vue'
+import { isScreen } from '../media'
 import MediaSelect from './MediaSelect.vue'
 import TagInput from './TagInput.vue'
 import MetadataEditor from './MetadataEditor.vue'
@@ -18,6 +20,9 @@ const {
   tagText,
   title,
   mediaType,
+  screen,
+  generation,
+  chooseMatch,
   creator,
   year,
   name,
@@ -93,9 +98,21 @@ defineExpose({ show })
           </div>
           <MetadataEditor
             v-if="mode === 'edit'"
+            :key="generation + mediaType"
+            :matched="!!screen"
             :item="currentItem"
+            :media-type="mediaType"
             v-model:title="title"
             v-model:fixes="fixes"
+          />
+          <ScreenLookup
+            v-if="isScreen(mediaType) && (mode === 'edit' || urls.length <= 1)"
+            :key="'lookup-' + generation + mediaType"
+            :type="mediaType"
+            :fallback="selected?.metadata?.title || ''"
+            :screen="screen"
+            :title="title"
+            @choose="chooseMatch"
           />
         </template>
         <template v-if="mode === 'links'">
@@ -115,7 +132,7 @@ defineExpose({ show })
               ...groups.map((g) => ({ id: g.id, label: g.name })),
             ]"
           />
-          <p>Choose Unrated to keep existing ratings. Only linked items can fetch metadata.</p>
+          <p>Choose Unrated to keep existing ratings. Film and TV searches are optional.</p>
         </template>
         <template v-else-if="mode === 'comment'">
           <h2 id="editor-heading">Your comment</h2>
