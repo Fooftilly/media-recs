@@ -22,3 +22,22 @@ export function completedLabel(type) {
 }
 
 export const channelIdPattern = /^UC[A-Za-z0-9_\x2d]{22}$/
+
+export const mediaPages = {
+  all: 'All media',
+  video: 'Videos',
+  film: 'Films',
+  documentary: 'Documentaries',
+  tv_show: 'TV shows',
+  book: 'Books',
+  paper: 'Papers',
+  article: 'Articles',
+  online_text: 'Online texts',
+  music: 'Music',
+  podcast: 'Podcasts',
+  course: 'Courses',
+  web: 'Web pages',
+  other: 'Other',
+  reading: 'All reading',
+}
+export const isScreen = (type) => ['film', 'documentary', 'tv_show'].includes(type)

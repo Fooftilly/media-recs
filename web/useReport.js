@@ -29,18 +29,3 @@ export function useReport(url) {
   )
   return { data, error }
 }
-
-export function applyView(ui, spec) {
-  const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
-  Object.assign(ui, {
-    query,
-    filter: rating === 'unrated' ? 'pending' : rating,
-    group: group_id,
-    sort,
-    filters,
-    panel: '',
-    page: 1,
-    span: 1,
-  })
-  window.scrollTo(0, 0)
-}

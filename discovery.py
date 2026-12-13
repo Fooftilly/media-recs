@@ -203,8 +203,7 @@ def analysis(db):
                 content_format(media_type,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
                     json_extract(metadata,'$.title'),''),
                     coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status'))) AS fmt,
-                length_bucket(coalesce(json_extract(corrections,'$.duration_seconds'),
-                    json_extract(metadata,'$.duration_seconds'))) AS duration
+                length_bucket({catalog.DURATION}) AS duration
             FROM items WHERE rating IS NOT NULL OR feedback!='[]'
         ), names AS (
             -- SQLite selects the channel from the unique row with the greatest id.
@@ -307,7 +306,7 @@ def learning_path(library, db, topic):
     # searches or full hydration of every matching item.
     matches = db.execute(
         """WITH candidates AS MATERIALIZED (
-            SELECT id, status='pending' AS pending, coalesce(rating='like',0) AS liked,
+            SELECT id, status IN ('pending','in_progress') AS pending, coalesce(rating='like',0) AS liked,
                 path_stage(coalesce(nullif(title,''),
                     nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
             FROM items WHERE status!='dismissed' AND metadata_status!='unavailable'

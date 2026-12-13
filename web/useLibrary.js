@@ -1,5 +1,6 @@
 import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
+import { mediaPages } from './media'
 import { sessionApi } from './api'
 
 export const libraryKey = Symbol('library')
@@ -17,7 +18,7 @@ export const libraryTabs = [
 ]
 export const options = {
   kind: ['video', 'page', 'work'],
-  status: ['pending', 'watched', 'dismissed'],
+  status: ['pending', { id: 'in_progress', label: 'In progress' }, 'watched', 'dismissed'],
   source: ['owner', 'agent'],
   metadata_status: ['queued', 'ready', 'failed', 'unavailable', 'manual'],
 }
@@ -35,6 +36,10 @@ export function pageQuery(ui, page = ui.page, span = ui.span) {
   return '?' + params
 }
 
+function routeFilters() {
+  const type = /^#\/media\/([a-z_]+)$/.exec(window.location.hash)?.[1]
+  return type && type !== 'all' && Object.hasOwn(mediaPages, type) ? { media_type: type } : {}
+}
 function initialState() {
   return {
     open: false,
@@ -50,7 +55,7 @@ function initialState() {
     view: 'grid',
     checked: [],
     versions: {},
-    filters: {},
+    filters: routeFilters(),
     activeView: null,
     draggedLater: null,
     query: '',
@@ -178,16 +183,50 @@ export function createLibrary() {
     ui.edgeError = null
     reload()
   }
+  function openPage() {
+    clearSelection()
+    applyView(ui, routeFilters())
+  }
+  ui.goToMedia = (type) => {
+    const hash = '#/media/' + (type || 'all')
+    if (window.location.hash === hash) openPage()
+    else window.location.hash = hash
+  }
+  watch(
+    () => ui.filters.media_type,
+    (type) => {
+      if ((type || '') !== (routeFilters().media_type || ''))
+        window.history.replaceState(null, '', '#/media/' + (type || 'all'))
+    },
+    { flush: 'sync' },
+  )
   onMounted(() => {
+    window.addEventListener('hashchange', openPage)
     channel = new BroadcastChannel('media-recs')
     channel.onmessage = sync
     if (ui.ownerKey) refresh()
   })
   onBeforeUnmount(() => {
+    window.removeEventListener('hashchange', openPage)
     stop()
     clearTimeout(debounce)
     clearTimeout(noticeTimer)
     channel?.close()
   })
   return ui
+}
+
+export function applyView(ui, spec) {
+  const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
+  Object.assign(ui, {
+    query,
+    filter: rating === 'unrated' ? 'pending' : rating,
+    group: group_id,
+    sort,
+    filters,
+    panel: '',
+    page: 1,
+    span: 1,
+  })
+  window.scrollTo(0, 0)
 }

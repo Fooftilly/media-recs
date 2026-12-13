@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -48,7 +48,7 @@ class Rename(BaseModel):
     new: str
 
 
-class Edit(media.MediaFields):
+class Edit(media.OwnerMedia):
     title: str = Field(max_length=250)
     corrections: dict
     edit_version: int | None = None
@@ -86,7 +86,7 @@ def set_comment(library, item_id, comment, version, feedback):
 def bulk(library, body: Bulk):
     if body.action == "rate" and body.value not in ("", "like", "neutral", "dislike"):
         raise ValueError("Invalid rating.")
-    if body.action == "status" and body.value not in ("pending", "watched", "dismissed"):
+    if body.action == "status" and body.value not in get_args(media.ReviewStatus):
         raise ValueError("Invalid status.")
     with library.transaction() as db, record_edit(db, body.action, body.ids):
         for item in set(body.ids):
@@ -112,17 +112,29 @@ def edit(library, item_id: int, body: Edit):
     with library.transaction() as db:
         check_version(db, item_id, body.edit_version)
         row = db.execute(
-            "SELECT kind,media_type,creator,release_year FROM items WHERE id=?", (item_id,)
+            "SELECT kind,media_type,creator,release_year,screen FROM items WHERE id=?", (item_id,)
         ).fetchone()
         media_type = body.media_type or row["media_type"]
         creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
         year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
+        screen = row["screen"]
+        if "screen" in body.model_fields_set or media_type != row["media_type"]:
+            screen = body.screen.model_dump_json() if body.screen else "null"
         title = body.title.strip()
         key = media.work_key(media_type, title, creator, year) if row["kind"] == "work" else None
         try:
             db.execute(
-                "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=? WHERE id=?",
-                (title, json.dumps(body.corrections), media_type, creator, year, key, item_id),
+                "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
+                (
+                    title,
+                    json.dumps(body.corrections),
+                    media_type,
+                    creator,
+                    year,
+                    key,
+                    screen,
+                    item_id,
+                ),
             )
         except sqlite3.IntegrityError as error:
             if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:

@@ -64,7 +64,7 @@ revision inside the write transaction. Resume registers an initial zero
 position if absent. Recycle undo advances the restored playback revision.
 Portable replacement allocates new item IDs. Automatic completion must use
 the original item ID and playback revision. Reset playback, increment its
-revision and mark pending videos watched in one transaction. Never retry
+revision and mark pending or in-progress videos watched in one transaction. Never retry
 a stale completion against a fresh target. The watched grant allows
 watch_target to register a baseline and return only that ID and revision.
 Validate both inside the complete transaction. If an end overlaps an
@@ -193,6 +193,14 @@ directory must belong to the current user and exclude shared writes. Check
 existing database and sidecar files before opening. Use SQLite URI mode `rw`
 for subsequent connections so they cannot recreate a missing file with
 default permissions.
+
+The media-recs-core-27.1 schema adds `in_progress` to the review status
+constraint and `items.screen` for an optional JSON film or TV match. The
+owner-only `/screen/search` endpoint sends an explicit title query outside
+any transaction. Keep the response a draft until owner save, validate type
+and provider on writes and archive imports, and keep it separate from link
+refreshes. The FTS projection indexes both. Type changes clear stale matches.
+The owner page hash selects the media scope for both paging and rating counts.
 
 Bump schema.version in the same commit as any incompatible schema change.
 The launcher compares this contract before updating and verifies the existing

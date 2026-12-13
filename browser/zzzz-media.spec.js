@@ -35,3 +35,125 @@ test('log a book without a URL, edit, filter reading and mark it read on mobile'
   await expect(read).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
+
+test('bookmark a media page, preview a TV match and resume an in-progress series', async ({
+  page,
+}) => {
+  const searches = []
+  await page.route('**/screen/search', (route) => {
+    searches.push(route.request().postDataJSON())
+    return route.fulfill({
+      json: [
+        {
+          provider: 'TVmaze',
+          source_id: '22',
+          title: 'Grid Signals',
+          network: 'Telecast',
+          year: 2020,
+          genres: 'Drama',
+          series_status: 'Running',
+          runtime_minutes: 52,
+        },
+      ],
+    })
+  })
+  await page.goto('/#/media/tv_show')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await expect(page.locator('h1')).toHaveText('TV shows')
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Title or topic').fill('Grid Signals')
+  await dialog.getByLabel('Creator').fill('Owner credit')
+  expect(searches).toEqual([])
+  await dialog.getByRole('button', { name: 'Search TVmaze' }).click()
+  await dialog.getByRole('button', { name: 'Use Grid Signals 2020' }).click()
+  expect(searches).toEqual([{ media_type: 'tv_show', title: 'Grid Signals' }])
+  await expect(dialog.getByLabel('Creator')).toHaveValue('Owner credit')
+  await dialog.getByText('Save work').click()
+  const card = page.locator('article').filter({ hasText: 'Grid Signals' })
+  await expect(card).toContainText('TV show · Owner credit · 2020')
+  await card.locator('details.metadata > summary').click()
+  await expect(card.locator('.screen-details')).toContainText('Telecast')
+  await expect(card.getByRole('link', { name: 'TVmaze' })).toHaveAttribute(
+    'href',
+    'https://www.tvmaze.com/shows/22',
+  )
+  await card.getByRole('button', { name: 'In progress' }).click()
+  await expect(card.getByRole('button', { name: 'In progress' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.getByRole('link', { name: 'Films', exact: true }).click()
+  await expect(page).toHaveURL(/#\/media\/film$/)
+  await expect(card).toHaveCount(0)
+  await page.goBack()
+  await expect(card).toBeVisible()
+  await page.reload()
+  await expect(page.locator('h1')).toHaveText('TV shows')
+  await page.getByRole('navigation', { name: 'Shortcuts' }).getByText('In progress').click()
+  await expect(card.getByRole('button', { name: 'In progress' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await card.getByRole('button', { name: 'Edit details' }).click()
+  await expect(dialog.getByText('Channel ID')).toHaveCount(0)
+  await expect(dialog.getByText('Remove match')).toBeVisible()
+  await dialog.getByText('Cancel').click()
+  await card.getByRole('button', { name: 'Watched', exact: true }).click()
+  await expect(card).toHaveCount(0)
+  expect(searches).toHaveLength(1)
+})
+
+test('a film keeps its own credits and runtime when linked to a YouTube video', async ({
+  page,
+}) => {
+  await page.route('**/screen/search', (route) =>
+    route.fulfill({
+      json: [
+        {
+          provider: 'Wikidata',
+          source_id: 'Q101',
+          title: 'Long Lines',
+          year: 1995,
+          director: 'Jo East',
+          runtime_minutes: 95,
+        },
+        {
+          provider: 'Wikidata',
+          source_id: 'Q102',
+          title: 'Long Lines',
+          year: 2022,
+          director: 'Jo West',
+          runtime_minutes: 116,
+        },
+      ],
+    }),
+  )
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByPlaceholder('https://…').fill('https://youtu.be/filmclip123')
+  await dialog.getByLabel('Search title').fill('Long Lines')
+  await dialog.getByText('Search Wikidata').click()
+  await dialog.getByText('Use Long Lines 1995').click()
+  await expect(dialog.getByLabel('Year')).toHaveValue('1995')
+  await dialog.getByText('Search Wikidata').click()
+  await dialog.getByText('Use Long Lines 2022').click()
+  await expect(dialog.getByLabel('Year')).toHaveValue('2022')
+  await dialog.getByText('Save links').click()
+  const card = page.locator('article').filter({ hasText: 'Long Lines' })
+  await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
+  await expect(card.locator('.stamp')).toContainText('116 min')
+  await card.getByRole('button', { name: 'Edit details' }).click()
+  await expect(dialog.getByText('Search Wikidata')).toBeVisible()
+  await expect(dialog.getByText('YouTube metadata')).toBeHidden()
+  await dialog.getByText('Linked source details').click()
+  await expect(dialog.getByText('YouTube metadata')).toBeVisible()
+  await dialog.getByText('Remove match').click()
+  await dialog.getByText('Save details').click()
+  await expect(card.locator('.stamp')).toHaveText('Film')
+  await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
+})

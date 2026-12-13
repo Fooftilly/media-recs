@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { useLibrary } from '../useLibrary'
-import { applyView, useReport } from '../useReport'
+import { applyView, useLibrary } from '../useLibrary'
+import { useReport } from '../useReport'
 import BlockSource from './BlockSource.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()

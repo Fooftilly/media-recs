@@ -168,7 +168,10 @@ def apply(db, body):
 
 def mark_watched(db, item):
     with record_edit(db, "status", [item]):
-        db.execute("UPDATE items SET status='watched' WHERE id=? AND status='pending'", (item,))
+        db.execute(
+            "UPDATE items SET status='watched' WHERE id=? AND status IN ('pending','in_progress')",
+            (item,),
+        )
 
 
 class Video(BaseModel):

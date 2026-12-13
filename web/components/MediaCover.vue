@@ -1,5 +1,5 @@
 <script setup>
-import { mediaLabels } from '../media'
+import { mediaLabels, isScreen } from '../media'
 import {
   FileText,
   Play,
@@ -69,7 +69,13 @@ function domain(url) {
         alt=""
         v-thumbnail="{ id: item.id, api: ui.api }"
       />
-      <span class="stamp" v-if="!item.youtube_id">{{
+      <span class="stamp" v-if="isScreen(item.media_type)"
+        >{{ mediaLabels[item.media_type]
+        }}<template v-if="item.screen?.runtime_minutes">
+          · {{ item.screen.runtime_minutes }} min</template
+        ></span
+      >
+      <span class="stamp" v-else-if="!item.youtube_id">{{
         mediaLabels[item.media_type] || 'Web page'
       }}</span>
       <span class="stamp" v-else-if="item.metadata.duration_seconds != null">{{

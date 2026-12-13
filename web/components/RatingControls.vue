@@ -1,5 +1,5 @@
 <script setup>
-import { ThumbsUp, Meh, ThumbsDown, Clock, CircleCheck, CircleMinus } from '@lucide/vue'
+import { ThumbsUp, Meh, ThumbsDown, Clock, CircleCheck, CircleMinus, CirclePlay } from '@lucide/vue'
 import { completedLabel } from '../media'
 import { useLibrary, ratings } from '../useLibrary'
 const ui = useLibrary()
@@ -7,6 +7,7 @@ defineProps({ item: { type: Object, required: true } })
 const icons = { like: ThumbsUp, neutral: Meh, dislike: ThumbsDown }
 const statuses = [
   { value: 'pending', label: 'Pending', icon: Clock },
+  { value: 'in_progress', label: 'In progress', icon: CirclePlay },
   { value: 'watched', label: 'Watched', icon: CircleCheck },
   { value: 'dismissed', label: 'Dismissed', icon: CircleMinus },
 ]

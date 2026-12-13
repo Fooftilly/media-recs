@@ -10,7 +10,9 @@ Your connected assistant can recommend any format from your feedback across all 
    and media type. Add the creator, year, tags and your rating if known.
    **Unrated** keeps an existing item's rating. Each link in a batch gets the
    same type, or choose **Detect from link** for YouTube videos and web pages.
-2. Use **Media type** above the results. **All reading** includes books, papers,
+2. Open a media page above the results. On small screens, choose **Media type**.
+   Bookmark a page such as `/#/media/tv_show` or `/#/media/book`. Search, rating counts
+   and new entries follow the selected type. **All media** shows the combined library. **All reading** includes books, papers,
    articles and online texts. Edit details to classify a saved link. A documentary
    can have a YouTube link or a publisher page. Mark a book **Read**, music
    **Listened**, a course **Completed** or a film **Watched** separately from rating it.
@@ -51,7 +53,7 @@ to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-export YT_RECS_DB="$HOME/.yt-recs/media-library.sqlite3"
+export YT_RECS_DB="$HOME/.yt-recs/media-library-27.sqlite3"
 ./start.py --update --chatgpt --remember
 ```
 
@@ -179,8 +181,9 @@ web search and MCP search include the selected labels.
   metadata state, added or publication dates, language, duration, broadcast
   status, saved transcript text and review status. Sort by date added,
   publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
-- Use **pending**, **watched** and **dismissed** independently of the
-  rating. Dismissing a video keeps its record for duplicate detection.
+- Use **pending**, **in progress**, **watched** and **dismissed** independently of the
+  rating. Choose **In progress** under Shortcuts to resume books, papers, series or
+  other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
   **Statistics** shows like rate among rated agent picks and the share
   of all picks rated, watched, dismissed or liked. A dash means there is
   no denominator yet. Choose a topic and compare channels, overlapping
@@ -379,7 +382,7 @@ playback permission. Automatic features require separate opt-in.
   playback in the manager menu before tracking continues. If another tab
   clears the position, Resume keeps your current time. Restart seeks to zero.
 - Mark completed videos watched clears the saved position when playback
-  ends, even without position tracking. It changes only pending videos to
+  ends, even without position tracking. It changes pending and in-progress videos to
   watched. The manual Watched button leaves the position intact. A delayed
   completion cannot change a deleted and restored or re-added video. Update the
   userscript along with the app to get this protection. Neither playback
@@ -623,7 +626,27 @@ and any saved transcript. No MCP read triggers external retrieval.
 
 ## Metadata and privacy
 
-The assistant discovers media in chat. Entries without a URL stay offline.
+### Films, documentaries and TV shows
+
+In **Add media** or **Edit details**, choose one film, documentary or TV show.
+Enter a search title and choose **Search Wikidata** for films and documentaries
+or **Search TVmaze** for shows. Only this action sends the search title to
+the provider. No provider key is required. Review the year, director or network,
+choose the match and save. You can enter details manually if no match appears.
+Searches use English Wikidata descriptions and may miss some releases.
+
+The saved record includes the provider ID, available credits, genres, language,
+country, year and runtime (episode length for TV). TV records can include
+series status and a summary adapted from [TVmaze](https://www.tvmaze.com/)
+under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+Film records link to [Wikidata](https://www.wikidata.org/).
+**Linked source details** keeps trailer and web page information separate.
+Refreshing the link keeps your match. Removing the match keeps previously
+saved title, creator and year. Archives include the match and review status.
+
+### Link metadata
+
+Entries without a URL skip the background queue.
 For agent-submitted web pages, only an owner request triggers a metadata lookup. The web server fetches metadata
 in the background without a YouTube API key. It processes one entry at a
 time. If only MCP is running,

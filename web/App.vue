@@ -1,5 +1,6 @@
 <script setup>
-import MediaSelect from './components/MediaSelect.vue'
+import MediaPages from './components/MediaPages.vue'
+import { mediaPages } from './media'
 import { createLibrary, libraryKey, libraryTabs } from './useLibrary'
 import { computed, onUnmounted, provide, ref, toRefs } from 'vue'
 import {
@@ -44,7 +45,9 @@ const panels = {
   Agents: AgentAccess,
   Statistics: LibraryStats,
 }
-const filterCount = computed(() => Object.values(ui.filters).filter(Boolean).length)
+const filterCount = computed(
+  () => Object.keys(ui.filters).filter((k) => k !== 'media_type' && ui.filters[k]).length,
+)
 const small = window.matchMedia('(max-width: 840px)')
 const navigation = ref(!small.matches)
 function clearView() {
@@ -111,8 +114,10 @@ function deleteGroup() {
     <main :inert="writing" :class="{ selecting: ui.checked.length }">
       <div class="heading">
         <h1>
-          {{ libraryTabs.find((t) => t.id === filter).name
-          }}<span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
+          {{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
+          }}<span v-if="ui.filters.media_type && filter !== 'all'">
+            / {{ libraryTabs.find((t) => t.id === filter).name }}</span
+          ><span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
         </h1>
         <button
           class="filters"
@@ -142,7 +147,7 @@ function deleteGroup() {
           </button>
         </div>
       </div>
-      <div class="media-filter"><MediaSelect v-model="ui.filters.media_type" filter /></div>
+      <MediaPages />
       <div v-if="ui.filters.blocked" class="actions">
         <strong>Blocked videos</strong>
         <button @click="delete ui.filters.blocked">Back to library</button>

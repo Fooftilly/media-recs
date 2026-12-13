@@ -135,7 +135,8 @@ watch(
   <h3>Entire library</h3>
   <p>
     {{ ui.info.stats.total }} items · {{ ui.info.stats.rated }} rated ·
-    {{ ui.info.stats.watched }} completed · {{ ui.info.stats.dismissed }} dismissed
+    {{ ui.info.stats.in_progress }} in progress · {{ ui.info.stats.watched }} completed ·
+    {{ ui.info.stats.dismissed }} dismissed
   </p>
 </template>
 <style scoped>

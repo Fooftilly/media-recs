@@ -1,7 +1,9 @@
-import { computed, nextTick, reactive, toRefs } from 'vue'
+import { computed, watch, nextTick, reactive, toRefs } from 'vue'
 
 export function useEditor(ui, dialog) {
   const form = reactive({
+    screen: null,
+    generation: 0,
     mode: '',
     selected: null,
     comment: '',
@@ -33,8 +35,16 @@ export function useEditor(ui, dialog) {
       .filter(Boolean),
   )
 
+  watch(
+    [() => form.mediaType, () => urls.value.length > 1],
+    () => {
+      form.screen = null
+    },
+    { flush: 'sync' },
+  )
   function show(mode, item = null, text = '') {
     if (form.saving) return
+    form.generation++
     form.transcript = text
     form.selected = item
     form.comment = item?.user_comment || ''
@@ -44,6 +54,7 @@ export function useEditor(ui, dialog) {
     form.name = form.raw = form.title = ui.error = ''
     form.mediaType = item?.media_type || ui.filters?.media_type || ''
     if (form.mediaType === 'reading') form.mediaType = ''
+    form.screen = item?.screen || null
     form.creator = item?.creator || ''
     form.year = item?.release_year || ''
     if (mode === 'edit') {
@@ -68,6 +79,7 @@ export function useEditor(ui, dialog) {
     form.saving = true
     await ui.run(async () => {
       const media = {
+        ...(form.screen || form.selected?.screen ? { screen: form.screen } : {}),
         media_type: form.mediaType || null,
         creator: form.creator,
         release_year: form.year || null,

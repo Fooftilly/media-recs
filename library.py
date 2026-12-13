@@ -231,7 +231,7 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
+        db.execute("""SELECT items.youtube_id, items.screen, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
@@ -276,6 +276,7 @@ def initialize(db):
         media_type TEXT NOT NULL DEFAULT 'video',
         creator TEXT NOT NULL DEFAULT '',
         release_year INTEGER,
+        screen TEXT NOT NULL DEFAULT 'null',
         work_key TEXT UNIQUE,
         title TEXT NOT NULL,
         reason TEXT NOT NULL,
@@ -283,7 +284,7 @@ def initialize(db):
         rating TEXT CHECK(rating IN ('like','neutral','dislike')),
         user_comment TEXT NOT NULL DEFAULT '',
         feedback TEXT NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','watched','dismissed')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','watched','dismissed')),
         agent TEXT,
         session_id INTEGER REFERENCES recommendation_sessions(id)
             CHECK(session_id IS NULL OR (source='agent' AND kind!='work')),
@@ -328,7 +329,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
@@ -553,8 +554,8 @@ class Library:
                 result = db.execute(
                     f"""
                     INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
-                                      media_type,creator,release_year,metadata_status)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                                      media_type,creator,release_year,screen,metadata_status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
                 """,
                     (
                         key,
@@ -569,6 +570,9 @@ class Library:
                         media.classify(details.media_type, kind),
                         details.creator.strip(),
                         details.release_year,
+                        details.screen.model_dump_json()
+                        if isinstance(details, media.OwnerMedia) and details.screen
+                        else "null",
                         "manual"
                         if kind == "work" or (kind == "page" and source == "agent")
                         else "queued",
@@ -637,7 +641,7 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,media_type,creator,release_year,title,reason,source,rating,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,screen,creator,release_year,title,reason,source,rating,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
@@ -694,6 +698,7 @@ class Library:
                 row.pop("next_refresh", None)
                 row.pop("work_key", None)
                 row["feedback"] = json.loads(row["feedback"])
+                row["screen"] = json.loads(row["screen"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
                 meta = row["metadata"]

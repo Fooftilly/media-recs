@@ -1,0 +1,133 @@
+from unittest.mock import patch
+
+import httpx
+
+import metadata
+import screen_metadata
+from tests.support import VIDEO, LibraryCase
+
+
+def claim(**value):
+    return [{"mainsnak": {"datavalue": {"value": value}}}]
+
+
+class ScreenTests(LibraryCase):
+    def search(self, kind, title):
+        return self.owner.post("/screen/search", json=dict(media_type=kind, title=title))
+
+    def test_preview_then_save_and_restore_progress(self):
+        show = dict(
+            id=22,
+            name="Signals",
+            summary="<b>Lost</b> &amp; found",
+            webChannel=dict(name="Telecast"),
+            premiered="2020-08-01",
+            averageRuntime=52,
+            status="Running",
+            genres=["Drama"],
+            language="English",
+        )
+        with patch("screen_metadata.read", return_value=[dict(show=show)]) as read:
+            [record] = self.search("tv_show", "Signals").json()
+            self.assertEqual(read.call_args.args[1], screen_metadata.TVMAZE)
+            self.assertEqual(read.call_args.kwargs, dict(q="Signals"))
+        self.assertEqual(record["overview"], "Lost & found")
+        self.assertEqual(record["network"], "Telecast")
+        self.assertEqual(record["year"], 2020)
+        self.assertFalse(self.db.items())
+        data = dict(urls=[], title="Signals", media_type="tv_show", rating=None, screen=record)
+        self.owner.post("/items", json=data).raise_for_status()
+        self.owner.post(
+            "/items", json=dict(data, media_type="book", screen=None)
+        ).raise_for_status()
+        [item] = self.owner.get("/page?media_type=tv_show").json()["items"]
+        self.owner.post(
+            "/bulk",
+            json=dict(
+                action="status", value="in_progress", ids=[1], versions={"1": item["edit_version"]}
+            ),
+        ).raise_for_status()
+        page = self.owner.get(
+            "/library?media_type=tv_show&status=in_progress&query=Telecast&min_minutes=50&language=English"
+        ).json()
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["counts"]["all"], 1)
+        self.assertEqual(page["stats"]["in_progress"], 1)
+        self.assertEqual(
+            self.call("list_items", filters={"status": "in_progress"})["items"][0]["screen"][
+                "network"
+            ],
+            "Telecast",
+        )
+        for fmt in ("json", "csv"):
+            text = self.owner.get("/export/" + fmt).text
+            self.owner.post(
+                "/import", json=dict(mode="restore", format=fmt, text=text)
+            ).raise_for_status()
+            [restored] = self.owner.get("/page?status=in_progress").json()["items"]
+            self.assertEqual(restored["screen"], record)
+            self.assertIsNone(restored["rating"])
+
+    def test_film_credits_separate_from_link_and_clear_on_reclassification(self):
+        hit = dict(id="Q10", label="The Grid", description="2002 film")
+        claims = dict(
+            P31=claim(id="Q11424"),
+            P57=claim(id="Q11"),
+            P577=claim(time="+2002-01-01T00:00:00Z", precision=11),
+            P2047=claim(unit="http://www.wikidata.org/entity/Q7727", amount="+107"),
+        )
+        with patch(
+            "screen_metadata.read",
+            side_effect=[
+                {"search": [hit, dict(id="Q12", label="Book", description="a novel")]},
+                {"entities": {"Q10": {"claims": claims}}},
+                {"entities": {"Q11": {"labels": {"en": {"value": "Jo North"}}}}},
+            ],
+        ) as read:
+            [record] = self.search("film", "The Grid").json()
+            self.assertEqual(read.call_args_list[1].kwargs["ids"], "Q10")
+            self.assertEqual(read.call_args_list[2].kwargs["ids"], "Q11")
+        self.assertEqual(
+            (record["director"], record["year"], record["runtime_minutes"]), ("Jo North", 2002, 107)
+        )
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[VIDEO], title="My title", media_type="film", rating=None, screen=record
+            ),
+        ).raise_for_status()
+        self.owner.post("/items/1/refresh").raise_for_status()
+        with patch("metadata.fetch", return_value={"title": "Trailer", "duration_seconds": 60}):
+            self.assertTrue(metadata.process_one(self.db))
+        [item] = self.owner.get("/page?min_minutes=100").json()["items"]
+        self.assertEqual(item["screen"], record)
+        self.assertEqual(item["metadata"]["title"], "Trailer")
+        self.assertEqual(item["title"], "My title")
+        payload = dict(title="Changed", corrections={}, edit_version=item["edit_version"])
+        self.owner.put("/items/1/details", json=payload).raise_for_status()
+        [item] = self.db.items()
+        self.assertEqual(item["screen"], record)
+        self.assertEqual(
+            self.owner.put("/items/1/details", json=dict(payload, screen=None)).status_code, 409
+        )
+        self.owner.put(
+            "/items/1/details",
+            json=dict(payload, media_type="video", edit_version=item["edit_version"]),
+        ).raise_for_status()
+        self.assertIsNone(self.db.items()[0]["screen"])
+        self.assertEqual(self.owner.get("/page?query=North").json()["total"], 0)
+
+    def test_invalid_inputs_and_provider_outage_leave_library_unchanged(self):
+        with patch("screen_metadata.read", side_effect=httpx.ReadTimeout("Timeout")) as read:
+            self.assertEqual(self.search("book", "Example").status_code, 422)
+            self.assertEqual(self.search("film", "  ").status_code, 422)
+            read.assert_not_called()
+            self.assertEqual(self.search("documentary", "Example").status_code, 502)
+        data = dict(urls=[], title="Example", media_type="film", rating=None)
+        for provider, source in [("TVmaze", "1"), ("Wikidata", "https://example.org/")]:
+            response = self.owner.post(
+                "/items",
+                json=dict(data, screen=dict(provider=provider, source_id=source, title="Example")),
+            )
+            self.assertEqual(response.status_code, 422)
+        self.assertFalse(self.db.items())

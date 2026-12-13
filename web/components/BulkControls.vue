@@ -45,7 +45,8 @@ watch(
 const valid = computed(() => {
   if (operation.value === 'rate') return bulkValue.value !== null
   if (operation.value === 'group') return groups.value.some((g) => g.id === bulkValue.value)
-  if (operation.value === 'status') return options.status.includes(bulkValue.value)
+  if (operation.value === 'status')
+    return options.status.some((s) => (s.id ?? s) === bulkValue.value)
   if (operation.value === 'tag') return /[^,\s]/.test(bulkValue.value)
   return true
 })

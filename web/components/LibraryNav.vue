@@ -21,8 +21,7 @@ import {
   Bot,
   Settings2,
 } from '@lucide/vue'
-import { applyView } from '../useReport'
-import { useLibrary, libraryTabs } from '../useLibrary'
+import { applyView, useLibrary, libraryTabs } from '../useLibrary'
 const ui = useLibrary()
 const icons = {
   all: Library,
@@ -45,6 +44,12 @@ const panels = [
 const emit = defineEmits(['navigate'])
 function navigate(key, value) {
   ui[key] = value
+  emit('navigate')
+}
+function toggleProgress() {
+  const spec = ui.filters.media_type ? { media_type: ui.filters.media_type } : {}
+  if (ui.filters.status !== 'in_progress') spec.status = 'in_progress'
+  applyView(ui, spec)
   emit('navigate')
 }
 function open(view) {
@@ -70,10 +75,16 @@ function forget(view) {
         :aria-pressed="ui.filter === tab.id"
         @click="navigate('filter', tab.id)"
       >
-        <component :is="icons[tab.id]" />{{ tab.name }} <b>{{ ui.info.counts[tab.id] }}</b>
+        <component :is="icons[tab.id]" />{{
+          tab.id === 'all' && ui.filters.media_type ? 'All ratings' : tab.name
+        }}
+        <b>{{ ui.info.counts[tab.id] }}</b>
       </button>
     </nav>
     <nav aria-label="Shortcuts">
+      <button :aria-pressed="ui.filters.status === 'in_progress'" @click="toggleProgress">
+        <Clock />In progress
+      </button>
       <button
         :aria-pressed="!!ui.filters.later"
         @click="

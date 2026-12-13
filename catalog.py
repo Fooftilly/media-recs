@@ -9,9 +9,9 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from media import READING, MediaFilter
+from media import READING, MediaFilter, ReviewStatus
 
-# Agent pages require an explicit owner request. Title-only works have no lookup.
+# Agent pages require an explicit owner request. Title-only works skip the link queue.
 AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
 
 # Only read queries accept the virtual Ungrouped section.
@@ -24,7 +24,7 @@ class Filters(BaseModel):
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
     kind: Literal["video", "page", "work"] | None = None
     media_type: MediaFilter | None = None
-    status: Literal["pending", "watched", "dismissed"] | None = None
+    status: ReviewStatus | None = None
     channel: str | None = None
     since: date | None = None
     until: date | None = None
@@ -104,7 +104,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -121,6 +121,7 @@ def install(db):
     )
     db.execute("""CREATE VIEW documents AS
         SELECT i.id, i.title||' '||i.media_type||' '||i.creator||' '||coalesce(i.release_year,'')||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
+        coalesce((SELECT group_concat(value,' ') FROM json_each(i.screen)),'')||' '||
         coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
@@ -132,7 +133,7 @@ def install(db):
             "id",
             [
                 "INSERT",
-                "UPDATE OF title,media_type,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
+                "UPDATE OF title,media_type,screen,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
                 "DELETE",
             ],
         ),
@@ -163,6 +164,14 @@ def search_words(query):
 def transcript_or_none(text):
     """Preserve formatting when a transcript contains non-whitespace text."""
     return text if text and not text.isspace() else None
+
+
+# Trailer length and language describe the link, not the work.
+SCREEN_WORK = "screen != 'null'"
+DURATION = f"""CASE WHEN {SCREEN_WORK} THEN json_extract(screen,'$.runtime_minutes')*60
+    ELSE coalesce(json_extract(corrections,'$.duration_seconds'),json_extract(metadata,'$.duration_seconds')) END"""
+LANGUAGE = f"""CASE WHEN {SCREEN_WORK} THEN json_extract(screen,'$.language')
+    ELSE json_extract(json_patch(metadata,corrections),'$.language') END"""
 
 
 def criteria(filters, query):
@@ -204,13 +213,11 @@ def criteria(filters, query):
         tests.append("kind='video'")
     for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
         if minutes:
-            tests.append(f"json_extract({meta},'$.duration_seconds'){op}?")
+            tests.append(f"{DURATION}{op}?")
             args.append(minutes * 60)
     if language := (filters.language or "").strip().casefold().replace("_", "-"):
         # Match en and en-GB for en, without treating user punctuation as SQL wildcards.
-        tests.append(
-            f"instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1"
-        )
+        tests.append(f"instr(replace(fold(trim({LANGUAGE})),'_','-')||'-',?)=1")
         args.append(language + "-")
     if filters.live_status:
         tests.append(f"json_extract({meta},'$.live_status')=?")
@@ -392,6 +399,8 @@ def compact(item):
             "has_transcript",
         )
     }
+    if item.get("screen"):
+        data["screen"] = {k: v for k, v in item["screen"].items() if k != "overview" and v}
     if "evidence" in item:
         data["evidence"] = item["evidence"]
     data["metadata"] = {
