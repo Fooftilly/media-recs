@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.4.1
+// @version      2.4.2
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -560,7 +560,7 @@
   function clearPlacement(button) {
     const previous = placements.get(button)
     if (!previous) return
-    previous.observer?.disconnect()
+    previous.cleanup?.()
     previous.image?.classList.remove('yt-recs-image')
     previous.host.classList.remove('yt-recs-thumbnail')
     button.style.removeProperty('left')
@@ -603,9 +603,29 @@
       if (button.style.left !== left) button.style.left = left
       if (button.style.top !== top) button.style.top = top
     }
-    placement.observer = new ResizeObserver(placement.align)
-    placement.observer.observe(host)
-    placement.observer.observe(image)
+    // A breakpoint can move a fixed-size thumbnail without resizing either box.
+    // Only visible fallback bookmarks need layout and viewport listeners.
+    const sizes = new ResizeObserver(placement.align)
+    const layout = new MutationObserver(placement.align)
+    const stop = () => {
+      sizes.disconnect()
+      layout.disconnect()
+      window.removeEventListener('resize', placement.align)
+    }
+    const visibility = new IntersectionObserver((entries) => {
+      if (!entries.at(-1).isIntersecting || placements.get(button) !== placement) return stop()
+      window.addEventListener('resize', placement.align)
+      for (const node of new Set([card, host, image])) {
+        sizes.observe(node)
+        layout.observe(node, { attributes: true, attributeFilter: ['class', 'style'] })
+      }
+      placement.align()
+    })
+    visibility.observe(image)
+    placement.cleanup = () => {
+      visibility.disconnect()
+      stop()
+    }
   }
 
   const icons = {

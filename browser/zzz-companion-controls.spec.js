@@ -128,6 +128,11 @@ for (const fallback of [false, true]) {
         })
       }
       await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
+      await page.setViewportSize({ width: 1200, height: 700 })
+      await page.addStyleTag({
+        content:
+          '@media (max-width: 1000px) { yt-lockup-view-model > div { justify-content: flex-end } }',
+      })
       await page.evaluate((id) => {
         const item = document.createElement('yt-lockup-view-model')
         item.innerHTML = `<div dir="rtl" style="display:flex;width:640px;padding:13px 20px;border:2px solid">
@@ -149,6 +154,18 @@ for (const fallback of [false, true]) {
       await row.evaluate((node) => (node.style.width = '480px'))
       await checkPosition()
       await row.evaluate((node) => (node.dir = 'ltr'))
+      await checkPosition()
+      // A media query moves the link without resizing either observed box.
+      const originalRow = await row.boundingBox()
+      const originalImage = await thumbnail.boundingBox()
+      await page.setViewportSize({ width: 900, height: 700 })
+      expect(await row.boundingBox()).toEqual(originalRow)
+      const moved = await thumbnail.boundingBox()
+      expect(moved.x).toBeGreaterThan(originalImage.x)
+      expect(moved).toEqual({ ...originalImage, x: moved.x })
+      await checkPosition()
+      // YouTube can also move the thumbnail by changing only the row's layout.
+      await row.evaluate((node) => (node.style.justifyContent = 'center'))
       await checkPosition()
       await thumbnail.hover()
       await button.click()
