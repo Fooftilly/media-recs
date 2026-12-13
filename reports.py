@@ -6,6 +6,7 @@ from fastapi import HTTPException, Query
 
 from browse import HEALTH, Browse, conditions
 from catalog import BLOCKED_VIDEO, CHANNEL_IDENTITY, channel_field, compact
+from media import MediaFilter
 from organizer import rows
 
 NAME = channel_field("channel")
@@ -33,10 +34,10 @@ def summary(db):
     }
 
 
-def health(db):
+def health(db, *, media_type: MediaFilter | None = None):
     counts = {}
     for key in HEALTH:
-        clause, args = conditions(Browse(health=key))
+        clause, args = conditions(Browse(health=key, media_type=media_type))
         counts[key] = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
     return counts
 
@@ -197,6 +198,7 @@ def routes(app, library):
         q: str = "",
         offset: int = Query(0, ge=0, le=10000000),
         rare: bool = False,
+        media_type: MediaFilter | None = None,
     ):
         # Free-text searches are bounded separately from exact keys returned by channels().
         if kind != "creator" and len(q) > 250:
@@ -208,4 +210,4 @@ def routes(app, library):
                 return channels(db, q, offset)
             if kind == "creator":
                 return profile(db, q)
-            return {"summary": summary(db), "health": health(db)}
+            return {"summary": summary(db), "health": health(db, media_type=media_type)}

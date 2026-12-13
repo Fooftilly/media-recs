@@ -478,3 +478,45 @@ test('shortcuts and Organize stay on the media page while saved views use their 
   await expect(page).toHaveURL(/#\/media\/all$/)
   await expect(titles).toHaveText(['Lunar West', 'Lunar book', 'Lunar East'])
 })
+
+test('each health count opens the same number of results on Films and All reading', async ({
+  page,
+  request,
+}) => {
+  const items = ['film', 'film', 'book', 'article'].map((media_type, i) => ({
+    url: 'https://example.org/health-scope/' + i,
+    title: i < 2 ? 'Coastal Survey Film' : 'Coastal Survey Text',
+    media_type,
+    metadata_status: i % 2 ? 'unavailable' : 'manual',
+  }))
+  const imported = await request.post('/import', {
+    headers: { Authorization: 'Bearer test-owner' },
+    data: {
+      mode: 'merge',
+      format: 'json',
+      text: JSON.stringify({ version: 'yt-recs/1', items, groups: [], rules: [] }),
+    },
+  })
+  expect(imported.ok()).toBeTruthy()
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  for (const [type, heading] of [
+    ['film', 'Films'],
+    ['reading', 'All reading'],
+  ]) {
+    if (type === 'reading') await page.getByRole('link', { name: heading, exact: true }).click()
+    await expect(page.locator('h1')).toHaveText(heading)
+    for (const label of ['Missing metadata', 'Possible duplicates', 'Untagged', 'Unavailable']) {
+      await page.getByRole('button', { name: 'Organize', exact: true }).click()
+      const button = page.getByRole('button', { name: new RegExp('^' + label + ' · ') })
+      const count = Number((await button.innerText()).split('·')[1])
+      expect(count).toBeGreaterThan(0)
+      await button.click()
+      await expect(page.locator('.position [role=status]')).toHaveText(
+        new RegExp(' of ' + count + '$'),
+      )
+      await expect(page).toHaveURL(new RegExp('#/media/' + type + '$'))
+    }
+  }
+})

@@ -522,3 +522,29 @@ class MediaTests(LibraryCase):
         ).raise_for_status()
         self.assertIsNone(self.owner.get("/page").json()["items"][0]["excluded"])
         self.assertEqual([r["id"] for r in self.owner.get("/path?topic=routing").json()], [1])
+
+    def test_health_matches_media_destinations_and_keeps_agent_totals_global(self):
+        self.add(tags=[])
+        self.add(media_type="paper", title="Power paper", tags=[])
+        self.add(media_type="film", title="Power film")
+        channel = "UC" + "q" * 22
+        hidden = self.add(urls=[VIDEO], media_type="film", title="Hidden film", tags=[])
+        self.owner.put(
+            f"/items/{hidden['id']}/details",
+            json=dict(title="Hidden film", corrections={"channel_id": channel}),
+        ).raise_for_status()
+        self.owner.post("/rules", json=dict(kind="channel", value=channel)).raise_for_status()
+        for scope, untagged in (("film", 0), ("book", 1), ("reading", 2)):
+            report = self.owner.get("/organize", params=dict(kind="health", media_type=scope))
+            report.raise_for_status()
+            counts = report.json()["health"]
+            self.assertEqual(counts["untagged"], untagged)
+            for key, count in counts.items():
+                page = self.owner.get("/page", params=dict(health=key, media_type=scope))
+                self.assertEqual(page.json()["total"], count, (scope, key))
+        global_counts = self.owner.get("/organize?kind=health").json()["health"]
+        self.assertEqual(global_counts["untagged"], 2)
+        self.assertEqual(self.call("get_library_health"), global_counts)
+        self.assertEqual(
+            self.owner.get("/organize?kind=health&media_type=invalid").status_code, 422
+        )
