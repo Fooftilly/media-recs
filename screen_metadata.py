@@ -119,7 +119,7 @@ async def films(client, title):
         return data["entities"]
 
     records = await entities([r["id"] for r in hits], "claims")
-    # Resolve credits in one bounded label request, preserving result order.
+    # Resolve credits in bounded label batches, preserving result order.
     candidates = []
     ids = {}
     for hit in hits:
@@ -137,10 +137,14 @@ async def films(client, title):
             ("country", "P495"),
             ("language", "P364"),
         ):
-            credits[field] = [v["id"] for v in values(record, prop)][:2]
+            limit = 10 if field == "language" else 2
+            credits[field] = [v["id"] for v in values(record, prop)][:limit]
             ids.update(dict.fromkeys(credits[field]))
         candidates.append((hit, record, credits))
-    labels = await entities(ids, "labels") if ids else {}
+    labels = {}
+    keys = list(ids)
+    for start in range(0, len(keys), 50):
+        labels.update(await entities(keys[start : start + 50], "labels"))
 
     def names(keys):
         return ", ".join(

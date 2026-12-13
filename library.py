@@ -411,6 +411,9 @@ class Library:
             lambda text: catalog.transcript_or_none(text) is not None,
             deterministic=True,
         )
+        db.create_function(
+            "screen_language_matches", 2, media.screen_language_matches, deterministic=True
+        )
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(

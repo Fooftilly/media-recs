@@ -97,6 +97,8 @@ defineExpose({ show })
           </div>
           <MetadataEditor
             v-if="mode === 'edit'"
+            :key="generation + mediaType"
+            :matched="!!screen"
             :item="currentItem"
             :media-type="mediaType"
             v-model:title="title"
@@ -104,7 +106,7 @@ defineExpose({ show })
           />
           <ScreenLookup
             v-if="isScreen(mediaType) && (mode === 'edit' || urls.length <= 1)"
-            :key="generation + mediaType"
+            :key="'lookup-' + generation + mediaType"
             :type="mediaType"
             :fallback="selected?.metadata?.title || ''"
             v-model:screen="screen"

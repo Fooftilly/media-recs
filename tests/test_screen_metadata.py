@@ -51,6 +51,8 @@ class ScreenTests(LibraryCase):
             "/library?media_type=tv_show&status=in_progress&query=Telecast&min_minutes=50&language=English"
         ).json()
         self.assertEqual(page["total"], 1)
+        self.assertEqual(self.owner.get("/page?language=en").json()["total"], 1)
+        self.assertEqual(self.owner.get("/page?language=en-GB").json()["total"], 0)
         self.assertEqual(page["counts"]["all"], 1)
         self.assertEqual(page["stats"]["in_progress"], 1)
         self.assertEqual(
@@ -73,6 +75,7 @@ class ScreenTests(LibraryCase):
         claims = dict(
             P31=claim(id="Q11424"),
             P57=claim(id="Q11"),
+            P364=claim(id="Q12") + claim(id="Q13") + claim(id="Q14"),
             P577=claim(time="+2002-01-01T00:00:00Z", precision=11),
             P2047=claim(unit="http://www.wikidata.org/entity/Q7727", amount="+107"),
         )
@@ -81,12 +84,22 @@ class ScreenTests(LibraryCase):
             side_effect=[
                 {"search": [hit, dict(id="Q12", label="Book", description="a novel")]},
                 {"entities": {"Q10": {"claims": claims}}},
-                {"entities": {"Q11": {"labels": {"en": {"value": "Jo North"}}}}},
+                {
+                    "entities": {
+                        qid: {"labels": {"en": {"value": label}}}
+                        for qid, label in [
+                            ("Q11", "Jo North"),
+                            ("Q12", "French"),
+                            ("Q13", "English"),
+                            ("Q14", "Serbian language"),
+                        ]
+                    }
+                },
             ],
         ) as read:
             [record] = self.search("film", "The Grid").json()
             self.assertEqual(read.call_args_list[1].kwargs["ids"], "Q10")
-            self.assertEqual(read.call_args_list[2].kwargs["ids"], "Q11")
+            self.assertEqual(read.call_args_list[2].kwargs["ids"], "Q11|Q12|Q13|Q14")
         self.assertEqual(
             (record["director"], record["year"], record["runtime_minutes"]), ("Jo North", 2002, 107)
         )
@@ -103,6 +116,12 @@ class ScreenTests(LibraryCase):
         self.assertEqual(item["screen"], record)
         self.assertEqual(item["metadata"]["title"], "Trailer")
         self.assertEqual(item["title"], "My title")
+        for language in ("fr", "EN", "sr"):
+            self.assertEqual(self.owner.get("/page?language=" + language).json()["total"], 1)
+            self.assertEqual(
+                len(self.call("list_items", filters={"language": language})["items"]), 1
+            )
+        self.assertEqual(self.owner.get("/page?language=it").json()["total"], 0)
         payload = dict(title="Changed", corrections={}, edit_version=item["edit_version"])
         self.owner.put("/items/1/details", json=payload).raise_for_status()
         [item] = self.db.items()

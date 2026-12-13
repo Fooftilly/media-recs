@@ -2,8 +2,10 @@
 
 import json
 import unicodedata
+from functools import cache
 from typing import Annotated, Literal
 
+from babel import Locale
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MediaType = Literal[
@@ -32,6 +34,32 @@ class MediaFields(BaseModel):
     release_year: int | None = Field(default=None, ge=1, le=9999)
 
 
+@cache
+def _language_codes():
+    # Both providers supply English names. Keep the labels for display and search.
+    codes = {
+        name.casefold(): code.replace("_", "-").lower()
+        for code, name in Locale("en").languages.items()
+    }
+    codes.update(
+        {"mandarin chinese": "zh", "standard chinese": "zh", "modern standard arabic": "ar"}
+    )
+    return codes
+
+
+def screen_language_matches(labels, query):
+    codes = _language_codes()
+
+    def normalize(label):
+        name = label.strip().casefold().removesuffix(" language")
+        return codes.get(name, name.replace("_", "-")) + "-"
+
+    prefix = normalize(query)
+    return any(
+        normalize(label).startswith(prefix) for label in (labels or "").split(",") if label.strip()
+    )
+
+
 class ScreenDetails(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     provider: Literal["Wikidata", "TVmaze"]
@@ -40,7 +68,7 @@ class ScreenDetails(BaseModel):
     year: int | None = Field(default=None, ge=1, le=9999)
     overview: str = Field(default="", max_length=4000)
     genres: str = Field(default="", max_length=400)
-    language: str = Field(default="", max_length=200)
+    language: str = Field(default="", max_length=1000)
     country: str = Field(default="", max_length=200)
     director: str = Field(default="", max_length=400)
     network: str = Field(default="", max_length=200)

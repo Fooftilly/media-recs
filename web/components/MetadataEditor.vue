@@ -5,7 +5,11 @@ import { RotateCcw } from '@lucide/vue'
 import { useLibrary } from '../useLibrary'
 
 const ui = useLibrary()
-const props = defineProps({ mediaType: String, item: { type: Object, required: true } })
+const props = defineProps({
+  mediaType: String,
+  matched: Boolean,
+  item: { type: Object, required: true },
+})
 const title = defineModel('title')
 const fixes = defineModel('fixes', { required: true })
 const video = computed(() => !!props.item.youtube_id)
@@ -50,9 +54,12 @@ function edit(key, input) {
     />
     <span v-if="item.url">Leave blank to use the {{ video ? 'video' : 'page' }} title.</span>
   </label>
-  <component :is="isScreen(mediaType) && item.url ? 'details' : 'div'">
-    <summary v-if="isScreen(mediaType) && item.url">Linked source details</summary>
-    <div class="source-head">
+  <component :is="isScreen(mediaType) ? 'details' : 'div'">
+    <summary v-if="isScreen(mediaType)">
+      {{ item.url ? 'Linked source details' : 'Manual details' }}
+    </summary>
+    <p v-if="matched">The selected match supplies runtime and language until you remove it.</p>
+    <div v-if="item.url || !isScreen(mediaType)" class="source-head">
       <h3>{{ video ? 'YouTube metadata' : item.url ? 'Page metadata' : 'Work details' }}</h3>
       <span class="state" :class="item.metadata_status">{{ item.metadata_status }}</span>
     </div>

@@ -170,8 +170,6 @@ def transcript_or_none(text):
 SCREEN_WORK = "screen != 'null'"
 DURATION = f"""CASE WHEN {SCREEN_WORK} THEN json_extract(screen,'$.runtime_minutes')*60
     ELSE coalesce(json_extract(corrections,'$.duration_seconds'),json_extract(metadata,'$.duration_seconds')) END"""
-LANGUAGE = f"""CASE WHEN {SCREEN_WORK} THEN json_extract(screen,'$.language')
-    ELSE json_extract(json_patch(metadata,corrections),'$.language') END"""
 
 
 def criteria(filters, query):
@@ -217,8 +215,9 @@ def criteria(filters, query):
             args.append(minutes * 60)
     if language := (filters.language or "").strip().casefold().replace("_", "-"):
         # Match en and en-GB for en, without treating user punctuation as SQL wildcards.
-        tests.append(f"instr(replace(fold(trim({LANGUAGE})),'_','-')||'-',?)=1")
-        args.append(language + "-")
+        tests.append(f"""CASE WHEN {SCREEN_WORK} THEN screen_language_matches(json_extract(screen,'$.language'),?)
+            ELSE instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1 END""")
+        args.extend([language, language + "-"])
     if filters.live_status:
         tests.append(f"json_extract({meta},'$.live_status')=?")
         args.append(filters.live_status)
