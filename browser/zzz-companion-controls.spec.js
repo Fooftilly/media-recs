@@ -76,6 +76,268 @@ async function click(page, label) {
   await page.mouse.click(x, y)
 }
 
+test('channel thumbnail save stays opposite Watch Later and does not open the link', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, '@lab', {}, () => ({ inserted: true }))
+  await page.evaluate((id) => {
+    const item = document.createElement('ytd-rich-item-renderer')
+    item.innerHTML = `<yt-lockup-view-model style="display:block;padding:12px;width:320px">
+      <div style="position:relative">
+        <a class="yt-lockup-view-model__content-image" href="/watch?v=${id}">
+          <yt-thumbnail-view-model style="display:block;height:180px;background:#888"></yt-thumbnail-view-model>
+        </a>
+        <button style="position:absolute;right:4px;top:4px">Watch Later</button>
+      </div>
+      <h3><a href="/watch?v=${id}">Network talk</a></h3></yt-lockup-view-model>`
+    item.addEventListener('click', () => (window.opened = true))
+    document.querySelector('ytd-video-renderer').replaceWith(item)
+  }, second)
+  const thumbnail = page.locator('yt-thumbnail-view-model')
+  const button = page.getByRole('button', { name: 'Save to media-recs' })
+  const before = await page.locator('h3').boundingBox()
+  await expect(button).toHaveCSS('opacity', '0')
+  await thumbnail.hover()
+  await expect(button).toHaveCSS('opacity', '1')
+  await expect(button).toHaveAttribute('title', 'Save to media-recs')
+  await expect(button.locator('svg')).toBeVisible()
+  await expect(page.locator('a .yt-recs-card')).toHaveCount(0)
+  const box = await thumbnail.boundingBox()
+  expect(await button.boundingBox()).toEqual({ x: box.x + 4, y: box.y + 4, width: 32, height: 32 })
+  expect(await page.locator('h3').boundingBox()).toEqual(before)
+  await button.click()
+  await expect(page.locator('.yt-recs-card')).toHaveAccessibleName('✓ Saved to media-recs')
+  expect(await page.evaluate(() => window.opened)).toBeFalsy()
+  expect(await page.evaluate(() => window.sent)).toEqual([
+    { video_id: second, title: 'Network talk', key: 'Bearer ' + original },
+  ])
+  await page.getByRole('button', { name: 'Watch Later' }).click()
+  expect(await page.evaluate(() => window.opened)).toBe(true)
+})
+
+function disableCssAnchors() {
+  const supports = CSS.supports.bind(CSS)
+  CSS.supports = (...args) => !args[0].startsWith('anchor-scope') && supports(...args)
+}
+
+for (const fallback of [false, true]) {
+  test(
+    'bookmark follows a padded horizontal thumbnail in RTL and LTR' +
+      (fallback ? ' without CSS anchors' : ''),
+    async ({ page, request }) => {
+      if (fallback) await page.addInitScript(disableCssAnchors)
+      await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
+      await page.setViewportSize({ width: 1200, height: 700 })
+      await page.addStyleTag({
+        content:
+          '@media (max-width: 1000px) { yt-lockup-view-model > div { justify-content: flex-end } }',
+      })
+      await page.evaluate((id) => {
+        const item = document.createElement('yt-lockup-view-model')
+        item.innerHTML = `<div dir="rtl" style="display:flex;width:640px;padding:13px 20px;border:2px solid">
+        <a class="yt-lockup-view-model__content-image" style="width:240px;height:135px" href="/watch?v=${id}"></a>
+        <h3>Network talk</h3>
+      </div>`
+        document.querySelector('ytd-video-renderer').replaceWith(item)
+      }, second)
+      const row = page.locator('yt-lockup-view-model > div')
+      const thumbnail = row.locator('a')
+      const button = row.locator('button.yt-recs-card')
+      await expect(button).toHaveCount(1)
+      await expect(row.locator('a button')).toHaveCount(0)
+      async function checkPosition() {
+        const box = await thumbnail.boundingBox()
+        await expect.poll(() => button.boundingBox()).toMatchObject({ x: box.x + 4, y: box.y + 4 })
+      }
+      await checkPosition()
+      // YouTube redraws these same nodes with fresh class lists.
+      await thumbnail.evaluate((node) => {
+        node.className = 'yt-lockup-view-model__content-image refreshed'
+        node.parentElement.className = 'yt-lockup-view-model--horizontal refreshed'
+      })
+      await checkPosition()
+      await row.evaluate((node) => (node.style.width = '480px'))
+      await checkPosition()
+      await row.evaluate((node) => node.removeAttribute('dir'))
+      await checkPosition()
+      // A media query moves the link without resizing either observed box.
+      const originalRow = await row.boundingBox()
+      const originalImage = await thumbnail.boundingBox()
+      await page.setViewportSize({ width: 900, height: 700 })
+      expect(await row.boundingBox()).toEqual(originalRow)
+      const moved = await thumbnail.boundingBox()
+      expect(moved.x).toBeGreaterThan(originalImage.x)
+      expect(moved).toEqual({ ...originalImage, x: moved.x })
+      await checkPosition()
+      // YouTube can also move the thumbnail by changing only the row's layout.
+      await row.evaluate((node) => (node.style.justifyContent = 'center'))
+      await checkPosition()
+      const centered = await thumbnail.boundingBox()
+      await page.evaluate(() => (document.documentElement.dir = 'rtl'))
+      expect((await thumbnail.boundingBox()).x).not.toBe(centered.x)
+      await checkPosition()
+      await thumbnail.hover()
+      await button.click()
+      expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([second])
+    },
+  )
+}
+
+test('fallback watches offscreen thumbnails but releases removed cards on navigation', async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(disableCssAnchors)
+  await page.addInitScript(() => {
+    window.watched = new Set()
+    window.IntersectionObserver = class extends IntersectionObserver {
+      observe(node) {
+        window.watched.add(this)
+        super.observe(node)
+      }
+      disconnect() {
+        window.watched.delete(this)
+        super.disconnect()
+      }
+    }
+  })
+  await fixture(page, request, '@lab/videos')
+  await page.evaluate((id) => {
+    document.body.style.height = '3000px'
+    const row = document.createElement('yt-lockup-view-model')
+    row.style.cssText = 'display:flex;width:500px'
+    row.innerHTML = `<a id="thumbnail" href="/watch?v=${id}" style="width:200px;height:120px"></a>`
+    document.querySelector('ytd-video-renderer').replaceWith(row)
+  }, first)
+  const count = () => page.evaluate(() => window.watched.size)
+  await expect.poll(count).toBe(1)
+  const thumbnail = page.locator('#thumbnail')
+  await page.evaluate(() => window.scrollTo(0, 1500))
+  await expect(thumbnail).not.toBeInViewport()
+  expect(await count()).toBe(1)
+  await page.evaluate((id) => {
+    history.pushState({}, '', '/watch?v=' + id)
+    document.querySelector('yt-lockup-view-model').remove()
+  }, first)
+  await expect.poll(count).toBe(0)
+})
+
+test('search thumbnail save supports keyboard focus and recycled video cards', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
+  await page.evaluate((id) => {
+    const thumb = document.createElement('ytd-thumbnail')
+    thumb.style.cssText = 'display:block;width:240px;height:135px'
+    thumb.innerHTML = `<a id="thumbnail" href="/watch?v=${id}">Preview</a>`
+    document.querySelector('ytd-video-renderer').prepend(thumb)
+  }, first)
+  const button = page.locator('ytd-thumbnail > .yt-recs-card')
+  await expect(button).toHaveCount(1)
+  await page.locator('#thumbnail').focus()
+  await page.keyboard.press('Tab')
+  await expect(button).toBeFocused()
+  await expect(button).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await expect(button).toHaveAccessibleName('✓ Saved to media-recs')
+  await page.evaluate((id) => {
+    for (const link of document.querySelectorAll('a')) link.href = '/watch?v=' + id
+  }, second)
+  await expect(button).toHaveAccessibleName('Save to media-recs')
+  await page.locator('ytd-thumbnail').hover()
+  await button.click()
+  expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([
+    first,
+    second,
+  ])
+})
+
+test('replacing a thumbnail keeps an in-flight save on the same card', async ({
+  page,
+  request,
+}) => {
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  await fixture(page, request, '@lab/videos', {}, async () => {
+    await held
+    return { inserted: true }
+  })
+  await page.locator('ytd-video-renderer').evaluate((card) => {
+    const thumb = document.createElement('ytd-thumbnail')
+    thumb.style.cssText = 'display:block;width:240px;height:135px'
+    card.prepend(thumb)
+  })
+  const button = page.locator('ytd-thumbnail > .yt-recs-card')
+  await page.locator('ytd-thumbnail').hover()
+  await button.click()
+  await expect(button).toBeDisabled()
+  await page.locator('ytd-thumbnail').evaluate((thumb) => thumb.replaceWith(thumb.cloneNode(false)))
+  release()
+  await expect(button).toHaveAccessibleName('✓ Saved to media-recs')
+  await expect(page.locator('.yt-recs-card')).toHaveCount(1)
+  expect(await sent(page)).toEqual(['save'])
+})
+
+for (const [status, nextId, expected] of [
+  [200, first, '✓ Saved to media-recs'],
+  [401, first, 'Reconnect media-recs · Retry'],
+  [200, second, 'Save to media-recs'],
+]) {
+  test(`save finishing during a missing href returns ${expected}`, async ({ page, request }) => {
+    await fixture(page, request, '@lab/videos')
+    await page.evaluate((id) => {
+      document.querySelector('ytd-video-renderer').innerHTML =
+        `<a id="thumbnail" style="display:block;width:240px;height:135px" href="/watch?v=${id}"></a><h3>Talk</h3>`
+      window.GM_xmlhttpRequest = ({ onload, data }) => {
+        window.sent.push(JSON.parse(data))
+        window.finishSave = onload
+      }
+    }, first)
+    const button = page.locator('.yt-recs-card')
+    await page.locator('#thumbnail').hover()
+    await expect(button).toHaveCSS('position', 'absolute')
+    await button.click()
+    await expect(button).toBeDisabled()
+    await page.evaluate(
+      async ({ status, nextId }) => {
+        const link = document.querySelector('#thumbnail')
+        link.removeAttribute('href')
+        window.finishSave({ status, responseText: '{"inserted":true}' })
+        // Let the save settle before the next debounced card scan.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        link.href = '/watch?v=' + nextId
+      },
+      { status, nextId },
+    )
+    await expect(button).toHaveAttribute('data-id', nextId)
+    await expect(button).toHaveAccessibleName(expected)
+    await expect(button).toBeEnabled()
+    expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([first])
+  })
+}
+
+test.describe('touchscreen', () => {
+  test.use({ hasTouch: true, isMobile: true })
+  test('thumbnail save is visible and works on the first tap', async ({ page, request }) => {
+    await fixture(page, request, '@lab/videos', {}, () => ({ inserted: false }))
+    await page.evaluate((id) => {
+      const item = document.createElement('ytm-video-with-context-renderer')
+      item.style.display = 'block'
+      item.innerHTML = `<a class="media-item-thumbnail-container" style="display:block;width:280px;height:160px" href="/watch?v=${id}"></a><h3>Talk</h3>`
+      document.querySelector('ytd-video-renderer').replaceWith(item)
+    }, first)
+    const button = page.locator('ytm-video-with-context-renderer .yt-recs-card')
+    await expect(button).toHaveCSS('opacity', '1')
+    const box = await page.locator('.media-item-thumbnail-container').boundingBox()
+    expect(await button.boundingBox()).toMatchObject({ x: box.x + 4, y: box.y + 4 })
+    await button.tap()
+    await expect(button).toHaveAccessibleName('✓ Already saved')
+    expect(await sent(page)).toEqual(['save'])
+  })
+})
+
 test('card save follows a replaced anchor', async ({ page, request }) => {
   await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
   await page.locator('#video-title').evaluate((node) => node.replaceWith(node.cloneNode(true)))
