@@ -90,6 +90,18 @@ test('localized TMDB lookup, credits, artwork, episode titles and progress on mo
     await expect(episode).toHaveAttribute('aria-pressed', 'true')
     await episode.click()
     await expect(card.locator('.episodes summary')).toHaveText('Episodes · 0 watched')
+    const seasons = card.locator('.episodes select')
+    await expect(seasons.locator('option')).toHaveText(['Specials', 'First'])
+    await seasons.selectOption('0')
+    await card.getByRole('button', { name: 'Mark watched', exact: true }).click()
+    await expect(card.locator('.episodes summary')).toHaveText('Episodes · 1 watched')
+    await seasons.selectOption('1')
+    await expect(episode).toHaveAttribute('aria-pressed', 'false')
+    await seasons.selectOption('0')
+    await expect(card.getByRole('button', { name: /Episode 1/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   } finally {
     await setAutomatic(automatic)

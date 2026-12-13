@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import media
 from catalog import validate_corrections
-from library import Group, add_membership, bind_imdb, insert_tags, tag_name
-from organizer import record_edit, renamed_views
+from library import Group, add_membership, bind_imdb, insert_tags, screen_item, tag_name
+from organizer import record_edit, remember, renamed_views
 from taste import write_profile
 
 QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NULL"
@@ -109,55 +109,57 @@ def bulk(library, body: Bulk):
 
 
 def edit(library, item_id: int, body: Edit):
-    validate_corrections(body.corrections)
     with library.transaction() as db:
-        check_version(db, item_id, body.edit_version)
-        row = db.execute(
-            "SELECT kind,media_type,creator,release_year,screen,url FROM items WHERE id=?",
-            (item_id,),
-        ).fetchone()
-        media_type = body.media_type or row["media_type"]
-        creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
-        year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
-        screen = body.screen
-        saved = json.loads(row["screen"])
-        if "screen" not in body.model_fields_set and media_type == row["media_type"]:
-            screen = media.ScreenDetails.model_validate(saved) if saved else None
-        bind_imdb(screen, row["url"])
-        if saved and saved.get("watched_episodes"):
-            previous = media.ScreenDetails.model_validate(saved)
-            if screen and screen.identity == previous.identity:
-                screen.watched_episodes = previous.watched_episodes
-            elif not body.discard_progress:
-                raise ValueError(
-                    "Changing this match would remove watched episodes. Confirm in the owner editor."
-                )
-        elif screen and screen.watched_episodes:
-            raise ValueError("Use episode controls to change progress.")
-        title = body.title.strip()
-        key = (
-            media.work_key(media_type, title, creator, year, screen)
-            if row["kind"] == "work"
-            else None
-        )
-        try:
-            db.execute(
-                "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
-                (
-                    title,
-                    json.dumps(body.corrections),
-                    media_type,
-                    creator,
-                    year,
-                    key,
-                    screen.model_dump_json() if screen else "null",
-                    item_id,
-                ),
+        write_details(db, item_id, body)
+
+
+def write_details(db, item_id, body: Edit):
+    validate_corrections(body.corrections)
+    check_version(db, item_id, body.edit_version)
+    row = db.execute(
+        "SELECT kind,media_type,creator,release_year,screen,url FROM items WHERE id=?",
+        (item_id,),
+    ).fetchone()
+    media_type = body.media_type or row["media_type"]
+    creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
+    year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
+    screen = body.screen
+    saved = json.loads(row["screen"])
+    if "screen" not in body.model_fields_set and media_type == row["media_type"]:
+        screen = media.ScreenDetails.model_validate(saved) if saved else None
+    bind_imdb(screen, row["url"])
+    if saved and saved.get("watched_episodes"):
+        previous = media.ScreenDetails.model_validate(saved)
+        if screen and screen.identity == previous.identity:
+            screen.watched_episodes = previous.watched_episodes
+        elif not body.discard_progress:
+            raise ValueError(
+                "Changing this match would remove watched episodes. Confirm in the owner editor."
             )
-        except sqlite3.IntegrityError as error:
-            if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
-                raise ValueError("This work is already saved.") from error
-            raise
+    elif screen and screen.watched_episodes:
+        raise ValueError("Use episode controls to change progress.")
+    title = body.title.strip()
+    key = (
+        media.work_key(media_type, title, creator, year, screen) if row["kind"] == "work" else None
+    )
+    try:
+        db.execute(
+            "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
+            (
+                title,
+                json.dumps(body.corrections),
+                media_type,
+                creator,
+                year,
+                key,
+                screen.model_dump_json() if screen else "null",
+                item_id,
+            ),
+        )
+    except sqlite3.IntegrityError as error:
+        if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+            raise ValueError("This work is already saved.") from error
+        raise
 
 
 class Episode(BaseModel):
@@ -197,25 +199,89 @@ class AgentChanges(media.MediaFields):
     screen: media.ScreenMatch | None = None
 
 
+def agent_details(db, item_id):
+    row = db.execute(
+        "SELECT title,media_type,creator,release_year,screen,corrections FROM items WHERE id=?",
+        (item_id,),
+    ).fetchone()
+    if not row:
+        raise ValueError("This item no longer exists.")
+    fields = dict(row)
+    fields["corrections"] = json.loads(fields["corrections"])
+    # Normalize missing optional fields without ever recording owner progress.
+    if screen := json.loads(fields["screen"]):
+        fields["screen"] = media.ScreenDetails.model_validate(screen).model_dump(
+            mode="json", exclude={"watched_episodes"}
+        )
+    else:
+        fields["screen"] = None
+    return fields
+
+
+def details_delta(before, after):
+    return {key: [value, after[key]] for key, value in before.items() if value != after[key]}
+
+
+def remember_agent_edit(db, item_id, agent, before, after):
+    fields = details_delta(before, after)
+    if not fields:
+        return
+    data = {"id": item_id, "fields": fields}
+    if before["screen"] and after["screen"] and "screen" in fields:
+        old, new = fields["screen"]
+        identity = media.ScreenMatch.model_validate(old).identity
+        if identity == media.ScreenMatch.model_validate(new).identity:
+            # A refresh of the same work can be undone field by field.
+            del fields["screen"]
+            data["identity"] = identity
+            data["metadata"] = details_delta(old, new)
+    remember(db, "agent edit", f"{agent} · #{item_id} · {before['title']}", data)
+
+
+def undo_agent_edit(db, data):
+    item_id = data["id"]
+    current = agent_details(db, item_id)
+
+    def restore(values, changes):
+        for key, (old, new) in changes.items():
+            if values[key] != new:
+                raise ValueError("A later change to the same field prevents undo.")
+            values[key] = old
+
+    restore(current, data["fields"])
+    if "metadata" in data:
+        screen = current["screen"]
+        if not screen or media.ScreenMatch.model_validate(screen).identity != tuple(
+            data["identity"]
+        ):
+            raise ValueError("The screen match changed. Cannot undo these metadata edits.")
+        restore(screen, data["metadata"])
+    body = Edit.model_validate(current)
+    if body.screen and ("screen" in data["fields"] or "metadata" in data):
+        if screen_item(db, body.screen, body.screen.imdb_id, exclude_id=item_id):
+            raise ValueError("Another item already holds this screen match.")
+    # Recompute the work key from the merged fields. The normal write also
+    # preserves progress for the same match and rejects a destructive switch.
+    write_details(db, item_id, body)
+
+
 def edit_media(library, item_id, version, changes, agent):
     patch = changes.model_dump(exclude_unset=True)
     if not patch or any(patch[k] is None for k in ("title", "media_type") if k in patch):
         raise ValueError("Specify changed fields. Title and type cannot be null.")
     with library.transaction() as db:
         check_version(db, item_id, version)
-        row = db.execute(
-            "SELECT title,media_type,corrections FROM items WHERE id=?", (item_id,)
-        ).fetchone()
+        before = agent_details(db, item_id)
         data = dict(
-            title=row["title"],
-            media_type=row["media_type"],
-            corrections=json.loads(row["corrections"]),
+            title=before["title"],
+            media_type=before["media_type"],
+            corrections=before["corrections"],
             edit_version=version,
         )
         data.update(patch)
         body = Edit.model_validate(data)
-        with record_edit(db, "agent edit", [item_id], agent=agent):
-            edit(library, item_id, body)
+        write_details(db, item_id, body)
+        remember_agent_edit(db, item_id, agent, before, agent_details(db, item_id))
         return {
             "id": item_id,
             "edit_version": db.execute(

@@ -137,6 +137,10 @@ class ScreenMatch(BaseModel):
         return self.provider == "TVmaze" or self.tmdb_type == "tv"
 
     @property
+    def wikidata_key(self):
+        return self.source_id if self.provider == "Wikidata" else self.wikidata_id
+
+    @property
     def identity(self):
         return (self.provider, self.tmdb_type, self.source_id)
 

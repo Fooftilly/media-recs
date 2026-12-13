@@ -155,7 +155,6 @@ def capture(db, action, ids):
         table = "item_tags" if action == "tag" else "memberships"
         return rows(db, f"SELECT * FROM {table} WHERE item_id" + keys + " ORDER BY 1,2", args)
     fields = {
-        "agent edit": "title,media_type,creator,release_year,work_key,screen",
         "rate": "rating",
         "status": "status",
         "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
@@ -209,8 +208,6 @@ def record_edit(db, action, ids, *, views=None, agent=None):
     views_before = view_specs(db, views or ())
     yield
     summary = f"{len(ids)} links"
-    if agent and action == "agent edit":
-        summary = f"{agent} · #{ids[0]} · {before[0]['title']}"
     if action == "delete":
         if len(ids) == 1:
             row = before["items"][0]
@@ -298,6 +295,10 @@ def undo(db, key):
                     f"INSERT INTO {table} VALUES({','.join('?' for _ in columns)})",
                     [record[c] for c in columns],
                 )
+    elif action == "agent edit":
+        from management import undo_agent_edit
+
+        undo_agent_edit(db, data)
     else:
         ids = data["ids"]
         expected_views = {v["id"]: v["spec"] for v in data["views_after"]}
@@ -337,7 +338,6 @@ def undo(db, key):
                     db.execute("INSERT INTO memberships VALUES (:item_id,:group_id)", r)
         else:
             sql = {
-                "agent edit": "title=:title,media_type=:media_type,creator=:creator,release_year=:release_year,work_key=:work_key,screen=:screen",
                 "rate": "rating=:rating",
                 "status": "status=:status",
                 "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",

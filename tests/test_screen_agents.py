@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 from tests.support import LibraryCase
@@ -174,6 +175,193 @@ class ScreenAgentTests(LibraryCase):
         ]:
             self.call("edit_media", item_id=1, edit_version=version, changes=dict(screen=screen))
             version = check(expected)
+
+    def test_shared_wikidata_id_across_providers_and_localized_titles(self):
+        def pair(number):
+            qid = f"Q{number}"
+            wiki = dict(
+                url=f"https://www.wikidata.org/wiki/{qid}",
+                media_type="film",
+                title=f"A French film {number}",
+                reason="Cinema",
+                screen=dict(provider="Wikidata", source_id=qid, title=f"A French film {number}"),
+            )
+            tmdb = dict(
+                wiki,
+                url=f"https://www.themoviedb.org/movie/{number}",
+                title=f"Un film {number}",
+                screen=dict(
+                    provider="TMDB",
+                    tmdb_type="movie",
+                    source_id=str(number),
+                    title=f"Un film {number}",
+                    wikidata_id=qid,
+                ),
+            )
+            return wiki, tmdb
+
+        wiki, tmdb = pair(12345)
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[],
+                media_type="film",
+                title=wiki["title"],
+                screen=wiki["screen"],
+                rating="like",
+            ),
+        ).raise_for_status()
+        # An existing Wikidata record can predate both IMDb and linked Wikidata fields.
+        with self.db.transaction() as db:
+            db.execute(
+                "UPDATE items SET screen=json_remove(screen,'$.wikidata_id','$.imdb_id') WHERE id=1"
+            )
+        self.assertEqual(
+            self.call("check_media_candidates", items=[tmdb])["result"][0]["existing_id"], 1
+        )
+        self.assertFalse(self.call("recommend_media", items=[tmdb])["result"][0]["inserted"])
+        for batch in (pair(12346), pair(12347)[::-1]):
+            preview = self.call("check_media_candidates", items=list(batch))["result"]
+            self.assertEqual([r["status"] for r in preview], ["eligible", "repeated"])
+            saved = self.call("recommend_media", items=list(batch))["result"]
+            self.assertEqual([r["inserted"] for r in saved], [True, False])
+            self.assertEqual(saved[0]["id"], saved[1]["id"])
+        show = dict(
+            PICK,
+            url="https://www.themoviedb.org/tv/12347",
+            screen=dict(provider="TMDB", tmdb_type="tv", source_id="12347", title="Signals"),
+        )
+        self.assertEqual(
+            self.call("check_media_candidates", items=[show])["result"][0]["status"], "eligible"
+        )
+        self.assertEqual(self.db.items(item_id=1)[0]["rating"], "like")
+
+    def test_undo_agent_edits_preserves_episode_progress_and_unrelated_owner_changes(self):
+        self.owner.post(
+            "/items",
+            json=dict(urls=[], title="Signals", media_type="tv_show", screen=SHOW, rating="like"),
+        ).raise_for_status()
+
+        def watch(number):
+            self.owner.put(
+                "/items/1/episodes",
+                json=dict(
+                    edit_version=self.db.items()[0]["edit_version"],
+                    season=1,
+                    episode=number,
+                    watched=True,
+                ),
+            ).raise_for_status()
+
+        watch(1)
+        for change in [
+            dict(title="Edited title"),
+            dict(screen=dict(SHOW, network="Another network")),
+        ]:
+            self.call(
+                "edit_media",
+                item_id=1,
+                edit_version=self.db.items()[0]["edit_version"],
+                changes=change,
+            )
+        watch(2)
+        item = self.db.items()[0]
+        self.owner.put(
+            "/items/1/details",
+            json=dict(
+                title=item["title"],
+                media_type="tv_show",
+                creator="New creator",
+                screen=dict(item["screen"], country="France"),
+                corrections={},
+            ),
+        ).raise_for_status()
+        records = self.owner.get("/recycle").json()
+        self.assertEqual(len(records), 2)
+        for record in records:
+            self.owner.post(f"/recycle/{record['id']}").raise_for_status()
+        [restored] = self.db.items()
+        self.assertEqual((restored["title"], restored["creator"]), ("Signals", "New creator"))
+        self.assertEqual(restored["screen"]["watched_episodes"], [[1, 1], [1, 2]])
+        self.assertEqual(restored["screen"]["network"], SHOW["network"])
+        self.assertEqual(restored["screen"]["country"], "France")
+        duplicate = self.owner.post(
+            "/items",
+            json=dict(
+                urls=[],
+                title="Signals",
+                media_type="tv_show",
+                creator="New creator",
+                screen=SHOW,
+                rating=None,
+            ),
+        )
+        self.assertFalse(duplicate.json()[0]["inserted"])
+
+    def test_undo_refuses_conflicting_title_or_loss_of_new_progress(self):
+        self.call("recommend_media", items=[dict(PICK, screen=None)])
+        self.call("edit_media", item_id=1, edit_version=0, changes=dict(screen=SHOW))
+        self.call("edit_media", item_id=1, edit_version=1, changes=dict(title="Edited title"))
+        self.owner.put(
+            "/items/1/episodes", json=dict(edit_version=2, season=2, episode=3, watched=True)
+        ).raise_for_status()
+        self.owner.put(
+            "/items/1/details", json=dict(title="Owner title", corrections={})
+        ).raise_for_status()
+        records = self.owner.get("/recycle").json()
+        for record in records:
+            self.assertEqual(self.owner.post(f"/recycle/{record['id']}").status_code, 400)
+        self.assertEqual(self.owner.get("/recycle").json(), records)
+        [item] = self.db.items()
+        self.assertEqual(item["title"], "Owner title")
+        self.assertEqual(item["screen"]["watched_episodes"], [[2, 3]])
+
+    def test_duplicate_provider_id_does_not_override_conflicting_external_ids(self):
+        screen = dict(SHOW, imdb_id="tt1234567")
+        data = dict(
+            urls=["https://example.org/show"],
+            media_type="tv_show",
+            title="Signals",
+            rating="like",
+            screen=screen,
+        )
+        self.owner.post("/items", json=data).raise_for_status()
+        bad = dict(screen, imdb_id="tt7654321")
+        self.assertEqual(
+            self.owner.post("/items", json=dict(data, rating="dislike", screen=bad)).status_code,
+            400,
+        )
+        archive = self.owner.get("/export/json").json()
+        archive["items"][0]["screen"] = bad
+        response = self.owner.post(
+            "/import", json=dict(format="json", mode="merge", text=json.dumps(archive))
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.db.items()[0]["rating"], "like")
+        for match in (screen, SHOW):
+            self.owner.post("/items", json=dict(data, screen=match)).raise_for_status()
+
+    def test_undo_rejects_a_screen_identity_claimed_by_another_work(self):
+        match = dict(provider="TMDB", tmdb_type="movie", source_id="51", title="First")
+        film = dict(
+            url="https://example.org/first",
+            title="First",
+            reason="Topic",
+            media_type="film",
+            screen=match,
+        )
+        self.call("recommend_media", items=[film])
+        self.call(
+            "edit_media",
+            item_id=1,
+            edit_version=0,
+            changes=dict(screen=dict(match, source_id="52")),
+        )
+        self.call("recommend_media", items=[dict(film, url="https://example.org/another")])
+        [record] = self.owner.get("/recycle").json()
+        self.assertEqual(self.owner.post(f"/recycle/{record['id']}").status_code, 400)
+        self.assertEqual([item["screen"]["source_id"] for item in self.db.items()], ["51", "52"])
+        self.assertEqual(self.owner.get("/recycle").json(), [record])
 
     def test_creator_exclusion_and_title_only_duplicate(self):
         self.owner.post(

@@ -17,6 +17,7 @@ const seen = computed(
 const options = computed(() =>
   Array.from(
     new Set([
+      0,
       ...seasons.value.map((s) => s.number),
       ...watched.value.map(([s]) => s),
       season.value,

@@ -561,8 +561,8 @@ for matched entries. Include verified `poster_path` for TMDB, `tvmaze_poster`
 for a TVmaze medium portrait path or `commons_file` for a Wikidata image.
 Use the path or filename only. Never include keys or episode progress.
 
-Preview and save compare exact provider identities and IMDb IDs as well
-as links and title-only works. A duplicate recommendation changes nothing.
+Preview and save compare exact provider identities, IMDb IDs and linked
+Wikidata IDs as well as links and title-only works. A duplicate recommendation changes nothing.
 The `metadata` and `metadata_status` fields refer to the linked page.
 An IMDb page can remain `manual` with full credits stored in `screen`.
 
@@ -833,8 +833,10 @@ bin. Creator histories include attributed media. YouTube channel IDs
 distinguish channels with the same name. Page publisher IDs do not identify authors. Similar names and duplicate titles are suggestions. Review them first.
 Deleted items stay in the recycle bin until you choose **Undo** or
 **Delete permanently**. Other undo records cover the latest 50 agent edits
-and 50 owner actions such as bulk changes and group removals. Undo
-conflicting changes newest first. **Forget** removes an undo record. Full SQLite backups include this
+and 50 owner actions such as bulk changes and group removals. Undoing an
+agent edit preserves unrelated changes and episode progress. Undo stops if
+the same field changed, another entry claimed the match or restoring the
+previous match would discard progress. **Forget** removes an undo record. Full SQLite backups include this
 private history, shortcuts and queue. Portable link archives omit them.
 Replacing the library from a portable archive clears them.
 

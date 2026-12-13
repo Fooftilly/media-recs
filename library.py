@@ -223,7 +223,35 @@ def existing_item_id(db, kind, key, screen):
             raise ValueError(
                 "This entry is already saved without this match. Review the saved item in Edit details."
             )
+        for field in ("imdb_id", "wikidata_id"):
+            incoming = getattr(screen, field)
+            if saved.get(field) and incoming and saved[field] != incoming:
+                raise ValueError("External title IDs conflict with the saved match.")
     return item["id"]
+
+
+def screen_item(db, screen, imdb, *, exclude_id=0):
+    """Look up a provider identity or an explicit cross-provider link."""
+    if screen:
+        found = db.execute(
+            """SELECT id FROM items WHERE id!=? AND screen!='null' AND (
+                (json_extract(screen,'$.provider')=? AND json_extract(screen,'$.tmdb_type') IS ?
+                 AND json_extract(screen,'$.source_id')=?)
+                OR CASE WHEN json_extract(screen,'$.provider')='Wikidata'
+                        THEN json_extract(screen,'$.source_id')
+                        ELSE json_extract(screen,'$.wikidata_id') END = ?)
+                LIMIT 1""",
+            (exclude_id, *screen.identity, screen.wikidata_key),
+        ).fetchone()
+        if found:
+            return found
+    if imdb:
+        return db.execute(
+            """SELECT id FROM items WHERE id!=? AND (
+                (screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
+                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?)) LIMIT 1""",
+            (exclude_id, imdb, imdb),
+        ).fetchone()
 
 
 def candidate_details(db, policy, key, kind, candidate, group):
@@ -236,22 +264,13 @@ def candidate_details(db, policy, key, kind, candidate, group):
     identities = {key}
     if screen:
         identities.add(screen.identity)
-        if not existing:
-            existing = db.execute(
-                """SELECT id FROM items WHERE screen!='null'
-                AND json_extract(screen,'$.provider')=? AND json_extract(screen,'$.tmdb_type') IS ?
-                AND json_extract(screen,'$.source_id')=? LIMIT 1""",
-                screen.identity,
-            ).fetchone()
-    if imdb := (screen.imdb_id if screen else None) or imdb_title(key):
+        if screen.wikidata_key:
+            identities.add(("wikidata", screen.wikidata_key))
+    imdb = (screen.imdb_id if screen else None) or imdb_title(key)
+    if imdb:
         identities.add(("imdb", imdb))
-        if not existing:
-            existing = db.execute(
-                """SELECT id FROM items WHERE
-                (screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
-                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?) LIMIT 1""",
-                (imdb, imdb),
-            ).fetchone()
+    if not existing:
+        existing = screen_item(db, screen, imdb)
     if not existing:
         identity = media.work_key(
             media.classify(candidate.media_type, kind),
