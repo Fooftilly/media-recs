@@ -103,6 +103,78 @@ class ScreenAgentTests(LibraryCase):
             self.call("check_media_candidates", items=[pick])["result"][0]["status"], "eligible"
         )
 
+    def test_saved_screen_topics_are_excluded_before_path_ranking(self):
+        def add(number, **fields):
+            screen = dict(
+                provider="TMDB", tmdb_type="movie", source_id=str(number), title="Signals"
+            )
+            screen.update(fields)
+            self.owner.post(
+                "/items",
+                json=dict(
+                    urls=[],
+                    title=f"Network basics {number}",
+                    media_type="film",
+                    creator="Jo North",
+                    rating="like",
+                    screen=screen,
+                ),
+            ).raise_for_status()
+            return screen
+
+        # The older eligible title must still fill a slot after five newer matches drop out.
+        add(1, overview="Science fiction", genres="Science Fictional")
+        for number in range(2, 7):
+            match = add(number, genres="Drama, Science Fiction")
+        self.assertEqual(len(self.owner.get("/path?topic=network").json()), 5)
+        self.owner.post(
+            "/rules", json=dict(kind="topic", value="science fiction")
+        ).raise_for_status()
+        candidate = dict(PICK, media_type="film", screen=match, title="Network basics 6")
+        for tool in ("check_media_candidates", "recommend_media"):
+            self.assertEqual(
+                self.call(tool, items=[candidate])["result"][0]["blocked"], "Excluded topic"
+            )
+        with self.subTest("saved cards"):
+            items = self.owner.get("/page").json()["items"]
+            self.assertEqual([row["excluded"] for row in items], ["Excluded topic"] * 5 + [None])
+        with self.subTest("learning path"):
+            self.assertEqual(
+                [row["id"] for row in self.owner.get("/path?topic=network").json()], [1]
+            )
+
+    def test_screen_topic_rules_follow_owner_and_agent_edits(self):
+        self.call("recommend_media", items=[dict(PICK, screen=None)])
+        self.owner.post("/rules", json=dict(kind="topic", value="lost city")).raise_for_status()
+
+        def check(excluded):
+            item = self.call("get_item", item_id=1)
+            self.assertEqual(item["excluded"], excluded)
+            self.assertEqual(item["metadata"].get("title"), "Linked source")
+            self.assertEqual(
+                [r["id"] for r in self.owner.get("/path?topic=signals").json()],
+                [] if excluded else [1],
+            )
+            return item["edit_version"]
+
+        self.owner.put(
+            "/items/1/details",
+            json=dict(
+                title=PICK["title"],
+                media_type="tv_show",
+                screen=dict(SHOW, original_title="The Lost City"),
+                corrections={"title": "Linked source"},
+            ),
+        ).raise_for_status()
+        version = check("Excluded topic")
+        for screen, expected in [
+            (SHOW, None),
+            (dict(SHOW, title="Lost City"), "Excluded topic"),
+            (None, None),
+        ]:
+            self.call("edit_media", item_id=1, edit_version=version, changes=dict(screen=screen))
+            version = check(expected)
+
     def test_creator_exclusion_and_title_only_duplicate(self):
         self.owner.post(
             "/items",

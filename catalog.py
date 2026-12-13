@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from media import READING, MediaFilter, ReviewStatus
+from media import READING, MediaFilter, ReviewStatus, ScreenMatch
 
 # Agent pages require an explicit owner request. Title-only works skip the link queue.
 AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
@@ -366,7 +366,25 @@ def excluded(policy, video, channels, topics, *, site, channel_ids, required_cha
     return None
 
 
-def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups, *, site):
+# Project only exclusion fields during ranking. A match can contain thousands
+# of watched episodes that the eligibility check does not need.
+SCREEN_TOPIC_FIELDS = ("title", "original_title", "genres")
+SCREEN_TOPICS_SQL = (
+    "json_extract(screen," + ",".join(f"'$.{field}'" for field in SCREEN_TOPIC_FIELDS) + ")"
+)
+
+
+def screen_topics(screen: ScreenMatch | dict | None):
+    if not screen:
+        return ()
+    if isinstance(screen, ScreenMatch):
+        return tuple(getattr(screen, field) for field in SCREEN_TOPIC_FIELDS)
+    return tuple(screen.get(field) for field in SCREEN_TOPIC_FIELDS)
+
+
+def saved_exclusion(
+    policy, video, title, reason, meta, credits, tags, groups, *, site, match_topics
+):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
     channel_hint, channel_id_hint, creator = credits
     if not video and not (creator or "").strip():
@@ -375,7 +393,16 @@ def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups, *
         policy,
         video,
         [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
-        [title, reason, creator, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+        [
+            title,
+            reason,
+            creator,
+            meta.get("title"),
+            *tags,
+            *(meta.get("tags") or []),
+            *groups,
+            *match_topics,
+        ],
         site=site,
         channel_ids=(meta.get("channel_id"), channel_id_hint),
     )

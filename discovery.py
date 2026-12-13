@@ -289,7 +289,7 @@ def path_stage(title, feedback):
 def learning_path(library, db, topic):
     policy = [rule for rule in catalog.rules(db) if rule["preference"] == "exclude"]
 
-    def eligible(video, url, title, reason, meta, credits, tags, groups):
+    def eligible(video, url, title, reason, meta, credits, tags, groups, match_topics):
         return not catalog.saved_exclusion(
             policy,
             video,
@@ -300,10 +300,11 @@ def learning_path(library, db, topic):
             json.loads(tags),
             json.loads(groups),
             site=catalog.source_site(video, url),
+            match_topics=json.loads(match_topics),
         )
 
     db.create_function("path_stage", 2, path_stage, deterministic=True)
-    db.create_function("path_eligible", 8, eligible, deterministic=True)
+    db.create_function("path_eligible", 9, eligible, deterministic=True)
     # Rank eligible rows once. A rare or absent stage must not force repeated
     # searches or full hydration of every matching item.
     matches = db.execute(
@@ -319,7 +320,7 @@ def learning_path(library, db, topic):
                    json_array(channel_hint,channel_id_hint,{catalog.WORK_CREDIT}),
                    (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
                    (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
-                    WHERE item_id=items.id)))
+                    WHERE item_id=items.id), {catalog.SCREEN_TOPICS_SQL}))
         ), ranked AS (
             SELECT id,stage,row_number() OVER (
                 PARTITION BY stage ORDER BY pending DESC,liked DESC,id DESC

@@ -272,7 +272,7 @@ def candidate_details(db, policy, key, kind, candidate, group):
             creator,
             group,
             *topics,
-            *([screen.title, screen.original_title, screen.genres] if screen else []),
+            *catalog.screen_topics(screen),
         ],
         site=catalog.source_site(kind == "video", key),
         channel_ids=(candidate.channel_id,),
@@ -845,6 +845,7 @@ class Library:
                     row["tags"],
                     [groups[i] for i in row["groups"]],
                     site=site,
+                    match_topics=catalog.screen_topics(row["screen"]),
                 )
             return rows
 
