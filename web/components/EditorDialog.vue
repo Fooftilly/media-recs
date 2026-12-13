@@ -1,4 +1,5 @@
 <script setup>
+import MediaSelect from './MediaSelect.vue'
 import TagInput from './TagInput.vue'
 import MetadataEditor from './MetadataEditor.vue'
 import { X } from '@lucide/vue'
@@ -16,6 +17,9 @@ const {
   feedback,
   tagText,
   title,
+  mediaType,
+  creator,
+  year,
   name,
   raw,
   rating,
@@ -54,7 +58,6 @@ defineExpose({ show })
         </button>
         <template v-if="mode === 'edit'">
           <h2 id="editor-heading">Edit details</h2>
-          <MetadataEditor :item="currentItem" v-model:title="title" v-model:fixes="fixes" />
         </template>
         <template v-else-if="mode === 'transcript'">
           <h2 id="editor-heading">Saved transcript</h2>
@@ -67,20 +70,40 @@ defineExpose({ show })
           <label>Caption language code<input v-model="language" required maxlength="20" /></label>
         </template>
         <template v-else-if="mode === 'links'">
-          <h2 id="editor-heading">Add links</h2>
+          <h2 id="editor-heading">Add media</h2>
           <label
-            >One YouTube or web address per line (up to 200)
-            <textarea v-model="raw" required rows="5" placeholder="https://…"></textarea>
+            >One YouTube or web address per line (up to 200). Leave blank for a title only.
+            <textarea v-model="raw" rows="2" placeholder="https://…"></textarea>
           </label>
           <label v-if="urls.length <= 1"
-            >Title or topic (optional)
-            <input v-model="title" maxlength="250" />
+            >Title or topic {{ urls.length ? '(optional)' : '(required)' }}
+            <input v-model="title" :required="!urls.length" maxlength="250" />
           </label>
+        </template>
+        <template v-if="mode === 'links' || mode === 'edit'">
+          <MediaSelect v-model="mediaType" :required="mode === 'edit' || !urls.length" />
+          <div class="media-credits" v-if="mode === 'edit' || urls.length <= 1">
+            <label
+              >Creator<input
+                v-model.trim="creator"
+                placeholder="Author, director, artist…"
+                maxlength="200"
+            /></label>
+            <label>Year<input type="number" v-model.number="year" min="1" max="9999" /></label>
+          </div>
+          <MetadataEditor
+            v-if="mode === 'edit'"
+            :item="currentItem"
+            v-model:title="title"
+            v-model:fixes="fixes"
+          />
+        </template>
+        <template v-if="mode === 'links'">
           <ChoiceButtons
             v-model="rating"
             label="Rating for all links"
             show-label
-            :options="ratings"
+            :options="[...ratings, { id: null, label: 'Unrated' }]"
           />
           <ChoiceButtons
             class="scroll-choices"
@@ -92,9 +115,7 @@ defineExpose({ show })
               ...groups.map((g) => ({ id: g.id, label: g.name })),
             ]"
           />
-          <p>
-            Existing links get the selected rating. Automatic lookups follow your metadata settings.
-          </p>
+          <p>Choose Unrated to keep existing ratings. Only linked items can fetch metadata.</p>
         </template>
         <template v-else-if="mode === 'comment'">
           <h2 id="editor-heading">Your comment</h2>
@@ -139,7 +160,7 @@ defineExpose({ show })
           <h2 id="editor-heading">Add tags</h2>
           <p>{{ selected.title || selected.metadata.title || selected.url }}</p>
         </template>
-        <template v-else>
+        <template v-else-if="mode === 'topic' || mode === 'rename'">
           <h2 id="editor-heading">{{ mode === 'rename' ? 'Rename group' : 'New group' }}</h2>
           <label>Topic name<input v-model.trim="name" maxlength="80" required /></label>
         </template>
@@ -163,7 +184,7 @@ defineExpose({ show })
                 edit: 'Save details',
                 transcript: 'Fetch transcript',
                 rename: 'Rename group',
-                links: 'Save links',
+                links: urls.length ? 'Save links' : 'Save work',
                 topic: 'Create group',
                 comment: 'Save comment',
                 tags: 'Save tags',

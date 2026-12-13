@@ -70,7 +70,7 @@ function show(id) {
         <p v-if="row.signals">{{ row.signals }}</p>
         <p>
           {{ row.picks }} saved · {{ row.rated }} rated · {{ row.liked }} liked ·
-          {{ row.watched }} watched · {{ row.dismissed }} dismissed
+          {{ row.watched }} completed · {{ row.dismissed }} dismissed
         </p>
       </div>
       <button @click="show(row.id)">View picks #{{ row.id }}</button>

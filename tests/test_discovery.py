@@ -140,3 +140,34 @@ class DiscoveryTests(LibraryCase):
         for key in (empty, blank):
             self.assertIsNone(self.owner.get(f"/items/{key}/transcript").json()["text"])
             self.assertIsNone(self.call("get_item", item_id=key)["transcript"])
+
+    def test_duration_filter_uses_effective_duration_for_all_link_kinds(self):
+        for i, medium in enumerate(("video", "film")):
+            ids = []
+            for urls in (
+                [f"https://youtu.be/duration00{i}"],
+                [f"https://example.org/{medium}"],
+                [],
+            ):
+                added = self.owner.post(
+                    "/items",
+                    json={"urls": urls, "title": medium, "media_type": medium, "rating": "like"},
+                )
+                added.raise_for_status()
+                item_id = added.json()[0]["id"]
+                ids.append(item_id)
+                self.owner.put(
+                    f"/items/{item_id}/details",
+                    json={
+                        "title": medium,
+                        "media_type": medium,
+                        "corrections": {"duration_seconds": 720},
+                    },
+                ).raise_for_status()
+            filters = dict(media_type=medium, min_minutes=12, max_minutes=12)
+            self.matches(set(ids), **filters)
+            self.matches({ids[0]}, **filters, captions="missing")
+            self.matches({ids[1]}, **filters, kind="page")
+            self.matches({ids[2]}, **filters, kind="work")
+            self.matches(set(), media_type=medium, min_minutes=13)
+        self.matches(set(), kind="page", max_minutes=11)

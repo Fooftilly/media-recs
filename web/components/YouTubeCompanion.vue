@@ -42,7 +42,7 @@ async function copy() {
 }
 
 function revoke(key) {
-  if (!confirm('Disconnect ' + key.name + ' from yt-recs?')) return
+  if (!confirm('Disconnect ' + key.name + ' from media-recs?')) return
   if (issued.value?.name === key.name) issued.value = null
   ui.change('/companion/keys/' + key.id, 'DELETE')
 }
@@ -52,7 +52,8 @@ function revoke(key) {
   <section aria-labelledby="companion-heading">
     <h3 id="companion-heading">YouTube companion</h3>
     <p>
-      Save the video you’re watching directly from YouTube. Keep yt-recs running on this computer.
+      Save the video you’re watching directly from YouTube. Keep media-recs running on this
+      computer.
     </p>
     <ol>
       <li>
@@ -63,8 +64,8 @@ function revoke(key) {
       </li>
       <li>Create a browser key below and copy it. Leave all options off for a save-only key.</li>
       <li>
-        Reload YouTube. Click <strong>Save to yt-recs</strong> to save or <strong>Rate</strong> to
-        open the panel. Paste the key on the first action.
+        Reload YouTube. Click <strong>Save to media-recs</strong> to save or
+        <strong>Rate</strong> to open the panel. Paste the key on the first action.
       </li>
     </ol>
     <details>

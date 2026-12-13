@@ -646,3 +646,9 @@ dialog .choices {
     transform: none;
   }
 }
+
+.media-credits {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem;
+  gap: 12px;
+}

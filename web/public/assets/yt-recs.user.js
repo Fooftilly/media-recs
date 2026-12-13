@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         yt-recs · Save from YouTube
-// @namespace    https://github.com/Fooftilly/yt-recs
-// @version      2.1.10
-// @description  Save, rate and organize YouTube videos in your local yt-recs library.
+// @name         media-recs · Save from YouTube
+// @namespace    https://github.com/Fooftilly/media-recs
+// @version      2.2.10
+// @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
 // @match        https://m.youtube.com/*
@@ -20,7 +20,7 @@
 
 /* global GM_listValues, GM_deleteValue, GM_xmlhttpRequest, GM_getValue, GM_setValue, GM_registerMenuCommand */
 
-// Adapted from YouTube Recs Companion 1.7.2 for the yt-recs owner app.
+// Adapted from YouTube Recs Companion 1.7.2 for the media-recs owner app.
 ;(() => {
   'use strict'
   if (window.top !== window.self) return
@@ -54,7 +54,7 @@
   function connect() {
     const key = window
       .prompt(
-        'Paste the browser key from yt-recs → Library tools → YouTube companion. Never paste your owner key.',
+        'Paste the browser key from media-recs → Library tools → YouTube companion. Never paste your owner key.',
       )
       ?.trim()
     if (!key) return
@@ -211,7 +211,7 @@
         if (!active()) break
         if (typeof reply?.inserted !== 'boolean') throw 502
         GM_deleteValue(name)
-        if (current?.id === data.video_id) current.button.textContent = '✓ Saved to yt-recs'
+        if (current?.id === data.video_id) current.button.textContent = '✓ Saved to media-recs'
         state.delay = 10000
       }
     } catch (status) {
@@ -222,7 +222,7 @@
     }
   }
   function message(added) {
-    return added === null ? 'Queued offline' : added ? '✓ Saved to yt-recs' : '✓ Already saved'
+    return added === null ? 'Queued offline' : added ? '✓ Saved to media-recs' : '✓ Already saved'
   }
   function player(id) {
     if (!id || currentVideoId() !== id) return
@@ -237,12 +237,12 @@
   function notice(status) {
     return (
       {
-        401: 'Reconnect yt-recs',
+        401: 'Reconnect media-recs',
         403: 'Permission missing · check browser key',
         404: 'Save the video first and check the group name',
         409: 'Position changed · Choose Resume or Restart in menu',
         422: 'Check the supplied value',
-      }[status] || 'Check yt-recs is running'
+      }[status] || 'Check media-recs is running'
     )
   }
   // The userscript manager shares credentials across tabs. Keep per-video
@@ -270,7 +270,7 @@
     const id = currentVideoId(),
       key = keyNow(),
       pairing = pairingId()
-    if (!id || !portOf(key)) return alert('Open a video and connect yt-recs first.')
+    if (!id || !portOf(key)) return alert('Open a video and connect media-recs first.')
     const state = current
     if (!state || state.id !== id) return
     let values = {}
@@ -344,7 +344,7 @@
         current.button.textContent = '✓ Already saved'
         return
       }
-      alert('Updated in yt-recs')
+      alert('Updated in media-recs')
     } catch (status) {
       if (manual && status === 409 && active()) {
         session.resolved = false
@@ -839,7 +839,7 @@
 
   let current
   let lastUrl
-  const label = 'Save to yt-recs'
+  const label = 'Save to media-recs'
   function render(force = false) {
     lastUrl = location.href
     const id = currentVideoId()
@@ -945,23 +945,23 @@
         button.setAttribute('data-error', '')
         reconnect = status === 401
         button.textContent = reconnect
-          ? 'Reconnect yt-recs'
+          ? 'Reconnect media-recs'
           : status
             ? 'Save failed · Retry'
-            : 'Check yt-recs is running · Retry'
+            : 'Check media-recs is running · Retry'
       } finally {
         state.busy(false)
       }
     })
   }
 
-  GM_registerMenuCommand('Connect yt-recs', () => {
+  GM_registerMenuCommand('Connect media-recs', () => {
     if (connect()) {
       current?.host.remove()
       render()
     }
   })
-  GM_registerMenuCommand('Forget yt-recs key', () => {
+  GM_registerMenuCommand('Forget media-recs key', () => {
     if (!pair('')) return
     current?.host.remove()
     render()
@@ -975,20 +975,20 @@
     resume: 'Resume playback',
     restart: 'Restart playback',
   })) {
-    GM_registerMenuCommand('yt-recs · ' + caption, () => menu(name))
+    GM_registerMenuCommand('media-recs · ' + caption, () => menu(name))
   }
-  GM_registerMenuCommand('yt-recs · Show video controls', () => render(true))
-  GM_registerMenuCommand('yt-recs · Reset button position', () => {
+  GM_registerMenuCommand('media-recs · Show video controls', () => render(true))
+  GM_registerMenuCommand('media-recs · Reset button position', () => {
     GM_setValue('barPosition', null)
     current?.reset()
   })
   for (const [name, caption] of Object.entries(options)) {
-    GM_registerMenuCommand('yt-recs · ' + caption, () => toggleOption(name))
+    GM_registerMenuCommand('media-recs · ' + caption, () => toggleOption(name))
   }
   async function toggleOption(name) {
     const caption = name === 'status' ? 'check saved status and hide rated videos' : options[name]
     const before = consentState()
-    if (!portOf(before.key)) return alert('Connect yt-recs first.')
+    if (!portOf(before.key)) return alert('Connect media-recs first.')
     const on = before.settings[name] === true
     if (
       !confirm(
@@ -1012,7 +1012,7 @@
     current?.host.remove()
     render()
   }
-  GM_registerMenuCommand('yt-recs · Retry queued saves', () => {
+  GM_registerMenuCommand('media-recs · Retry queued saves', () => {
     if (retry) retry.retryAt = 0
     flush()
   })

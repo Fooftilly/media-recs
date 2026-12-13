@@ -32,7 +32,7 @@ test('reuse matching tags from single, new and bulk link editors', async ({ page
   await page.getByRole('button', { name: 'Save tags' }).click()
   for (const name of ['New tag', 'Fiber optics', 'Lab notes'])
     await expect(item.getByLabel('Remove tag ' + name)).toBeVisible()
-  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
+  await page.locator('header').getByRole('button', { name: 'Add media' }).click()
   await field.fill('Lab notes, Lab')
   await expect(option('Lab notes')).toHaveCount(0)
   await field.fill('fiber')

@@ -28,6 +28,7 @@ from management import (
     retry,
     settings,
 )
+from media import MediaFields
 from sessions import history
 from taste import ProfileEdit, Reasons
 from thumbnails import ThumbnailUnavailable
@@ -35,9 +36,9 @@ from thumbnails import ThumbnailUnavailable
 Rating = Literal["like", "neutral", "dislike"]
 
 
-class ImportLinks(BaseModel):
-    urls: list[str] = Field(min_length=1, max_length=200)
-    rating: Rating
+class ImportLinks(MediaFields):
+    urls: list[str] = Field(max_length=200)
+    rating: Rating | None
     group_id: int | None = None
     title: str = Field(default="", max_length=250)
     tags: list[str] = Field(default_factory=list, max_length=25)
@@ -151,9 +152,12 @@ def routes(app, db, thumbnails):
 
     @app.post("/items")
     def add(body: ImportLinks):
-        title = body.title.strip() if len(body.urls) == 1 else ""
+        title = body.title.strip() if len(body.urls) <= 1 else ""
+        if len(body.urls) > 1 and (body.creator or body.release_year):
+            raise ValueError("Enter creator and year for one work at a time.")
         return db.insert(
-            [(url, title, "") for url in body.urls],
+            [(url, title, "") for url in (body.urls or [None])],
+            fields=body,
             source="owner",
             rating=body.rating,
             group_id=body.group_id,

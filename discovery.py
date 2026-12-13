@@ -48,14 +48,19 @@ class Batch:
         # Freeze the history boundary so today's batch doesn't cool itself down.
         self.last = db.execute("SELECT coalesce(max(id),0) FROM items").fetchone()[0]
 
-    def consider(self, v, tags):
+    def consider(self, v, tags, kind):
         c = self.config
-        channels = {catalog.rule_key("channel", key) for key in (v.channel_id, v.channel) if key}
+        channels = {
+            catalog.rule_key("channel", key) for key in (v.channel_id, v.channel, v.creator) if key
+        }
         topics = {tag.casefold() for tag in tags}
-        if (c.channel_limit or c.channel_days) and (
-            not v.channel or not catalog.CHANNEL_ID.fullmatch(v.channel_id or "")
-        ):
-            return "Supply channel and a valid channel_id for diversity checks"
+        if c.channel_limit or c.channel_days:
+            if kind == "video" and (
+                not v.channel or not catalog.CHANNEL_ID.fullmatch(v.channel_id or "")
+            ):
+                return "Supply channel and a valid channel_id for diversity checks"
+            if kind == "page" and not (v.creator or v.channel):
+                return "Supply a creator or publisher for diversity checks"
         if (c.topic_limit or c.topic_days) and not topics:
             return "Supply topics for diversity checks"
         if c.channel_limit and any(self.channels[k] >= c.channel_limit for k in channels):
@@ -67,8 +72,10 @@ class Batch:
             and self.db.execute(
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
-              AND (channel_key({catalog.channel_field("channel")}) IN names OR
-                   channel_key({catalog.channel_field("channel_id")}) IN names) LIMIT 1""",
+              AND (channel_key(creator) IN names OR
+                   channel_key({catalog.channel_field("channel")}) IN names OR
+                   channel_key({catalog.publisher_field("channel")}) IN names OR
+                   channel_key({catalog.publisher_field("channel_id")}) IN names) LIMIT 1""",
                 (json.dumps(sorted(channels)), self.last, f"-{c.channel_days} days"),
             ).fetchone()
         ):
@@ -126,9 +133,9 @@ def explain(db, by_id):
         by_id[item]["evidence"]["likes"].append(dict(id=ref, title=title))
 
 
-def content_format(kind, title, live_status):
-    if kind == "page":
-        return "Article"
+def content_format(media_type, title, live_status):
+    if media_type != "video":
+        return media_type.replace("_", " ").title()
     if live_status in {"is_live", "post_live", "was_live"}:
         return "Livestream"
     for name, pattern in (
@@ -145,6 +152,7 @@ def content_format(kind, title, live_status):
 
 NEGATIVE_REASONS = {
     "creators": {"Dislike creator"},
+    "media": {"Poor presentation"},
     "formats": {"Poor presentation", "Clickbait", "Repetitive", "Too theoretical"},
     "lengths": {"Too long"},
     "topics": {"Wrong topic"},
@@ -190,9 +198,9 @@ def analysis(db):
     patterns = defaultdict(list)
     for row in db.execute(f"""
         WITH reviewed AS MATERIALIZED (
-            SELECT id,rating,feedback,{catalog.channel_field("channel")} AS channel,
+            SELECT id,rating,feedback,media_type,{catalog.channel_field("channel")} AS channel,
                 {catalog.CHANNEL_IDENTITY} AS identity,
-                content_format(kind,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
+                content_format(media_type,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
                     json_extract(metadata,'$.title'),''),
                     coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status'))) AS fmt,
                 length_bucket(coalesce(json_extract(corrections,'$.duration_seconds'),
@@ -203,6 +211,7 @@ def analysis(db):
             SELECT identity,channel,max(id) FROM reviewed WHERE channel IS NOT NULL GROUP BY identity
         ), observations(dimension,feature,rating,feedback) AS (
             SELECT 'creators',identity,rating,feedback FROM reviewed WHERE identity!='name:'
+            UNION ALL SELECT 'media',media_type,rating,feedback FROM reviewed
             UNION ALL SELECT 'formats',fmt,rating,feedback FROM reviewed
             UNION ALL SELECT 'lengths',duration,rating,feedback FROM reviewed WHERE duration IS NOT NULL
             UNION ALL SELECT 'topics',tag_key,rating,feedback FROM reviewed JOIN item_tags ON item_id=id
@@ -300,12 +309,12 @@ def learning_path(library, db, topic):
             SELECT id, status='pending' AS pending, coalesce(rating='like',0) AS liked,
                 path_stage(coalesce(nullif(title,''),
                     nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
-            FROM items WHERE kind='video' AND status!='dismissed' AND metadata_status!='unavailable'
+            FROM items WHERE status!='dismissed' AND metadata_status!='unavailable'
               AND coalesce(rating,'')!='dislike'
               AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
                 OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
               AND (:unrestricted OR path_eligible(youtube_id,title,reason,json_patch(metadata,corrections),
-                   json_array(channel_hint,channel_id_hint),
+                   json_array(channel_hint,channel_id_hint,creator),
                    (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
                    (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
                     WHERE item_id=items.id)))
@@ -322,6 +331,8 @@ def learning_path(library, db, topic):
     rows = {r["id"]: r for r in library.items(ids=ids, full=False)}
     return [
         dict(
+            id=key,
+            media_type=rows[key]["media_type"],
             title=rows[key]["title"] or rows[key]["metadata"].get("title") or rows[key]["url"],
             url=rows[key]["url"],
             stage=["Introductory", "Practice", "Advanced"][level],

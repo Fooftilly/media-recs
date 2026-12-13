@@ -14,7 +14,7 @@ const kind = ref('health'),
 const options = [
   { id: 'health', label: 'Library health' },
   { id: 'tags', label: 'Tags' },
-  { id: 'channels', label: 'Channels' },
+  { id: 'channels', label: 'Creators' },
   { id: 'recycle', label: 'Recycle bin' },
 ]
 watch([kind, rare, q], () => {
@@ -85,8 +85,8 @@ function changeTag(drop) {
   </template>
   <template v-else-if="creator">
     <div class="actions">
-      <button @click="creator = ''">Back to channels</button
-      ><button @click="applyView(ui, { creator })">Browse channel</button>
+      <button @click="creator = ''">Back to creators</button
+      ><button @click="applyView(ui, { creator })">Browse creator</button>
     </div>
     <p v-for="(n, key) in data.ratings" :key="key">{{ key }} · {{ n }}</p>
     <p v-for="row in data.history" :key="row.id">

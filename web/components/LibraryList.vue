@@ -36,15 +36,15 @@ watch(
 <template>
   <section v-if="!info.total" class="empty">
     <SearchX v-if="info.stats.total" /><LibraryBig v-else />
-    <h2>{{ info.stats.total ? 'No matching links' : 'Start with a few favorites' }}</h2>
+    <h2>{{ info.stats.total ? 'No matching items' : 'Start with a few favorites' }}</h2>
     <p>
       {{
         info.stats.total
           ? 'Try a different filter or add links.'
-          : 'Add YouTube videos or articles you enjoyed. Dislikes help your assistant narrow down its picks, too.'
+          : 'Add a film, book, video or another favorite. Rate it to guide recommendations across your library.'
       }}
     </p>
-    <button class="primary" @click="ui.show('links')">Add links</button>
+    <button class="primary" @click="ui.show('links')">Add media</button>
   </section>
   <template v-else>
     <div v-if="continuous" class="position">

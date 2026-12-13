@@ -41,8 +41,8 @@ def ensure_update_triggers(db):
         (
             "items",
             "id",
-            "title,metadata,corrections",
-            f"OLD.title IS NOT NEW.title OR ({metadata_text('OLD')}) IS NOT ({metadata_text('NEW')})",
+            "title,creator,metadata,corrections",
+            f"OLD.title IS NOT NEW.title OR OLD.creator IS NOT NEW.creator OR ({metadata_text('OLD')}) IS NOT ({metadata_text('NEW')})",
         ),
         (
             "item_tags",
@@ -112,7 +112,7 @@ def build(library):
         documents = {
             key: tokens(text)
             for key, text in db.execute(f"""SELECT id,
-            title||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
+            title||' '||creator||' '||coalesce((SELECT group_concat(tag_key,' ') FROM item_tags WHERE item_id=items.id),'')||
             ' '||{metadata_text("items")}
             FROM items ORDER BY id""")
         }

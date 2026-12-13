@@ -150,7 +150,13 @@ class OrganizerTests(LibraryCase):
 
     def test_channel_search_matches_all_names_without_splitting_counts(self):
         channel_id = "UC" + "A" * 22
-        for item_id, name in enumerate(("Alpha Lab", "Zeta Lab"), 1):
+        # Page publisher IDs do not identify authors. Use two YouTube links for this ID.
+        response = self.owner.post(
+            "/items", json={"urls": ["https://youtu.be/aliasTest01"], "rating": "like"}
+        )
+        response.raise_for_status()
+        second = response.json()[0]["id"]
+        for item_id, name in ((1, "Alpha Lab"), (second, "Zeta Lab")):
             self.owner.put(
                 f"/items/{item_id}/details",
                 json={
@@ -173,7 +179,7 @@ class OrganizerTests(LibraryCase):
         self.assertEqual(search("unrelated"), [])
         profile = self.call("get_channel_profile", creator="Zeta Lab")
         self.assertEqual(profile["creator"], row["creator"])
-        self.assertEqual([item["id"] for item in profile["history"]], [2, 1])
+        self.assertEqual([item["id"] for item in profile["history"]], [second, 1])
 
     def test_exact_profile_is_not_lost_in_substring_results(self):
         with self.db.connect() as db:

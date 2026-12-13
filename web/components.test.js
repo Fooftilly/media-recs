@@ -5,6 +5,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { reactive, nextTick, provide, h } from 'vue'
 import EditorDialog from './components/EditorDialog.vue'
 import MetadataQueue from './components/MetadataQueue.vue'
+import ItemMetadata from './components/ItemMetadata.vue'
 import RatingControls from './components/RatingControls.vue'
 import BulkControls from './components/BulkControls.vue'
 import { createLibrary, libraryKey } from './useLibrary'
@@ -190,7 +191,7 @@ test('each editor mode labels the dialog with its active heading', async () => {
   for (const [mode, label] of Object.entries({
     edit: 'Edit details',
     transcript: 'Saved transcript',
-    links: 'Add links',
+    links: 'Add media',
     comment: 'Your comment',
     tags: 'Add tags',
     rename: 'Rename group',
@@ -492,6 +493,9 @@ test('refreshes fill untouched fields and never promote publisher metadata to ow
     id: 4,
     youtube_id: 'abcdefghijk',
     edit_version: 3,
+    media_type: 'video',
+    creator: '',
+    release_year: null,
     title: '',
     metadata: {
       title: 'On steel',
@@ -528,6 +532,9 @@ test('refreshes fill untouched fields and never promote publisher metadata to ow
   await wrapper.get('form').trigger('submit')
   expect(ui.api).toHaveBeenCalledWith('/items/4/details', 'PUT', {
     edit_version: 3,
+    media_type: 'video',
+    creator: '',
+    release_year: null,
     title: '',
     corrections: { description: 'My draft', duration_seconds: 27 },
   })
@@ -563,4 +570,22 @@ test('a partial page selection keeps original edit versions and requires an expl
   await wrapper.get('[aria-label="Bulk rating"] button').trigger('click')
   expect(wrapper.get('form > button').element.disabled).toBe(false)
   wrapper.unmount()
+})
+
+test('a failed manual page lookup offers an owner retry even with automation enabled', async () => {
+  const ui = reactive({ info: { settings: { automatic: true } } })
+  const item = {
+    id: 1,
+    url: 'https://example.org',
+    source: 'agent',
+    metadata: {},
+    metadata_status: 'failed',
+    automatic_metadata: 0,
+  }
+  const card = render(ItemMetadata, ui, { item })
+  expect(card.text()).toContain('Retry failed lookups')
+  expect(card.text()).not.toContain('A retry is scheduled')
+  await card.setProps({ item: { ...item, source: 'owner', automatic_metadata: 1 } })
+  expect(card.text()).toContain('A retry is scheduled')
+  expect(card.text()).not.toContain('Retry failed lookups')
 })

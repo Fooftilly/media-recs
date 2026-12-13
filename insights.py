@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from catalog import Filters, GroupScope, channel_field, criteria
+from catalog import CHANNEL_IDENTITY, Filters, GroupScope, channel_field, criteria
 from library import group_scope, tag_name
 
 
@@ -13,7 +13,7 @@ class Report(BaseModel):
     channel: str | None = Field(default=None, max_length=200)
     tag: str | None = Field(default=None, max_length=60)
     days: int | None = Field(default=None, ge=1, le=3650)
-    breakdown: Literal["channel", "tag", "month"] = "channel"
+    breakdown: Literal["channel", "tag", "month", "media"] = "channel"
     limit: int = Field(default=10, ge=1, le=30)
 
 
@@ -43,7 +43,7 @@ def outcomes(row):
 
 def recommendation_stats(db, report):
     tests, args = criteria(Filters(channel=report.channel), None)
-    tests.extend(["items.source='agent'", "kind='video'"])
+    tests.append("items.source='agent'")
     scope, values = group_scope(report.group_id)
     tests.extend(scope)
     args.extend(values)
@@ -62,13 +62,15 @@ def recommendation_stats(db, report):
     if report.breakdown == "tag":
         source = "items JOIN item_tags ON items.id=item_tags.item_id"
         key, label = "tag_key", "min(name)"
+    elif report.breakdown == "media":
+        key, label = "media_type", "media_type"
     elif report.breakdown == "month":
         key, label = "substr(created,1,7)", "substr(created,1,7)"
         order = "bucket DESC"
     else:
         name = channel_field("channel")
         channel_id = channel_field("channel_id")
-        key = f"coalesce('id:'||{channel_id}, 'name:'||channel_key({name}))"
+        key = CHANNEL_IDENTITY
         label = f"coalesce(min({name}), min({channel_id}), 'Unknown channel')"
         identity = f"min({channel_id}) AS channel_id,"
     rows = db.execute(

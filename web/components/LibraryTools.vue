@@ -25,7 +25,7 @@ async function download(fmt) {
 
     const a = document.createElement('a')
     a.href = URL.createObjectURL(result)
-    a.download = 'yt-recs-' + new Date().toISOString().slice(0, 10) + '.' + fmt
+    a.download = 'media-recs-' + new Date().toISOString().slice(0, 10) + '.' + fmt
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   } catch (error) {
@@ -36,7 +36,7 @@ async function download(fmt) {
 }
 const restoreWarning = [
   'Replacing the library overwrites all items, groups, rules and the taste profile.',
-  'It permanently deletes saved searches, smart groups, the Watch later queue and its order, and all recycle bin entries.',
+  'It permanently deletes saved searches, smart groups, the Save for later queue and its order, and all recycle bin entries.',
   'It also clears recommendation evidence, playback positions and the local similarity index.',
   'Make a full SQLite backup first. JSON and CSV exports cannot restore these records.',
   'Manual lookups in the archive will resume even if automatic requests are paused.',

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+import media
 from catalog import Rule, transcript_or_none, validate_corrections
 from library import (
     WATCH_PREFIX,
@@ -44,8 +45,8 @@ class Playlist(BaseModel):
     group_id: int | None = None
 
 
-class Record(BaseModel):
-    url: str
+class Record(media.MediaFields):
+    url: str | None
     title: str = Field(default="", max_length=250)
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: Literal["watched", "pending", "dismissed"] = "pending"
@@ -65,7 +66,7 @@ class Record(BaseModel):
     transcript: str | None = None
     refreshed_at: int | None = None
     last_attempt: int | None = None
-    metadata_status: Literal["queued", "failed", "ready", "unavailable"] = "queued"
+    metadata_status: Literal["queued", "failed", "ready", "unavailable", "manual"] = "queued"
     next_refresh: int = Field(default=0, ge=-1)
     failure: str | None = None
     tag_sources: dict[str, Literal["agent", "owner"]] = {}
@@ -90,6 +91,7 @@ def snapshot(library):
             item.pop("revision")
             item.pop("edit_version")
             item.pop("kind")
+            item.pop("work_key")
             video = item.pop("youtube_id")
             if video:
                 item["url"] = WATCH_PREFIX + video
@@ -145,7 +147,7 @@ def parse(text, fmt, mode):
             data["items"] = [json.loads(r["data"]) for r in rows[1:]]
             return data
     if mode == "restore":
-        raise ValueError("Restoration requires an intact yt-recs archive.")
+        raise ValueError("Restoration requires an intact library archive.")
     items = []
     for row in rows:
         if not isinstance(row, dict):
@@ -165,7 +167,10 @@ def parse(text, fmt, mode):
         tags = lower.get("tags") or []
         items.append(
             {
-                "url": url,
+                "url": url or (None if lower.get("media_type") else ""),
+                "media_type": lower.get("media_type") or None,
+                "creator": lower.get("creator") or "",
+                "release_year": lower.get("release_year") or None,
                 "title": lower.get("title") or "",
                 "rating": lower.get("rating") or None,
                 "tags": tags.split(",") if isinstance(tags, str) else tags,
@@ -246,7 +251,16 @@ def apply_records(library, data, mode):
             upsert_rule(db, Rule.model_validate(value))
         for entry in data["items"]:
             record = Record.model_validate(entry)
-            key, kind = normalize(record.url)
+            if record.url is None:
+                if record.source != "owner" or record.next_refresh == -1:
+                    raise ValueError(
+                        "Only owner entries may omit a link. They cannot request metadata."
+                    )
+                key, kind = None, "work"
+                record.metadata_status = "manual"
+            else:
+                key, kind = normalize(record.url)
+            record.media_type = media.classify(record.media_type, kind)
             batches.validate(record, kind)
             if mode == "likes" and kind != "video":
                 raise ValueError("A liked-video file must contain only YouTube links.")
@@ -259,6 +273,14 @@ def apply_records(library, data, mode):
                     raise ValueError("A manual refresh must be queued.")
                 if mode != "restore":
                     record.next_refresh = 0
+            # Agent pages have no automatic lookup to service a queued state.
+            if (
+                kind == "page"
+                and record.source == "agent"
+                and record.next_refresh != -1
+                and record.metadata_status == "queued"
+            ):
+                record.metadata_status = "ready" if record.metadata else "manual"
             if record.created is not None:
                 stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
                 if stamp.isoformat(sep=" ") != record.created:
@@ -268,6 +290,11 @@ def apply_records(library, data, mode):
             args = record.model_dump(exclude={"url", "tags", "groups", "tag_sources", "session_id"})
             args.update(
                 kind=kind,
+                work_key=media.work_key(
+                    record.media_type, record.title, record.creator, record.release_year
+                )
+                if kind == "work"
+                else None,
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )

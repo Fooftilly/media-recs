@@ -82,7 +82,7 @@ function forget(view) {
           }
         "
       >
-        <Clock />Watch later <b>{{ ui.info.later || 0 }}</b>
+        <Clock />Save for later <b>{{ ui.info.later || 0 }}</b>
       </button>
       <div v-for="view in ui.info.views" :key="view.id" class="shortcut">
         <button @click="open(view)">

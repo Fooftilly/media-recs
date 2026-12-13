@@ -1,11 +1,17 @@
 """Catalog schema, full-text projection and explicit recommendation policy."""
 
+import json
 import re
 import unicodedata
 from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from media import READING, MediaFilter
+
+# Agent pages require an explicit owner request. Title-only works have no lookup.
+AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
 
 # Only read queries accept the virtual Ungrouped section.
 GroupScope = int | Literal["ungrouped"] | None
@@ -15,7 +21,8 @@ class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
-    kind: Literal["video", "page"] | None = None
+    kind: Literal["video", "page", "work"] | None = None
+    media_type: MediaFilter | None = None
     status: Literal["pending", "watched", "dismissed"] | None = None
     channel: str | None = None
     since: date | None = None
@@ -26,8 +33,18 @@ class Filters(BaseModel):
     tags_all: str = Field(default="", max_length=1525)
     tags_any: str = Field(default="", max_length=1525)
     tags_none: str = Field(default="", max_length=1525)
-    min_minutes: int | None = Field(default=None, ge=1, le=1440)
-    max_minutes: int | None = Field(default=None, ge=1, le=1440)
+    min_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Minimum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
+    max_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=1440,
+        description="Maximum saved duration in minutes, inclusive, for any media type with or without a link.",
+    )
     language: str | None = Field(default=None, max_length=64)
     live_status: Literal["not_live", "is_live", "is_upcoming", "was_live", "post_live"] | None = (
         None
@@ -86,7 +103,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,status,title,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,status,title,media_type,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -102,7 +119,7 @@ def install(db):
         "CREATE VIRTUAL TABLE library_fts USING fts5(content,tokenize='unicode61 remove_diacritics 2')"
     )
     db.execute("""CREATE VIEW documents AS
-        SELECT i.id, i.title||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
+        SELECT i.id, i.title||' '||i.media_type||' '||i.creator||' '||coalesce(i.release_year,'')||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
         coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
@@ -114,7 +131,7 @@ def install(db):
             "id",
             [
                 "INSERT",
-                "UPDATE OF title,user_comment,feedback,metadata,corrections,transcript,channel_hint",
+                "UPDATE OF title,media_type,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
                 "DELETE",
             ],
         ),
@@ -151,6 +168,12 @@ def criteria(filters, query):
     from library import tag_name
 
     tests, args = [], []
+    if filters.media_type == "reading":
+        tests.append("media_type IN (SELECT value FROM json_each(?))")
+        args.append(json.dumps(READING))
+    elif filters.media_type:
+        tests.append("media_type=?")
+        args.append(filters.media_type)
     for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
         if value == "unrated":
@@ -176,13 +199,7 @@ def criteria(filters, query):
         tests.append(f"({match}){op}")
         args.extend(values)
     phrase = (filters.transcript_text or "").strip()
-    if (
-        filters.min_minutes
-        or filters.max_minutes
-        or filters.live_status
-        or filters.captions
-        or phrase
-    ):
+    if filters.live_status or filters.captions or phrase:
         tests.append("kind='video'")
     for op, minutes in [(">=", filters.min_minutes), ("<=", filters.max_minutes)]:
         if minutes:
@@ -231,10 +248,21 @@ def normalize_phrase(value):
     return unicodedata.normalize("NFC", " ".join(value.split()))
 
 
-def channel_field(field: Literal["channel", "channel_id"]):
+def publisher_field(field: Literal["channel", "channel_id"]):
     """Apply a hint to missing metadata first. Owner corrections can clear either field."""
     return f"""nullif(coalesce(json_extract(corrections,'$.{field}'),
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
+
+
+def channel_field(field: Literal["channel", "channel_id"]):
+    source = publisher_field(field)
+    if field == "channel_id":
+        # A publisher hint on a page is not a stable ID for its author.
+        return f"CASE WHEN kind='video' THEN {source} END"
+    credit = "CASE WHEN channel_key(creator) != '' THEN creator END"
+    author = "nullif(coalesce(json_extract(corrections,'$.author'),json_extract(metadata,'$.author')),'')"
+    return f"""CASE WHEN kind='video' THEN coalesce({source},{credit})
+               ELSE coalesce({credit},{author},{source}) END"""
 
 
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"
@@ -250,7 +278,7 @@ def rule_key(kind, value):
     return normalize_phrase(value).casefold()
 
 
-def excluded(policy, video, channels, topics, require_channel=False):
+def excluded(policy, video, channels, topics, *, required_channels=()):
     names = {rule_key("channel", v) for v in channels if v}
     texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:
@@ -261,8 +289,12 @@ def excluded(policy, video, channels, topics, require_channel=False):
         if kind == "video" and video == value:
             return "Excluded video"
         if kind == "channel":
-            if require_channel and not all(channels):
-                return "Supply channel and channel_id to check exclusions"
+            if not all(required_channels):
+                return (
+                    "Supply channel and channel_id to check exclusions"
+                    if len(required_channels) > 1
+                    else "Supply creator to check exclusions"
+                )
             if value in names:
                 return "Excluded channel"
         if kind == "topic" and any(
@@ -274,11 +306,14 @@ def excluded(policy, video, channels, topics, require_channel=False):
 
 def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
+    channel_hint, channel_id_hint, creator = credits
+    if not video and not (creator or "").strip():
+        creator = meta.get("author")
     return excluded(
         policy,
         video,
-        [meta.get("channel"), meta.get("channel_id"), *credits],
-        [title, reason, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+        [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
+        [title, reason, creator, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
     )
 
 
@@ -289,6 +324,9 @@ def compact(item):
             "id",
             "url",
             "kind",
+            "media_type",
+            "creator",
+            "release_year",
             "title",
             "rating",
             "status",

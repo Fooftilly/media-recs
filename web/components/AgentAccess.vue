@@ -37,6 +37,10 @@ onUnmounted(() => {
 </script>
 <template>
   <h2>Agent access</h2>
+  <p>
+    Connected assistants can use feedback across your library. Try “Recommend documentaries about
+    the topics in my favorite books. Explain which books informed each pick.”
+  </p>
   <h3>ChatGPT tunnel · {{ connection.state }}</h3>
   <p v-if="connection.last_success">
     Last successful poll {{ new Date(connection.last_success * 1000).toLocaleString() }}

@@ -34,6 +34,8 @@ class AccessTests(LibraryCase):
                 "list_groups",
                 "list_recommendation_sessions",
                 "recommend_videos",
+                "recommend_media",
+                "check_media_candidates",
                 "add_to_group",
                 "list_tags",
                 "check_candidates",

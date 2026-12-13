@@ -22,7 +22,7 @@ def _attributes(tunnel):
 def _request(action, tunnel, secret=b""):
     command = [SECRET_TOOL, action]
     if action == "store":
-        command.append("--label=ChatGPT tunnel for yt-recs")
+        command.append("--label=ChatGPT tunnel for media-recs")
     command.extend(_attributes(tunnel))
     return _run(command, secret)
 

@@ -138,7 +138,7 @@ def audited(library, *, mutation=False):
                     result = fn(*args, **kwargs)
                     if mutation:
                         outcome = "ok"
-                        if operation == "recommend_videos":
+                        if operation in ("recommend_videos", "recommend_media"):
                             added = sum(r["inserted"] for r in result)
                             blocked = sum("blocked" in r for r in result)
                             outcome = f"{added} added, {blocked} blocked"

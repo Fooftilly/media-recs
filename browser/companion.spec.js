@@ -90,20 +90,20 @@ test('install from Library tools, pair, save, retry, navigate and revoke', async
   expect(saves).toEqual([])
   video.once('dialog', (d) => d.accept(token))
   await button.click()
-  await expect.poll(message).toBe('✓ Saved to yt-recs')
+  await expect.poll(message).toBe('✓ Saved to media-recs')
   expect(saves).toEqual([{ video_id: 'YTtest00001', title: 'Test lecture' }])
   await button.click()
   await expect.poll(message).toBe('✓ Already saved')
   await navigate('/watch?v=YTtest00001&v=YTtest00002')
   await expect(button).toHaveCount(0)
   await navigate('/shorts/YTtest00002')
-  await expect.poll(message).toBe('Save to yt-recs')
+  await expect.poll(message).toBe('Save to media-recs')
   offline = true
   await button.click()
   await expect.poll(message).toContain('Retry')
   offline = false
   await button.click()
-  await expect.poll(message).toBe('✓ Saved to yt-recs')
+  await expect.poll(message).toBe('✓ Saved to media-recs')
   expect(saves.at(-1)).toEqual({ video_id: 'YTtest00002', title: '' })
   await navigate('/')
   await expect(button).toHaveCount(0)
@@ -114,7 +114,7 @@ test('install from Library tools, pair, save, retry, navigate and revoke', async
   await expect(section.getByText('Revoke browser key')).toHaveCount(0)
   await navigate('/live/YTtest00003')
   await button.click()
-  await expect.poll(message).toBe('Reconnect yt-recs')
+  await expect.poll(message).toBe('Reconnect media-recs')
 })
 
 test('a stalled save expires even if the manager ignores timeout and replies late', async ({
@@ -149,7 +149,7 @@ test('a stalled save expires even if the manager ignores timeout and replies lat
   await page.clock.fastForward(7999)
   expect(await state()).toEqual({ text: 'Saving…', disabled: true })
   await page.clock.fastForward(1)
-  expect(await state()).toEqual({ text: 'Check yt-recs is running · Retry', disabled: false })
+  expect(await state()).toEqual({ text: 'Check media-recs is running · Retry', disabled: false })
   expect(await page.evaluate(() => window.aborts)).toBe(1)
   await button.click()
   await page.evaluate(() => window.requests[0].onload({ status: 401 }))
@@ -158,7 +158,7 @@ test('a stalled save expires even if the manager ignores timeout and replies lat
     window.requests[1].onload({ status: 200, responseText: '{"inserted":true}' }),
   )
   await page.clock.fastForward(9000)
-  expect(await state()).toEqual({ text: '✓ Saved to yt-recs', disabled: false })
+  expect(await state()).toEqual({ text: '✓ Saved to media-recs', disabled: false })
   expect(await page.evaluate(() => window.aborts)).toBe(1)
 })
 
@@ -204,7 +204,7 @@ test('scoped menus, opt-in playback and queued search saves', async ({ page, req
   })
   const button = await installScript(page, script)
   const menu = (caption) =>
-    page.evaluate((caption) => window.commands['yt-recs · ' + caption](), caption)
+    page.evaluate((caption) => window.commands['media-recs · ' + caption](), caption)
   const calls = () => page.evaluate(() => window.calls)
   expect(await calls()).toEqual([])
   await menu('Queue offline saves locally')

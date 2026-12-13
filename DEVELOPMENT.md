@@ -147,6 +147,30 @@ share `LibraryItem.vue`. Use `MediaCover.vue` and the authenticated thumbnail
 directive for images. Never send the browser directly to a thumbnail URL.
 Import only the Lucide icons each component needs.
 
+## Media and recommendations
+
+`media.py` defines the classification shared by owners, agents and archives.
+The UI groups types in `web/media.js`. Store `media_type`, `creator` and
+`release_year` on the item. `kind` selects the transport. For a title-only
+work store a unique normalized key from type, title, creator and year.
+Preserve the original wording for display. A known URL or a matching
+manual identity must never let an agent overwrite the owner's feedback.
+`watched` is the stored completion status across formats.
+
+Use the channel ID for YouTube identity when available. For other media,
+prefer explicit credits, then corrected or fetched author names, then
+channel hints. Use the same identity in profiles, filters and taste reports.
+Apply exclusions to all submitted channel hints as well as creator credits.
+Check publisher names and IDs for batch limits and cooldowns without using
+page publisher IDs as author identities. Only video media use title and
+live-status heuristics for feedback formats.
+
+Keep agent-submitted web pages out of automatic retrieval. Only an explicit
+owner refresh may request them. Title-only works have no metadata jobs.
+Mixed batches use the same transaction, policy, evidence and session logic
+as YouTube batches. Recommendation evidence and target type are independent.
+Topic counts come from liked entries and include items outside the sample.
+
 ## SQLite invariants
 
 `library.prepare_database` creates a private file exclusively before SQLite
@@ -319,7 +343,7 @@ Each embedding owns up to 96 sparse rows in embedding_weights. Index their
 context coordinates to score only overlapping vectors in SQLite. Erasing
 an embedding cascades to its weights. SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
 Build embeddings outside a write transaction. Compare the corpus generation
-before publishing. Maintain the update triggers on open. Only changes to indexed title text,
+before publishing. Maintain the update triggers on open. Only changes to indexed title text, creator,
 the first 1600 description characters or tag keys invalidate the index.
 Ignore failed refreshes and unrelated metadata. Invalidate all matches because
 vectors share context. Clear the publication timestamp and allow the owner

@@ -1,4 +1,5 @@
 <script setup>
+import { mediaLabels } from '../media'
 import { useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
@@ -15,9 +16,10 @@ const { show } = ui
 function byline(item) {
   const m = item.metadata
   return [
-    m.channel || m.author || (item.youtube_id ? 'YouTube' : 'Web page'),
+    mediaLabels[item.media_type],
+    item.creator || (item.youtube_id ? m.channel || m.author || 'YouTube' : m.author || m.channel),
     m.view_count != null ? m.view_count.toLocaleString() + ' views' : '',
-    m.published || 'Saved ' + item.created.slice(0, 10),
+    item.release_year || m.published || 'Saved ' + item.created.slice(0, 10),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -32,7 +34,7 @@ function membership(item, group, event) {
   ui.run(() => ui.api('/groups/' + group.id + '/' + item.id, checked ? 'POST' : 'DELETE'))
 }
 function remove(item) {
-  if (confirm('Delete this link, rating, comment and tags?\n' + item.url))
+  if (confirm('Delete this item, rating, comment and tags?\n' + (item.url || item.title)))
     ui.run(async () => {
       await ui.api('/items/' + item.id + '?edit_version=' + item.edit_version, 'DELETE')
       ui.toggle(item, false)
@@ -44,10 +46,10 @@ function later(action, target) {
 function startDrag(e) {
   if (!ui.filters.later || ui.writing || !ui.pageReady) return
   ui.draggedLater = props.item.id
-  e.dataTransfer.setData('application/x-yt-recs', props.item.id)
+  e.dataTransfer.setData('application/x-media-recs', props.item.id)
 }
 function drop(e) {
-  const source = Number(e.dataTransfer.getData('application/x-yt-recs'))
+  const source = Number(e.dataTransfer.getData('application/x-media-recs'))
   if (!source || source !== ui.draggedLater) return
   ui.draggedLater = null
   if (ui.filters.later && ui.pageReady && !ui.writing && source !== props.item.id)
@@ -148,8 +150,8 @@ function drop(e) {
       <div class="item-footer">
         <button
           class="icon"
-          :title="item.later ? 'Remove from watch later' : 'Watch later'"
-          :aria-label="item.later ? 'Remove from watch later' : 'Watch later'"
+          :title="item.later ? 'Remove from saved queue' : 'Save for later'"
+          :aria-label="item.later ? 'Remove from saved queue' : 'Save for later'"
           :aria-pressed="!!item.later"
           :disabled="!ui.pageReady || ui.writing"
           @click="later(item.later ? 'remove' : 'add')"

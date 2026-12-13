@@ -16,8 +16,8 @@ function saveRule() {
 <template>
   <h2>Recommendation rules</h2>
   <p>
-    Exclude a video by URL or ID, a channel by name or ID, or a topic by phrase. Channel preferences
-    guide future picks.
+    Exclude a video by URL or ID, a creator by name or channel ID, or a topic by phrase. Channel
+    preferences guide future picks.
   </p>
   <form class="actions" @submit.prevent="saveRule">
     <ChoiceButtons

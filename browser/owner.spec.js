@@ -17,7 +17,7 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
   await page.getByLabel('Topic name').fill('Labs')
   await page.getByText('Create group').click()
   await expect(page.getByText('Labs', { exact: true })).toBeVisible()
-  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
+  await page.locator('header').getByRole('button', { name: 'Add media' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/manual')
   await page.getByLabel('Title or topic').fill('Network manual')
   await page.getByPlaceholder('Networking, tutorials').fill('routers')
@@ -36,7 +36,7 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
   await expect(row.getByText('Too theoretical')).toBeVisible()
   await page.getByText('Filters', { exact: true }).click()
   await page.getByLabel('Tag', { exact: true }).fill('missing')
-  await expect(page.getByText('No matching links')).toBeVisible()
+  await expect(page.getByText('No matching items')).toBeVisible()
   await expect(row).toHaveCount(0)
   await page.getByLabel('Tag', { exact: true }).fill('routers')
   await expect(row).toHaveCount(1)
@@ -51,7 +51,7 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
 test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 845 })
   await login(page)
-  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
+  await page.locator('header').getByRole('button', { name: 'Add media' }).click()
   await page
     .getByPlaceholder('https://…')
     .fill(Array.from({ length: 11 }, (_, i) => 'https://example.org/batch/' + i).join('\n'))
@@ -80,7 +80,7 @@ test('an idle tab receives new rules and rejects a stale comment', async ({ page
   await page.getByPlaceholder('Channel, topic or video').fill('unwanted')
   await page.getByText('Save rule').click()
   await expect(second.getByText(/exclude · topic · unwanted/)).toBeVisible()
-  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
+  await page.locator('header').getByRole('button', { name: 'Add media' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/shared')
   await page.getByText('Save links').click()
   for (const tab of [second, page]) {
@@ -100,7 +100,7 @@ test('an idle tab receives new rules and rejects a stale comment', async ({ page
 
 test('edit metadata, manage tags, issue and revoke a key, and delete a link', async ({ page }) => {
   await login(page)
-  await page.locator('header').getByRole('button', { name: 'Add links' }).click()
+  await page.locator('header').getByRole('button', { name: 'Add media' }).click()
   await page.getByPlaceholder('https://…').fill('https://example.org/metadata')
   await page.getByText('Save links').click()
   const item = page
@@ -109,7 +109,7 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await item.locator('summary').click()
   await item.getByText('Edit title and metadata').click()
   await page.getByLabel('Library title').fill('Example article')
-  await page.locator('dialog input[type=number]').fill('90')
+  await page.getByLabel('Duration (seconds)').fill('90')
   await page.getByText('Save details').click()
   await expect(item.getByText('Example article')).toBeVisible()
   await item.getByRole('button', { name: 'Add tags', exact: true }).click()

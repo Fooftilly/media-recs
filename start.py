@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare yt-recs and start the local owner interface."""
+"""Prepare media-recs and start the local owner interface."""
 
 import argparse
 import fcntl
@@ -31,7 +31,7 @@ def checkout_lock():
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        sys.exit("yt-recs is already running from this checkout.")
+        sys.exit("media-recs is already running from this checkout.")
     os.set_inheritable(lock, True)
     return lock
 
