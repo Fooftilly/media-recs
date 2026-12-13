@@ -97,7 +97,8 @@ def topic_connections(db, filters, target, words=None, group_id=None, tag=None):
             FROM items JOIN item_tags ON item_id=id
             WHERE {" AND ".join(tests)} GROUP BY tag_key
         ), covered AS (
-            SELECT DISTINCT tag_key FROM items JOIN item_tags ON item_id=id WHERE media_type=?
+            SELECT DISTINCT tag_key FROM items JOIN item_tags ON item_id=id
+            WHERE media_type=? AND NOT {BLOCKED_VIDEO}
         )
         SELECT topic,likes,sources,example_id,covered.tag_key IS NOT NULL AS in_target
         FROM topics LEFT JOIN covered USING(tag_key)

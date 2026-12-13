@@ -235,3 +235,39 @@ class SourceBlockTests(LibraryCase):
         self.assertEqual(self.owner.get("/page").json()["total"], 4)
         self.assertEqual(self.call("get_library_health")["missing"], 4)
         self.assertEqual(self.call("suggest_organization", limit=1)["proposals"][0]["id"], 4)
+
+    def test_blocked_videos_do_not_cover_topics_or_shape_analysis(self):
+        channel = "UC" + "K" * 22
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[], title="Inside Networks", media_type="book", tags=["Routing"], rating="like"
+            ),
+        ).raise_for_status()
+        pick = dict(PICK, channel="Hidden channel", channel_id=channel, topics=["Routing"])
+        self.assertTrue(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
+        self.owner.post("/bulk", json=dict(ids=[2], action="rate", value="like")).raise_for_status()
+        self.owner.put(
+            "/items/2/comment", json=dict(user_comment="", feedback=["Clear explanation"])
+        ).raise_for_status()
+
+        def context():
+            return self.call(
+                "get_recommendation_context", source_media="book", target_media="video"
+            )
+
+        original = context()
+        self.assertTrue(original["topic_connections"][0]["already_in_target"])
+        self.assertEqual(original["analysis"]["reviewed"], 2)
+        self.assertEqual(original["analysis"]["feedback"], {"Clear explanation": 1})
+        self.owner.post("/rules", json=dict(kind="channel", value=channel)).raise_for_status()
+        hidden = context()
+        with self.subTest("coverage"):
+            self.assertFalse(hidden["topic_connections"][0]["already_in_target"])
+        with self.subTest("patterns"):
+            self.assertEqual(hidden["analysis"]["reviewed"], 1)
+            self.assertEqual(hidden["analysis"]["feedback"], {})
+            self.assertNotIn("creators", hidden["analysis"]["patterns"])
+        self.owner.delete("/rules/1").raise_for_status()
+        self.assertEqual(context()["analysis"], original["analysis"])
+        self.assertEqual(context()["topic_connections"], original["topic_connections"])
