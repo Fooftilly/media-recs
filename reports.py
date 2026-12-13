@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from fastapi import HTTPException, Query
 
 from browse import HEALTH, Browse, conditions
-from catalog import CHANNEL_IDENTITY, channel_field, compact
+from catalog import BLOCKED_VIDEO, CHANNEL_IDENTITY, channel_field, compact
 from organizer import rows
 
 NAME = channel_field("channel")
@@ -34,10 +34,11 @@ def summary(db):
 
 
 def health(db):
-    return {
-        k: db.execute("SELECT count(*) FROM items WHERE " + v).fetchone()[0]
-        for k, v in HEALTH.items()
-    }
+    counts = {}
+    for key in HEALTH:
+        clause, args = conditions(Browse(health=key))
+        counts[key] = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
+    return counts
 
 
 def page(library, db, before, limit, filters):
@@ -105,7 +106,7 @@ def profile(db, creator):
         ),
         "history": rows(
             db,
-            f"""SELECT id,{LABEL} title,media_type,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? ORDER BY id DESC LIMIT 30""",
+            f"""SELECT id,{LABEL} title,media_type,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? AND NOT {BLOCKED_VIDEO} ORDER BY id DESC LIMIT 30""",
             (creator,),
         ),
     }
@@ -137,7 +138,7 @@ def proposals(db, before, limit):
     # Use existing assignments as evidence. No mutations or speculative new labels.
     examples = rows(
         db,
-        f"""SELECT id,{LABEL} title FROM items WHERE id<? AND
+        f"""SELECT id,{LABEL} title FROM items WHERE id<? AND NOT {BLOCKED_VIDEO} AND
         (NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=items.id)
         OR NOT EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id))
         ORDER BY id DESC LIMIT ?""",
@@ -147,17 +148,18 @@ def proposals(db, before, limit):
         key = row["id"]
         row["groups"] = rows(
             db,
-            """SELECT t.id,t.name,count(DISTINCT b.item_id) examples FROM item_tags a
+            f"""SELECT t.id,t.name,count(DISTINCT b.item_id) examples FROM item_tags a
           JOIN item_tags b ON a.tag_key=b.tag_key JOIN memberships m ON m.item_id=b.item_id
-          JOIN topics t ON m.group_id=t.id WHERE a.item_id=? AND NOT EXISTS
+          JOIN topics t ON m.group_id=t.id JOIN items ON items.id=b.item_id
+          WHERE a.item_id=? AND NOT {BLOCKED_VIDEO} AND NOT EXISTS
           (SELECT 1 FROM memberships WHERE item_id=? AND group_id=t.id)
           GROUP BY t.id ORDER BY examples DESC,t.id LIMIT 3""",
             (key, key),
         )
         row["tags"] = rows(
             db,
-            f"""SELECT min(name) name,count(*) examples FROM items i JOIN item_tags x ON i.id=x.item_id
-            WHERE {KEY}=(SELECT {KEY} FROM items WHERE id=?) AND {KEY}!='name:'
+            f"""SELECT min(name) name,count(*) examples FROM items JOIN item_tags x ON items.id=x.item_id
+            WHERE NOT {BLOCKED_VIDEO} AND {KEY}=(SELECT {KEY} FROM items WHERE id=?) AND {KEY}!='name:'
             AND NOT EXISTS(SELECT 1 FROM item_tags WHERE item_id=? AND tag_key=x.tag_key)
             GROUP BY x.tag_key ORDER BY examples DESC,x.tag_key LIMIT 5""",
             (key, key),

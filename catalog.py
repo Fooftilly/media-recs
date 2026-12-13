@@ -273,6 +273,20 @@ CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
 YOUTUBE_DOMAINS = ("youtube.com", "youtu.be", "youtube-nocookie.com")
 
 
+def youtube_channel_id(value):
+    value = value.strip() if isinstance(value, str) else ""
+    return value if CHANNEL_ID.fullmatch(value) else None
+
+
+# Apply ID blocks before counting, paging or ranking. A creator-name or
+# site exclusion alone must not hide other channels or web publishers.
+BLOCKED_VIDEO = f"""(items.kind='video' AND EXISTS(
+    SELECT 1 FROM rules AS blocked WHERE blocked.kind='channel'
+    AND blocked.preference='exclude' AND blocked.rule_key IN (
+        youtube_channel_id({publisher_field("channel_id")}),
+        youtube_channel_id(items.channel_id_hint))))"""
+
+
 def source_site(video, url):
     """Use the host of the normalized link. All supported video links share one site."""
     if video:
@@ -304,7 +318,7 @@ def rule_key(kind, value):
 
 
 def excluded(policy, video, channels, topics, *, site, channel_ids, required_channels=()):
-    valid_ids = {v.strip() for v in channel_ids if v and CHANNEL_ID.fullmatch(v.strip())}
+    valid_ids = {key for v in channel_ids if (key := youtube_channel_id(v))}
     names = {rule_key("channel", v) for v in channels if v}
     texts = [rule_key("topic", str(v)) for v in topics if v]
     for rule in policy:

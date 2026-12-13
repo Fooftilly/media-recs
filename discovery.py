@@ -186,12 +186,12 @@ def analysis(db):
     db.create_function("length_bucket", 1, length_bucket, deterministic=True)
     db.create_function("dislike_signal", 2, dislike_signal, deterministic=True)
     db.create_function("normalize_phrase", 1, catalog.normalize_phrase, deterministic=True)
-    total = db.execute(
-        "SELECT count(*) FROM items WHERE rating IS NOT NULL OR feedback!='[]'"
-    ).fetchone()[0]
+    reviewed = f"(rating IS NOT NULL OR feedback!='[]') AND NOT {catalog.BLOCKED_VIDEO}"
+    total = db.execute(f"SELECT count(*) FROM items WHERE {reviewed}").fetchone()[0]
     feedback = dict(
-        db.execute("""SELECT value,count(*) AS n FROM items,json_each(feedback)
-        WHERE feedback!='[]' GROUP BY value ORDER BY n DESC,max(items.id) DESC,value""")
+        db.execute(f"""SELECT value,count(*) AS n FROM items,json_each(feedback)
+        WHERE feedback!='[]' AND NOT {catalog.BLOCKED_VIDEO}
+        GROUP BY value ORDER BY n DESC,max(items.id) DESC,value""")
     )
     # Materialize only the fields used for counts. Never send descriptions,
     # whole metadata objects or unranked lists of tags and creators to Python.
@@ -205,7 +205,7 @@ def analysis(db):
                     coalesce(json_extract(corrections,'$.live_status'),json_extract(metadata,'$.live_status'))) AS fmt,
                 length_bucket(coalesce(json_extract(corrections,'$.duration_seconds'),
                     json_extract(metadata,'$.duration_seconds'))) AS duration
-            FROM items WHERE rating IS NOT NULL OR feedback!='[]'
+            FROM items WHERE {reviewed}
         ), names AS (
             -- SQLite selects the channel from the unique row with the greatest id.
             SELECT identity,channel,max(id) FROM reviewed WHERE channel IS NOT NULL GROUP BY identity

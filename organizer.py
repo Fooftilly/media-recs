@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from catalog import BLOCKED_VIDEO
+
 
 def install(db):
     db.execute("""CREATE TABLE saved_views(
@@ -39,7 +41,9 @@ def overview(db):
                 "SELECT id,name,kind,spec FROM saved_views ORDER BY name"
             )
         ],
-        later=db.execute("SELECT count(*) FROM watch_later").fetchone()[0],
+        later=db.execute(
+            f"SELECT count(*) FROM watch_later JOIN items ON items.id=item_id WHERE NOT {BLOCKED_VIDEO}"
+        ).fetchone()[0],
     )
 
 
@@ -65,7 +69,7 @@ def move(db, item, body):
         order = "DESC" if body.action == "up" else "ASC"
         op = "<" if body.action == "up" else ">"
         neighbor = db.execute(
-            f"SELECT item_id,position FROM watch_later WHERE position{op}? ORDER BY position {order} LIMIT 1",
+            f"SELECT item_id,position FROM watch_later JOIN items ON items.id=item_id WHERE position{op}? AND NOT {BLOCKED_VIDEO} ORDER BY position {order} LIMIT 1",
             (row[0],),
         ).fetchone()
         if neighbor is not None:

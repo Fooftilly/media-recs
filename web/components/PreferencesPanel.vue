@@ -29,7 +29,10 @@ function saveRule() {
 </script>
 <template>
   <h2>Recommendation rules</h2>
-  <p>Exclusions block future agent picks. Saved items stay in your library.</p>
+  <p>
+    Exclusions block future agent picks. Channel ID blocks hide saved videos under Blocked videos.
+    Other exclusions keep items visible.
+  </p>
   <form @submit.prevent="saveRule">
     <ChoiceButtons
       label="Rule type"

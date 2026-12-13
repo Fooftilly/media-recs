@@ -136,10 +136,11 @@ class SourceBlockTests(LibraryCase):
             "/import", json={"mode": "restore", "format": "json", "text": json.dumps(archive)}
         ).raise_for_status()
         self.assertEqual(
-            [r["excluded"] for r in self.owner.get("/page").json()["items"]],
+            [r["excluded"] for r in self.owner.get("/page?blocked=true").json()["items"]],
             ["Excluded channel"] * 2,
         )
         self.assertEqual(self.owner.get("/path?topic=routing").json(), [])
+        self.assertEqual(self.owner.get("/page").json()["total"], 0)
 
     def test_only_supported_site_hosts_offer_shortcuts(self):
         urls = ["https://nas/media", "https://media_server.example.org/a"]
@@ -189,3 +190,84 @@ class SourceBlockTests(LibraryCase):
             items=[dict(PICK, media_type="video", url=url) for url in urls],
         )["result"]
         self.assertEqual([r["status"] for r in rows], ["blocked", "eligible", "eligible"])
+
+    def test_id_blocks_hide_videos_before_paging_but_keep_archives_and_duplicate_checks(self):
+        channel = "UC" + "z" * 22
+        for i in range(4):
+            pick = dict(
+                PICK,
+                url="https://youtu.be/hiddenvid0" + str(i),
+                title="Tectonics " + str(i),
+                channel="Shared",
+                channel_id=channel if i % 2 else channel[:-1] + "Z",
+            )
+            self.assertTrue(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
+        self.owner.post(
+            "/bulk", json=dict(action="rate", ids=[1, 2, 3, 4], value="like")
+        ).raise_for_status()
+        self.owner.post("/rules", json=dict(kind="channel", value=channel)).raise_for_status()
+        visible = self.owner.get("/library?size=1&query=Tectonics").json()
+        self.assertEqual(
+            (visible["total"], visible["counts"]["all"], visible["items"][0]["id"]), (2, 2, 3)
+        )
+        self.assertEqual(self.owner.get("/page?size=1&page=2").json()["items"][0]["id"], 1)
+        self.assertEqual(
+            [r["id"] for r in self.owner.get("/page?blocked=true").json()["items"]], [4, 2]
+        )
+        self.assertEqual(
+            {r["id"] for r in self.call("search_library", query="Tectonics")["result"]}, {1, 3}
+        )
+        first = self.call("suggest_organization", limit=1)
+        self.assertEqual(first["proposals"][0]["id"], 3)
+        second = self.call("suggest_organization", before=first["next_before"], limit=1)
+        self.assertEqual(second["proposals"][0]["id"], 1)
+        self.assertIsNone(second["next_before"])
+        counts = self.owner.get("/organize?kind=health").json()["health"]
+        self.assertEqual(counts["missing"], 2)
+        for key, count in counts.items():
+            self.assertEqual(self.owner.get("/page?health=" + key).json()["total"], count)
+        context = self.call("get_recommendation_context")
+        self.assertEqual({r["id"] for r in context["examples"]}, {1, 3})
+        self.assertEqual({r["id"] for r in context["recent_picks"]}, {1, 3})
+        self.assertEqual(len(self.owner.get("/export/json").json()["items"]), 4)
+        self.assertFalse(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
+        self.owner.delete("/rules/1").raise_for_status()
+        self.assertEqual(self.owner.get("/page").json()["total"], 4)
+        self.assertEqual(self.call("get_library_health")["missing"], 4)
+        self.assertEqual(self.call("suggest_organization", limit=1)["proposals"][0]["id"], 4)
+
+    def test_blocked_videos_do_not_cover_topics_or_shape_analysis(self):
+        channel = "UC" + "K" * 22
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[], title="Inside Networks", media_type="book", tags=["Routing"], rating="like"
+            ),
+        ).raise_for_status()
+        pick = dict(PICK, channel="Hidden channel", channel_id=channel, topics=["Routing"])
+        self.assertTrue(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
+        self.owner.post("/bulk", json=dict(ids=[2], action="rate", value="like")).raise_for_status()
+        self.owner.put(
+            "/items/2/comment", json=dict(user_comment="", feedback=["Clear explanation"])
+        ).raise_for_status()
+
+        def context():
+            return self.call(
+                "get_recommendation_context", source_media="book", target_media="video"
+            )
+
+        original = context()
+        self.assertTrue(original["topic_connections"][0]["already_in_target"])
+        self.assertEqual(original["analysis"]["reviewed"], 2)
+        self.assertEqual(original["analysis"]["feedback"], {"Clear explanation": 1})
+        self.owner.post("/rules", json=dict(kind="channel", value=channel)).raise_for_status()
+        hidden = context()
+        with self.subTest("coverage"):
+            self.assertFalse(hidden["topic_connections"][0]["already_in_target"])
+        with self.subTest("patterns"):
+            self.assertEqual(hidden["analysis"]["reviewed"], 1)
+            self.assertEqual(hidden["analysis"]["feedback"], {})
+            self.assertNotIn("creators", hidden["analysis"]["patterns"])
+        self.owner.delete("/rules/1").raise_for_status()
+        self.assertEqual(context()["analysis"], original["analysis"])
+        self.assertEqual(context()["topic_connections"], original["topic_connections"])

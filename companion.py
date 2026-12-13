@@ -6,7 +6,8 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import access
-from library import WATCH_PREFIX, Group, add_membership, insert_tags
+from catalog import Rule
+from library import WATCH_PREFIX, Group, add_membership, insert_tags, upsert_rule
 from organizer import record_edit
 
 SAVE_PATH = "/companion/videos"
@@ -14,12 +15,37 @@ SAVE_PATH = "/companion/videos"
 
 ACTION_PATH = "/companion/action"
 Scope = Literal[
-    "tag_suggestions", "status", "details", "rate", "tag", "group", "progress", "watched"
+    "tag_suggestions",
+    "status",
+    "details",
+    "rate",
+    "tag",
+    "group",
+    "progress",
+    "watched",
+    "block_channel",
 ]
 
 
 class BrowserKey(Group):
-    scopes: list[Scope] = Field(default_factory=list, max_length=8)
+    scopes: list[Scope] = Field(default_factory=list, max_length=9)
+
+
+class CheckKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["permissions"]
+
+
+class Permissions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    previous: list[Scope] = Field(max_length=9)
+    scopes: list[Scope] = Field(max_length=9)
+
+
+class BlockChannel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["block_channel"]
+    channel_id: str = Field(pattern=r"^UC[A-Za-z0-9_-]{22}$")
 
 
 class Target(BaseModel):
@@ -72,7 +98,16 @@ class Progress(Target):
 
 
 Action = Annotated[
-    Lookup | Rate | SaveRating | TagSuggestions | Tag | Assign | Progress | Completion,
+    CheckKey
+    | BlockChannel
+    | Lookup
+    | Rate
+    | SaveRating
+    | TagSuggestions
+    | Tag
+    | Assign
+    | Progress
+    | Completion,
     Field(discriminator="action"),
 ]
 
@@ -152,6 +187,30 @@ def routes(app, library):
     def issue(body: BrowserKey):
         return access.issue(library, body.name, companion=True, scopes=body.scopes)
 
+    @app.put("/companion/keys/{key_id}/permissions")
+    def permissions(key_id: int, body: Permissions):
+        with library.transaction() as db:
+            if not db.execute(
+                "SELECT 1 FROM credentials WHERE id=? AND instr(digest,?)=1",
+                (key_id, access.COMPANION_PREFIX),
+            ).fetchone():
+                raise HTTPException(404, "Browser key no longer exists.")
+            current = {
+                row[0]
+                for row in db.execute(
+                    "SELECT scope FROM browser_grants WHERE credential_id=?", (key_id,)
+                )
+            }
+            if current != set(body.previous):
+                raise HTTPException(409, "Permissions changed. Refresh and review this key again.")
+            db.execute("DELETE FROM browser_grants WHERE credential_id=?", (key_id,))
+            db.executemany(
+                "INSERT INTO browser_grants VALUES(?,?)",
+                [(key_id, scope) for scope in set(body.scopes)],
+            )
+            access.record(db, "browser_permissions", "ok")
+        return {"ok": True}
+
     @app.post(ACTION_PATH)
     def action(request: Request, body: Action):
         header = request.headers.get("authorization", "")
@@ -159,6 +218,17 @@ def routes(app, library):
             name = access.companion_name(db, header)
             if not name or name != access.identity.get():
                 raise HTTPException(401, "Reconnect the YouTube companion.")
+            if isinstance(body, CheckKey):
+                scopes = [
+                    row[0]
+                    for row in db.execute(
+                        """SELECT scope FROM browser_grants JOIN credentials ON credential_id=id
+                    WHERE name=? ORDER BY scope""",
+                        (name,),
+                    )
+                ]
+                access.record(db, "browser_permissions", "ok")
+                return {"name": name, "scopes": scopes}
             scope = {
                 "resume": "progress",
                 "save_rate": "rate",
@@ -171,7 +241,10 @@ def routes(app, library):
                 (name, scope),
             ).fetchone():
                 raise HTTPException(403, "Browser key lacks this permission.")
-            if isinstance(body, TagSuggestions):
+            if isinstance(body, BlockChannel):
+                upsert_rule(db, Rule(kind="channel", value=body.channel_id))
+                result = {"ok": True}
+            elif isinstance(body, TagSuggestions):
                 result = {"tags": [r["name"] for r in library.list_tags(body.prefix, 12, 0)]}
             else:
                 if isinstance(body, SaveRating):

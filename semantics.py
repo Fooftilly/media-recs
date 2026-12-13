@@ -4,7 +4,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from catalog import compact
+from catalog import BLOCKED_VIDEO, compact
 
 STOP = set(
     "the and for from how this that with into are you your why what its about can will was have".split()
@@ -142,10 +142,11 @@ def find(library, db, item, limit):
     # Probe only the source vector's coordinates. SQLite ranks the sparse
     # dot products before any item is loaded into the owner or MCP response.
     best = db.execute(
-        """SELECT round(min(1.0,sum(src.weight*peer.weight)),5) AS score,peer.item_id
+        f"""SELECT round(min(1.0,sum(src.weight*peer.weight)),5) AS score,peer.item_id
            FROM embedding_weights AS src
            JOIN embedding_weights AS peer ON peer.coordinate=src.coordinate
-           WHERE src.item_id=? AND peer.item_id!=src.item_id
+           JOIN items ON items.id=peer.item_id
+           WHERE src.item_id=? AND peer.item_id!=src.item_id AND NOT {BLOCKED_VIDEO}
            GROUP BY peer.item_id HAVING sum(src.weight*peer.weight)>0
            ORDER BY score DESC,peer.item_id DESC LIMIT ?""",
         (item, limit),

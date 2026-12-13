@@ -205,9 +205,12 @@ web search and MCP search include the selected labels.
 - Rate, tag, group, change status, refresh or delete the selection in
   one transaction. Check the selection count before deleting.
   **Library tools** can rename a tag or merge it into an existing tag.
-- In **Metadata**, choose **Block channel** on a YouTube video or **Block site**
-  on a web link. Confirm the source. Existing items stay in the library and
-  show an exclusion label. Remove the rule in **Preferences** to unblock it.
+- Choose **Block channel** directly on a YouTube card. The library hides
+  videos with a matching channel ID from normal browsing, search and similar
+  results. Use **Blocked videos** to find them and **Preferences** to remove
+  the rule. Ratings, notes, links, archive exports and duplicate checks stay
+  intact. Videos with no known channel ID can only be matched once the ID is
+  available. **Block site** under **Metadata** keeps existing web links visible.
 - **Preferences → Channel ID** takes a case-sensitive YouTube ID starting
   with `UC`. A rename keeps the block. Other channels with the same name
   are unaffected. If the ID is missing, refresh metadata or enter the ID
@@ -337,6 +340,18 @@ media-recs key** removes the local copy. SQLite restore clears browser keys.
 Use **Library tools → YouTube companion → Optional browser permissions** to
 create a dedicated key. Each checkbox grants a limited capability. Revoke the old key after changing keys. The save-only option
 also works on supported search and channel result cards.
+
+In the YouTube **Rate** panel, **Check key** shows the connected browser
+name and its permissions without sending the video ID. To change them,
+open **Library tools → YouTube companion → Edit permissions** beside that
+browser. Save the changes and retry with the same key. Use **Connect
+media-recs** in the manager menu if another key is connected.
+
+Use **Block channel** on a library video card or in the YouTube **Rate**
+panel. The panel requires **Block YouTube channels by ID**. Check the UC ID
+before confirming. When YouTube does not provide an ID for this video,
+paste the channel ID or cancel. This action does not save the video.
+Remove the rule in Preferences to unblock.
 
 Drag either side of the floating control to move it. The manager remembers
 the position. Use **Reset button position** to restore the default.

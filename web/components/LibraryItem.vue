@@ -7,6 +7,7 @@ import SimilarItems from './SimilarItems.vue'
 const similar = ref(false)
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
+import BlockSource from './BlockSource.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
@@ -109,6 +110,12 @@ function drop(e) {
             item.user_comment || item.feedback?.length ? 'Edit comment' : 'Comment'
           }}
         </button>
+        <BlockSource
+          v-if="item.youtube_id"
+          kind="channel"
+          :item="item"
+          :value="item.metadata.channel_id?.trim()"
+        />
         <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
         <button :aria-expanded="editing" @click="editing = !editing">
           <Folder />Groups ({{ item.groups.length }})

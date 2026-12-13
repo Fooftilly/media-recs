@@ -53,14 +53,11 @@ function refreshMetadata(item) {
       <button @click="show('edit', item)"><Pencil />Edit title and metadata</button>
       <button v-if="item.url" @click="refreshMetadata(item)"><RefreshCw />Refresh metadata</button>
       <button v-if="item.youtube_id" @click="readTranscript(item)"><Captions />Transcript</button>
-      <BlockSource
-        v-if="item.youtube_id"
-        kind="channel"
-        :value="item.metadata.channel_id?.trim()"
-      />
-      <small v-else-if="item.site_blocked">Blocked in Preferences</small>
-      <BlockSource v-else-if="item.site" kind="site" :value="item.site" />
-      <small v-else-if="item.url">Site blocking requires a full domain or IP address.</small>
+      <template v-if="!item.youtube_id">
+        <small v-if="item.site_blocked">Blocked in Preferences</small>
+        <BlockSource v-else-if="item.site" kind="site" :value="item.site" />
+        <small v-else-if="item.url">Site blocking requires a full domain or IP address.</small>
+      </template>
     </div>
     <p v-if="item.metadata_status === 'manual'">
       {{

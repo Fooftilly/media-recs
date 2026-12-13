@@ -1,6 +1,7 @@
 <script setup>
 import {
   Library,
+  Ban,
   Compass,
   Clock,
   ListFilter,
@@ -83,6 +84,17 @@ function forget(view) {
         "
       >
         <Clock />Save for later <b>{{ ui.info.later || 0 }}</b>
+      </button>
+      <button
+        :aria-pressed="!!ui.filters.blocked"
+        @click="
+          () => {
+            applyView(ui, ui.filters.blocked ? {} : { blocked: true })
+            emit('navigate')
+          }
+        "
+      >
+        <Ban />Blocked videos
       </button>
       <div v-for="view in ui.info.views" :key="view.id" class="shortcut">
         <button @click="open(view)">

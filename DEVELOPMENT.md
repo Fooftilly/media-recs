@@ -48,6 +48,10 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
+Only the owner may replace the grants of an existing browser key. Compare
+the previous grants under the write lock and reject stale edits. The
+permissions action returns only the authenticated browser name and grants.
+The block_channel grant permits an explicit channel-ID exclusion only.
 The public userscript contains no per-user data. The rate grant allows
 an atomic save_rate action. The status grant reads saved and rated flags only.
 The tag_suggestions grant reads up to 12 matching labels per nonempty prefix.
@@ -161,6 +165,10 @@ Use the channel ID for YouTube identity when available. For other media,
 prefer explicit credits, then corrected or fetched author names, then
 channel hints. Use the same identity in profiles, filters and taste reports.
 Apply exclusions to all submitted channel hints as well as creator credits.
+Use `catalog.BLOCKED_VIDEO` before paging and ranking. Match only YouTube
+channel IDs, including the original channel hint. The owner can inspect
+hidden entries with `blocked=true`. Keep exact lookups, duplicates and
+exports independent of visibility.
 Use the server's `site_blocked` flag for the site shortcut. It checks all
 site exclusions with `catalog.site_matches`, even when the first matching
 rule in `excluded` describes a different reason.

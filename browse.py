@@ -7,7 +7,7 @@ from pydantic import Field, model_validator
 
 import access
 import organizer
-from catalog import AUTOMATIC_METADATA, Filters, channel_field, criteria, rules
+from catalog import AUTOMATIC_METADATA, BLOCKED_VIDEO, Filters, channel_field, criteria, rules
 from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
 
@@ -31,6 +31,7 @@ class Browse(Filters):
     source: Literal["agent", "owner"] | None = None
     metadata_status: Literal["ready", "failed", "queued", "unavailable", "manual"] | None = None
     later: bool = False
+    blocked: bool = False
     health: Literal["untagged", "missing", "duplicates", "unavailable"] | None = None
     # Exact creator keys include a prefix and may expand during Unicode case folding.
     creator: str | None = None
@@ -54,6 +55,7 @@ HEALTH = {
 
 def conditions(params, *, exact_channel=False):
     tests, args = group_scope(params.group_id)
+    tests.append(BLOCKED_VIDEO if params.blocked else "NOT " + BLOCKED_VIDEO)
     extra, values = criteria(
         params if exact_channel else params.model_copy(update={"channel": None}), None
     )
@@ -119,8 +121,9 @@ def queue(db):
     return state
 
 
-def dashboard(db, group_id):
+def dashboard(db, group_id, blocked):
     tests, args = group_scope(group_id)
+    tests.append(BLOCKED_VIDEO if blocked else "NOT " + BLOCKED_VIDEO)
     counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0}
     counts.update(
         db.execute(
@@ -141,6 +144,7 @@ def dashboard(db, group_id):
     return dict(
         **organizer.overview(db),
         scope=group_id,
+        blocked_scope=blocked,
         counts=counts,
         stats=stats,
         taste=profile_state(db),
@@ -175,9 +179,9 @@ def browse(library, params, *, overview):
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
         for row in db.execute(
-            """SELECT w.item_id,
-               EXISTS(SELECT 1 FROM watch_later WHERE position<w.position) AS has_previous,
-               EXISTS(SELECT 1 FROM watch_later WHERE position>w.position) AS has_next
+            f"""SELECT w.item_id,
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position<w.position AND NOT {BLOCKED_VIDEO}) AS has_previous,
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position>w.position AND NOT {BLOCKED_VIDEO}) AS has_next
                FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
             (json.dumps(ids),),
         ):
@@ -185,5 +189,5 @@ def browse(library, params, *, overview):
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
         result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
         if overview:
-            result.update(dashboard(db, params.group_id))
+            result.update(dashboard(db, params.group_id, params.blocked))
         return result
