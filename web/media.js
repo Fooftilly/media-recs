@@ -20,3 +20,5 @@ export function completedLabel(type) {
   if (type in mediaGroups.Screen) return 'Watched'
   return 'Completed'
 }
+
+export const channelIdPattern = /^UC[A-Za-z0-9_\x2d]{22}$/

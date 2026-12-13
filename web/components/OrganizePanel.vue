@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
 import { applyView, useReport } from '../useReport'
+import BlockSource from './BlockSource.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const kind = ref('health'),
@@ -87,6 +88,11 @@ function changeTag(drop) {
     <div class="actions">
       <button @click="creator = ''">Back to creators</button
       ><button @click="applyView(ui, { creator })">Browse creator</button>
+      <BlockSource
+        v-if="creator.startsWith('id:')"
+        kind="channel"
+        :value="creator.slice(3).trim()"
+      />
     </div>
     <p v-for="(n, key) in data.ratings" :key="key">{{ key }} · {{ n }}</p>
     <p v-for="row in data.history" :key="row.id">

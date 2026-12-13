@@ -1,46 +1,88 @@
 <script setup>
 import ChoiceButtons from './ChoiceButtons.vue'
+import { channelIdPattern } from '../media'
 import { useLibrary } from '../useLibrary'
-import { reactive, toRefs } from 'vue'
+import { reactive } from 'vue'
 const ui = useLibrary()
-const { info } = toRefs(ui)
 const rule = reactive({ kind: 'topic', preference: 'exclude', value: '' })
-const { change } = ui
+const hints = {
+  topic: 'Topic phrase',
+  video: 'YouTube video URL or ID',
+  channel: 'YouTube channel ID',
+  site: 'Domain or website URL',
+  creator: 'Exact creator name',
+}
+function changeKind(kind) {
+  if (rule.kind !== kind) Object.assign(rule, { kind, preference: 'exclude', value: '' })
+}
 function saveRule() {
+  const { kind, preference, value } = rule
   ui.run(async () => {
-    await ui.api('/rules', 'POST', rule)
-    rule.value = ''
+    await ui.api('/rules', 'POST', {
+      kind: kind === 'creator' ? 'channel' : kind,
+      preference,
+      value,
+    })
+    if (rule.kind === kind && rule.value === value) rule.value = ''
   })
 }
 </script>
 <template>
   <h2>Recommendation rules</h2>
-  <p>
-    Exclude a video by URL or ID, a creator by name or channel ID, or a topic by phrase. Channel
-    preferences guide future picks.
-  </p>
-  <form class="actions" @submit.prevent="saveRule">
+  <p>Exclusions block future agent picks. Saved items stay in your library.</p>
+  <form @submit.prevent="saveRule">
     <ChoiceButtons
       label="Rule type"
-      v-model="rule.kind"
-      :options="['video', 'channel', 'topic']"
-      @update:model-value="rule.preference = 'exclude'"
+      :model-value="rule.kind"
+      :options="[
+        'video',
+        { id: 'channel', label: 'Channel ID' },
+        'site',
+        { id: 'creator', label: 'Creator name' },
+        'topic',
+      ]"
+      @update:model-value="changeKind"
     />
-    <input
-      aria-label="Channel, topic or video"
-      required
-      placeholder="Channel, topic or video"
-      v-model.trim="rule.value"
-    />
-    <ChoiceButtons
-      label="Preference"
-      v-model="rule.preference"
-      :options="rule.kind === 'channel' ? ['exclude', 'prefer', 'avoid'] : ['exclude']"
-    />
-    <button class="primary">Save rule</button>
+    <p v-if="rule.kind === 'channel'">
+      Use the 24-character YouTube ID starting with UC. It stays the same when a channel changes its
+      name.
+    </p>
+    <p v-else-if="rule.kind === 'site'">
+      Blocks the domain and its subdomains. Only the host is saved. YouTube link formats share one
+      site.
+    </p>
+    <p v-else-if="rule.kind === 'creator'">
+      An exact name can match multiple creators. For YouTube, use Channel ID.
+    </p>
+    <div class="actions">
+      <input
+        :aria-label="hints[rule.kind]"
+        required
+        :placeholder="hints[rule.kind]"
+        :pattern="rule.kind === 'channel' ? channelIdPattern.source : undefined"
+        :maxlength="rule.kind === 'site' ? 2083 : rule.kind === 'creator' ? 200 : 160"
+        v-model.trim="rule.value"
+      />
+      <ChoiceButtons
+        label="Preference"
+        v-model="rule.preference"
+        :options="
+          ['channel', 'creator'].includes(rule.kind) ? ['exclude', 'prefer', 'avoid'] : ['exclude']
+        "
+      />
+      <button class="primary" :disabled="ui.writing">Save rule</button>
+    </div>
   </form>
-  <div class="actions" v-for="r in info.rules" :key="r.id">
-    {{ r.preference }} · {{ r.kind }} · {{ r.value }}
-    <button @click="change('/rules/' + r.id, 'DELETE')">Remove rule</button>
+  <div class="actions" v-for="r in ui.info.rules" :key="r.id">
+    {{ r.preference }} ·
+    {{
+      r.kind === 'channel'
+        ? channelIdPattern.test(r.value)
+          ? 'channel ID'
+          : 'creator name'
+        : r.kind
+    }}
+    · {{ r.value }}
+    <button @click="ui.change('/rules/' + r.id, 'DELETE')">Remove rule</button>
   </div>
 </template>

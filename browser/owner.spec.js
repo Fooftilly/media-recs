@@ -77,7 +77,7 @@ test('an idle tab receives new rules and rejects a stale comment', async ({ page
   await login(second)
   await page.getByText('Preferences').click()
   await second.getByText('Preferences').click()
-  await page.getByPlaceholder('Channel, topic or video').fill('unwanted')
+  await page.getByPlaceholder('Topic phrase').fill('unwanted')
   await page.getByText('Save rule').click()
   await expect(second.getByText(/exclude · topic · unwanted/)).toBeVisible()
   await page.locator('header').getByRole('button', { name: 'Add media' }).click()
