@@ -18,6 +18,7 @@ from library import (
     WATCH_PREFIX,
     Group,
     add_membership,
+    bind_imdb,
     ensure_group,
     existing_item_id,
     insert_tags,
@@ -261,6 +262,8 @@ def apply_records(library, data, mode):
                 record.metadata_status = "manual"
             else:
                 key, kind = normalize(record.url)
+                if kind == "page":
+                    bind_imdb(record.screen, key)
             record.media_type = media.classify(record.media_type, kind)
             batches.validate(record, kind)
             if mode == "likes" and kind != "video":

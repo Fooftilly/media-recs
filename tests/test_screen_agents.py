@@ -65,6 +65,44 @@ class ScreenAgentTests(LibraryCase):
             for name in ("recommend_media", "check_media_candidates"):
                 self.reject(name, items=[bad])
 
+    def test_owner_and_archive_bind_imdb_link_before_writing(self):
+        bad = dict(SHOW, imdb_id="tt7654321")
+        data = dict(
+            urls=["https://m.imdb.com/title/tt1234567?ref_=abc"],
+            title="Signals",
+            rating="like",
+            media_type="tv_show",
+        )
+        self.assertEqual(self.owner.post("/items", json=dict(data, screen=bad)).status_code, 400)
+        self.assertFalse(self.db.items())
+        self.owner.post("/items", json=dict(data, screen=SHOW)).raise_for_status()
+        [saved] = self.db.items()
+        self.assertEqual(saved["screen"]["imdb_id"], "tt1234567")
+        edit = dict(
+            media_type="tv_show",
+            title="Edited",
+            corrections={},
+            screen=bad,
+            edit_version=saved["edit_version"],
+        )
+        self.assertEqual(self.owner.put("/items/1/details", json=edit).status_code, 400)
+        self.assertEqual(self.db.items()[0]["title"], "Signals")
+        for fmt in ("json", "csv"):
+            original = self.owner.get("/export/" + fmt).text
+            # Preserve the metadata but change the URL in the incoming archive.
+            inconsistent = original.replace("/title/tt1234567", "/title/tt7654321")
+            self.assertNotEqual(original, inconsistent)
+            for mode in ("restore", "merge"):
+                response = self.owner.post(
+                    "/import", json=dict(format=fmt, mode=mode, text=inconsistent)
+                )
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(self.db.items(), [saved])
+        pick = dict(PICK, screen=None, url="https://www.imdb.com/title/tt7654321/")
+        self.assertEqual(
+            self.call("check_media_candidates", items=[pick])["result"][0]["status"], "eligible"
+        )
+
     def test_creator_exclusion_and_title_only_duplicate(self):
         self.owner.post(
             "/items",

@@ -60,6 +60,14 @@ def imdb_title(url):
     return match[1] if match else None
 
 
+def bind_imdb(screen: media.ScreenMatch | None, url: str | None):
+    """Direct IMDb title links and provider matches must describe the same title."""
+    if screen and (title_id := imdb_title(url)):
+        if screen.imdb_id and screen.imdb_id != title_id:
+            raise ValueError("The IMDb URL and metadata identify different titles.")
+        screen.imdb_id = title_id
+
+
 class MediaRecommendation(Recommendation, media.MatchedMedia):
     media_type: media.MediaType
     screen: media.ScreenMatch | None = Field(
@@ -69,10 +77,8 @@ class MediaRecommendation(Recommendation, media.MatchedMedia):
 
     @model_validator(mode="after")
     def match_link(self):
-        if self.screen and (title_id := imdb_title(str(parse_http_url(self.url)))):
-            if self.screen.imdb_id and self.screen.imdb_id != title_id:
-                raise ValueError("The IMDb URL and metadata identify different titles.")
-            self.screen.imdb_id = title_id
+        if self.screen:
+            bind_imdb(self.screen, str(parse_http_url(self.url)))
         return self
 
     @property
@@ -639,6 +645,8 @@ class Library:
                         key, kind = normalize(raw)
                     except ValueError as exc:
                         raise ValueError(f"Link {index}: {exc}") from None
+                if kind == "page":
+                    bind_imdb(screen, key)
                 if source == "agent" and (
                     rating is not None or (kind != "video" and not candidate)
                 ):

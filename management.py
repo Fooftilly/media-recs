@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import media
 from catalog import validate_corrections
-from library import Group, add_membership, insert_tags, tag_name
+from library import Group, add_membership, bind_imdb, insert_tags, tag_name
 from organizer import record_edit, renamed_views
 from taste import write_profile
 
@@ -113,7 +113,8 @@ def edit(library, item_id: int, body: Edit):
     with library.transaction() as db:
         check_version(db, item_id, body.edit_version)
         row = db.execute(
-            "SELECT kind,media_type,creator,release_year,screen FROM items WHERE id=?", (item_id,)
+            "SELECT kind,media_type,creator,release_year,screen,url FROM items WHERE id=?",
+            (item_id,),
         ).fetchone()
         media_type = body.media_type or row["media_type"]
         creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
@@ -122,6 +123,7 @@ def edit(library, item_id: int, body: Edit):
         saved = json.loads(row["screen"])
         if "screen" not in body.model_fields_set and media_type == row["media_type"]:
             screen = media.ScreenDetails.model_validate(saved) if saved else None
+        bind_imdb(screen, row["url"])
         if saved and saved.get("watched_episodes"):
             previous = media.ScreenDetails.model_validate(saved)
             if screen and screen.identity == previous.identity:
@@ -202,7 +204,7 @@ def edit_media(library, item_id, version, changes, agent):
     with library.transaction() as db:
         check_version(db, item_id, version)
         row = db.execute(
-            "SELECT title,media_type,corrections,url FROM items WHERE id=?", (item_id,)
+            "SELECT title,media_type,corrections FROM items WHERE id=?", (item_id,)
         ).fetchone()
         data = dict(
             title=row["title"],
@@ -212,13 +214,6 @@ def edit_media(library, item_id, version, changes, agent):
         )
         data.update(patch)
         body = Edit.model_validate(data)
-        if body.screen:
-            from library import imdb_title
-
-            if imdb := imdb_title(row["url"]):
-                if body.screen.imdb_id and body.screen.imdb_id != imdb:
-                    raise ValueError("The IMDb URL and metadata identify different titles.")
-                body.screen.imdb_id = imdb
         with record_edit(db, "agent edit", [item_id], agent=agent):
             edit(library, item_id, body)
         return {
