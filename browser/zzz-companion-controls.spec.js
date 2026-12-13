@@ -153,7 +153,7 @@ for (const fallback of [false, true]) {
       await checkPosition()
       await row.evaluate((node) => (node.style.width = '480px'))
       await checkPosition()
-      await row.evaluate((node) => (node.dir = 'ltr'))
+      await row.evaluate((node) => node.removeAttribute('dir'))
       await checkPosition()
       // A media query moves the link without resizing either observed box.
       const originalRow = await row.boundingBox()
@@ -166,6 +166,10 @@ for (const fallback of [false, true]) {
       await checkPosition()
       // YouTube can also move the thumbnail by changing only the row's layout.
       await row.evaluate((node) => (node.style.justifyContent = 'center'))
+      await checkPosition()
+      const centered = await thumbnail.boundingBox()
+      await page.evaluate(() => (document.documentElement.dir = 'rtl'))
+      expect((await thumbnail.boundingBox()).x).not.toBe(centered.x)
       await checkPosition()
       await thumbnail.hover()
       await button.click()
@@ -230,6 +234,44 @@ test('replacing a thumbnail keeps an in-flight save on the same card', async ({
   await expect(page.locator('.yt-recs-card')).toHaveCount(1)
   expect(await sent(page)).toEqual(['save'])
 })
+
+for (const [status, nextId, expected] of [
+  [200, first, '✓ Saved to media-recs'],
+  [401, first, 'Reconnect media-recs · Retry'],
+  [200, second, 'Save to media-recs'],
+]) {
+  test(`save finishing during a missing href returns ${expected}`, async ({ page, request }) => {
+    await fixture(page, request, '@lab/videos')
+    await page.evaluate((id) => {
+      document.querySelector('ytd-video-renderer').innerHTML =
+        `<a id="thumbnail" style="display:block;width:240px;height:135px" href="/watch?v=${id}"></a><h3>Talk</h3>`
+      window.GM_xmlhttpRequest = ({ onload, data }) => {
+        window.sent.push(JSON.parse(data))
+        window.finishSave = onload
+      }
+    }, first)
+    const button = page.locator('.yt-recs-card')
+    await page.locator('#thumbnail').hover()
+    await expect(button).toHaveCSS('position', 'absolute')
+    await button.click()
+    await expect(button).toBeDisabled()
+    await page.evaluate(
+      async ({ status, nextId }) => {
+        const link = document.querySelector('#thumbnail')
+        link.removeAttribute('href')
+        window.finishSave({ status, responseText: '{"inserted":true}' })
+        // Let the save settle before the next debounced card scan.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        link.href = '/watch?v=' + nextId
+      },
+      { status, nextId },
+    )
+    await expect(button).toHaveAttribute('data-id', nextId)
+    await expect(button).toHaveAccessibleName(expected)
+    await expect(button).toBeEnabled()
+    expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([first])
+  })
+}
 
 test.describe('touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true })

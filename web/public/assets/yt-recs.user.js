@@ -615,6 +615,7 @@
     const visibility = new IntersectionObserver((entries) => {
       if (!entries.at(-1).isIntersecting || placements.get(button) !== placement) return stop()
       window.addEventListener('resize', placement.align)
+      layout.observe(document.documentElement, { attributes: true, attributeFilter: ['dir'] })
       for (const node of new Set([card, host, image])) {
         sizes.observe(node)
         layout.observe(node, { attributes: true, attributeFilter: ['class', 'style'] })
@@ -674,24 +675,22 @@
       const old = previous?.button
       const mounted = card.querySelector('.yt-recs-card')
       if (mounted && mounted !== old) mounted.remove()
-      if (
-        old &&
-        old.dataset.id === id &&
-        previous?.key === pairing.key &&
-        previous.id === pairing.id
-      ) {
+      const samePairing = previous && previous.key === pairing.key && previous.id === pairing.id
+      if (samePairing && previous.videoId === id) {
         placeBookmark(card, old)
         continue
       }
       clearPlacement(old)
       old?.remove()
       if (!id) {
-        cardStates.delete(card)
+        // Keep the detached button through a redraw, but never across libraries.
+        if (!samePairing) cardStates.delete(card)
         continue
       }
       const button = document.createElement('button')
       let rejected
-      cardStates.set(card, { button, ...pairing })
+      const state = { button, videoId: id, ...pairing }
+      cardStates.set(card, state)
       button.className = 'yt-recs-card'
       button.type = 'button'
       button.dataset.id = id
@@ -707,21 +706,28 @@
         if (!key || resultId(anchor()) !== id) return
         // First use may have paired this button while the prompt was open.
         const generation = pairingId()
-        cardStates.set(card, { button, key, id: generation })
+        Object.assign(state, { key, id: generation })
         const paired = () => key === keyNow() && generation === pairingId()
-        const active = () =>
-          paired() && cardStates.get(card)?.button === button && resultId(anchor()) === id
+        const finish = (outcome, text) => {
+          if (!paired() || cardStates.get(card) !== state) return
+          // Retain the outcome on the original button. Only show it when the
+          // card has a verified link to the same video again.
+          if (resultId(anchor()) !== id) {
+            clearPlacement(button)
+            button.remove()
+          }
+          indicate(outcome, text)
+        }
         rejected = undefined
         button.disabled = true
         indicate('saving', 'Saving…')
         try {
           const title = card.querySelector('#video-title,#video-title-link,h3')?.textContent || ''
           const added = await save(key, id, Array.from(title.trim()).slice(0, 250).join(''))
-          if (active()) indicate(added === null ? 'queued' : 'saved', message(added))
+          finish(added === null ? 'queued' : 'saved', message(added))
         } catch (status) {
-          if (!active()) return
           if (status === 401) rejected = key
-          indicate('retry', notice(status) + ' · Retry')
+          finish('retry', notice(status) + ' · Retry')
         } finally {
           button.disabled = false
           if (!paired()) cards()
