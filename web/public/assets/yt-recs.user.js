@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.4.2
+// @version      2.4.3
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -524,17 +524,17 @@
     'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
   const cardStyle = element('style')
   cardStyle.textContent = `
-    :where(.yt-recs-thumbnail){position:relative}
+    :where([data-yt-recs-thumbnail]){position:relative}
     .yt-recs-card{
       display:inline-grid;place-items:center;box-sizing:border-box;width:32px;height:32px;
       margin:0;padding:0;border:none;border-radius:50%;cursor:pointer;
       color:white;background:rgba(0,0,0,.65);vertical-align:middle
     }
-    .yt-recs-thumbnail > .yt-recs-card{position:absolute;top:4px;left:4px;z-index:3}
+    [data-yt-recs-thumbnail] > .yt-recs-card{position:absolute;top:4px;left:4px;z-index:3}
     @supports (anchor-scope: --yt-recs-image){
-      .yt-recs-thumbnail{anchor-scope:--yt-recs-image}
-      .yt-recs-image{anchor-name:--yt-recs-image}
-      .yt-recs-thumbnail > .yt-recs-card{
+      [data-yt-recs-thumbnail]{anchor-scope:--yt-recs-image}
+      [data-yt-recs-image]{anchor-name:--yt-recs-image}
+      [data-yt-recs-thumbnail] > .yt-recs-card{
         left:calc(anchor(--yt-recs-image left, 0px) + 4px);
         top:calc(anchor(--yt-recs-image top, 0px) + 4px)
       }
@@ -547,7 +547,7 @@
     .yt-recs-card[data-state=saved]{background:#116448}
     .yt-recs-card[data-state=retry]{background:#922b20}
     @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)){
-      .yt-recs-thumbnail > .yt-recs-card[data-state=save]{opacity:0;pointer-events:none}
+      [data-yt-recs-thumbnail] > .yt-recs-card[data-state=save]{opacity:0;pointer-events:none}
       :is(${cardSelector}):is(:hover,:focus-within) .yt-recs-card[data-state=save]{opacity:1;pointer-events:auto}
     }
   `
@@ -561,8 +561,8 @@
     const previous = placements.get(button)
     if (!previous) return
     previous.cleanup?.()
-    previous.image?.classList.remove('yt-recs-image')
-    previous.host.classList.remove('yt-recs-thumbnail')
+    previous.image?.removeAttribute('data-yt-recs-image')
+    previous.host.removeAttribute('data-yt-recs-thumbnail')
     button.style.removeProperty('left')
     button.style.removeProperty('top')
     placements.delete(button)
@@ -578,8 +578,10 @@
     const previous = placements.get(button)
     const unchanged = previous?.image === image && previous.host === host
     if (!unchanged) clearPlacement(button)
-    if (image && !host.classList.contains('yt-recs-thumbnail'))
-      host.classList.add('yt-recs-thumbnail')
+    // YouTube replaces class lists on reused nodes. Keep placement independent
+    // of those classes and repair missing markers on every card scan.
+    if (image) host.toggleAttribute('data-yt-recs-thumbnail', true)
+    if (nativeAnchors && image && image !== host) image.toggleAttribute('data-yt-recs-image', true)
     if (button.parentElement !== host) host.append(button)
     if (unchanged) {
       previous.align?.()
@@ -587,11 +589,7 @@
     }
     const placement = { image, host }
     placements.set(button, placement)
-    if (!image || image === host) return
-    if (nativeAnchors) {
-      image.classList.add('yt-recs-image')
-      return
-    }
+    if (!image || image === host || nativeAnchors) return
     // Older engines need offsets from the containing block's padding edge.
     placement.align = () => {
       const parent = button.offsetParent

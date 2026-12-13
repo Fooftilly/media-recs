@@ -151,6 +151,12 @@ for (const fallback of [false, true]) {
         await expect.poll(() => button.boundingBox()).toMatchObject({ x: box.x + 4, y: box.y + 4 })
       }
       await checkPosition()
+      // YouTube redraws these same nodes with fresh class lists.
+      await thumbnail.evaluate((node) => {
+        node.className = 'yt-lockup-view-model__content-image refreshed'
+        node.parentElement.className = 'yt-lockup-view-model--horizontal refreshed'
+      })
+      await checkPosition()
       await row.evaluate((node) => (node.style.width = '480px'))
       await checkPosition()
       await row.evaluate((node) => node.removeAttribute('dir'))
