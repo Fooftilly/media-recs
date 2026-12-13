@@ -48,25 +48,19 @@ async function search() {
 }
 // Keep the owner's input when previewing a different match or undoing a choice.
 const filled = new Map()
-function clearMatch() {
-  screen.value = null
-  for (const [field, value] of filled) {
-    if (field.value === value) field.value = ''
-  }
-  filled.clear()
-}
 function choose(match) {
   reset()
-  clearMatch()
   screen.value = match
   for (const [field, value] of [
-    [title, match.title],
-    [year, match.year],
-    [creator, match.director?.length <= 200 ? match.director : null],
+    [title, match?.title],
+    [year, match?.year],
+    [creator, match?.director?.length <= 200 ? match.director : null],
   ]) {
-    if (value && !String(field.value || '').trim()) {
-      field.value = value
-      filled.set(field, value)
+    const autoFilled = filled.has(field) && field.value === filled.get(field)
+    filled.delete(field)
+    if (autoFilled || !String(field.value || '').trim()) {
+      field.value = value || ''
+      if (value) filled.set(field, value)
     }
   }
 }
@@ -76,7 +70,7 @@ function choose(match) {
     <h3>{{ type === 'tv_show' ? 'TV show' : 'Film' }} metadata</h3>
     <template v-if="screen">
       <ScreenDetails :record="screen" />
-      <button type="button" @click="clearMatch">Remove match</button>
+      <button type="button" @click="choose(null)">Remove match</button>
     </template>
     <label
       >Search title<input
