@@ -217,6 +217,15 @@ class SourceBlockTests(LibraryCase):
         self.assertEqual(
             {r["id"] for r in self.call("search_library", query="Tectonics")["result"]}, {1, 3}
         )
+        first = self.call("suggest_organization", limit=1)
+        self.assertEqual(first["proposals"][0]["id"], 3)
+        second = self.call("suggest_organization", before=first["next_before"], limit=1)
+        self.assertEqual(second["proposals"][0]["id"], 1)
+        self.assertIsNone(second["next_before"])
+        counts = self.owner.get("/organize?kind=health").json()["health"]
+        self.assertEqual(counts["missing"], 2)
+        for key, count in counts.items():
+            self.assertEqual(self.owner.get("/page?health=" + key).json()["total"], count)
         context = self.call("get_recommendation_context")
         self.assertEqual({r["id"] for r in context["examples"]}, {1, 3})
         self.assertEqual({r["id"] for r in context["recent_picks"]}, {1, 3})
@@ -224,3 +233,5 @@ class SourceBlockTests(LibraryCase):
         self.assertFalse(self.call("recommend_videos", videos=[pick])["result"][0]["inserted"])
         self.owner.delete("/rules/1").raise_for_status()
         self.assertEqual(self.owner.get("/page").json()["total"], 4)
+        self.assertEqual(self.call("get_library_health")["missing"], 4)
+        self.assertEqual(self.call("suggest_organization", limit=1)["proposals"][0]["id"], 4)
