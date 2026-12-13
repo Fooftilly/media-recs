@@ -21,6 +21,21 @@ export function completedLabel(type) {
   return 'Completed'
 }
 
+// Web publishers and YouTube channels share the stored source fields.
+export function publisherFields(item) {
+  const label = item.youtube_id ? 'Channel' : 'Publisher'
+  return [
+    ['channel', label],
+    ['channel_id', label + ' ID'],
+  ].filter(
+    ([key]) =>
+      item.youtube_id ||
+      item.url ||
+      item.metadata?.[key] != null ||
+      key in (item.corrections || {}),
+  )
+}
+
 export const channelIdPattern = /^UC[A-Za-z0-9_\x2d]{22}$/
 
 export const mediaPages = {

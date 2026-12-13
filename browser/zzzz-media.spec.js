@@ -98,6 +98,7 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
   )
   await card.getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog.getByText('Channel ID')).toHaveCount(0)
+  await expect(dialog.getByLabel('Publisher ID')).toHaveCount(0)
   await expect(dialog.getByText('Remove match')).toBeVisible()
   await expect(dialog.getByText('Runtime (seconds)')).toBeHidden()
   await dialog.getByText('Manual details').click()
@@ -159,4 +160,71 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
   await dialog.getByText('Save details').click()
   await expect(card.locator('.stamp')).toHaveText('Film')
   await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
+})
+
+test('resetting web publisher corrections restores the creator and clears an exclusion', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const item = {
+    url: 'https://example.org/publisher-reset',
+    title: 'Publisher reset article',
+    media_type: 'article',
+    metadata_status: 'ready',
+    metadata: { channel: 'Original Press', channel_id: 'press-123' },
+    corrections: {
+      channel: 'Incorrect Press',
+      channel_id: 'press-456',
+      description: 'Keep this edit',
+    },
+  }
+  const imported = await request.post('/import', {
+    headers,
+    data: {
+      mode: 'merge',
+      format: 'json',
+      text: JSON.stringify({ version: 'yt-recs/1', groups: [], rules: [], items: [item] }),
+    },
+  })
+  expect(imported.ok()).toBeTruthy()
+  const rule = await request.post('/rules', {
+    headers,
+    data: { kind: 'channel', value: item.corrections.channel },
+  })
+  expect(rule.ok()).toBeTruthy()
+  const publishers = async () =>
+    (await request.get('/organize?kind=channels&q=Press', { headers })).json()
+  expect(await publishers()).toContainEqual(
+    expect.objectContaining({ creator: 'name:incorrect press' }),
+  )
+  await page.goto('/#/media/article')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const card = page.locator('article').filter({ hasText: item.title })
+  await expect(card.getByText('Excluded channel')).toBeVisible()
+  await card.getByRole('button', { name: 'Edit details' }).click()
+  const dialog = page.getByRole('dialog')
+  for (const [label, field] of [
+    ['Publisher', 'channel'],
+    ['Publisher ID', 'channel_id'],
+  ]) {
+    const input = dialog.getByLabel(label, { exact: true })
+    await expect(input).toHaveValue(item.corrections[field])
+    await dialog.getByRole('button', { name: 'Reset ' + label + ' to source' }).click()
+    await expect(input).toHaveValue(item.metadata[field])
+  }
+  await dialog.getByText('Save details').click()
+  await expect(card.locator('.byline')).toContainText(item.metadata.channel)
+  await expect(card.getByText('Excluded channel')).toHaveCount(0)
+  await card.locator('details.metadata > summary').click()
+  await expect(card.getByText('Publisher ID', { exact: true })).toBeVisible()
+  await expect(card.getByText(item.metadata.channel_id, { exact: true })).toBeVisible()
+  const updated = await publishers()
+  expect(updated).toContainEqual(expect.objectContaining({ creator: 'name:original press' }))
+  expect(updated).not.toContainEqual(expect.objectContaining({ creator: 'name:incorrect press' }))
+  const { items } = await (await request.get('/page?query=publisher-reset', { headers })).json()
+  expect(items.find((row) => row.url === item.url).corrections).toEqual({
+    description: 'Keep this edit',
+  })
 })

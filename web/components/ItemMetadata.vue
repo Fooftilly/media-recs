@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { ChevronDown, RefreshCw, Pencil, Captions } from '@lucide/vue'
 import ScreenDetails from './ScreenDetails.vue'
-import { isScreen } from '../media'
+import { isScreen, publisherFields } from '../media'
 import BlockSource from './BlockSource.vue'
 import { useLibrary } from '../useLibrary'
 const ui = useLibrary()
@@ -12,8 +12,7 @@ const details = computed(() => {
   const { metadata: m, youtube_id: video } = props.item
   return [
     ['Title', m.title],
-    ['Channel', m.channel],
-    ['Channel ID', m.channel_id],
+    ...publisherFields(props.item).map(([key, label]) => [label, m[key]]),
     [video ? 'Uploader' : 'Author', m.author],
     ['Uploader ID', m.uploader_id],
     ['Published', m.published],

@@ -1,5 +1,5 @@
 <script setup>
-import { isScreen } from '../media'
+import { isScreen, publisherFields } from '../media'
 import { computed } from 'vue'
 import { RotateCcw } from '@lucide/vue'
 import { useLibrary } from '../useLibrary'
@@ -17,17 +17,17 @@ const source = computed(() => ({ ...props.item.metadata, ...props.item.defaults 
 const fields = computed(() => {
   const description = ['description', 'Description']
   if (!props.item.url && isScreen(props.mediaType))
-    return [['language', 'Language'], ['duration_seconds', 'Runtime (seconds)'], description]
+    return [
+      ...publisherFields(props.item),
+      ['language', 'Language'],
+      ['duration_seconds', 'Runtime (seconds)'],
+      description,
+    ]
   return [
     ...(props.item.url || video.value
       ? [['title', video.value ? 'Video title' : 'Page title']]
       : []),
-    ...(video.value
-      ? [
-          ['channel', 'Channel'],
-          ['channel_id', 'Channel ID'],
-        ]
-      : []),
+    ...publisherFields(props.item),
     ['author', video.value ? 'Uploader' : 'Author'],
     ['language', 'Language'],
     ['published', 'Published'],
