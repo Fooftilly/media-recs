@@ -403,3 +403,28 @@ class CompanionTests(LibraryCase):
         act(progress, "progress", seconds=30, **replay).raise_for_status()
         act(watched, "watched").raise_for_status()
         self.assertEqual(act(progress, "resume").json()["seconds"], 30)
+
+    def test_repeated_rating_keeps_the_open_comment_version(self):
+        token = self.owner.post(KEYS, json={"name": "Ratings", "scopes": ["rate"]}).json()["token"]
+
+        def rate(action, rating):
+            self.owner.post(
+                "/companion/action",
+                headers={"Authorization": "Bearer " + token},
+                json=dict(video_id=BODY["video_id"], action=action, rating=rating),
+            ).raise_for_status()
+
+        def comment(version):
+            return self.owner.put(
+                "/items/1/comment", json={"user_comment": "Draft", "edit_version": version}
+            )
+
+        rate("save_rate", "like")
+        version = self.db.items()[0]["edit_version"]
+        rate("rate", "like")
+        rate("save_rate", "like")
+        self.assertEqual(self.db.items()[0]["edit_version"], version)
+        comment(version).raise_for_status()
+        version = self.db.items()[0]["edit_version"]
+        rate("rate", "neutral")
+        self.assertEqual(comment(version).status_code, 409)

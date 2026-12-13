@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.9
+// @version      2.2.10
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -92,7 +92,7 @@
             const data = JSON.parse(response.responseText)
             resolve(data)
           } catch {
-            reject()
+            reject(502)
           }
         },
       })
@@ -177,7 +177,7 @@
     const slot = pending(id)
     try {
       const response = await send(key, 'videos', data)
-      if (typeof response.inserted !== 'boolean') throw 502
+      if (typeof response?.inserted !== 'boolean') throw 502
       if (enabled('offline') && key === keyNow()) GM_deleteValue(slot)
       return response.inserted
     } catch (status) {
@@ -191,31 +191,34 @@
       throw status
     }
   }
-  let flushing = false,
-    retryAt = 0,
-    delay = 10000
+  let retry
   async function flush() {
-    if (flushing || !enabled('offline') || Date.now() < retryAt) return
-    const key = keyNow()
-    if (!portOf(key)) return
-    flushing = true
+    const { key, settings } = consentState()
+    const { queueId } = settings
+    if (!settings.offline || !queueId || !portOf(key)) return
+    // A late response can only change the retry state of its original queue.
+    if (retry?.queueId !== queueId) retry = { queueId, flushing: false, retryAt: 0, delay: 10000 }
+    const state = retry
+    if (state.flushing || Date.now() < state.retryAt) return
+    const active = () => key === keyNow() && optIns().queueId === queueId && enabled('offline')
+    state.flushing = true
     try {
-      for (const name of queued().slice(0, 10)) {
-        if (key !== keyNow() || !enabled('offline')) break
+      for (const name of queued(queueId).slice(0, 10)) {
+        if (!active()) break
         const data = GM_getValue(name, null)
         if (!data || name !== pending(data.video_id)) continue
         const reply = await send(key, 'videos', data)
-        if (typeof reply.inserted !== 'boolean') throw 502
+        if (!active()) break
+        if (typeof reply?.inserted !== 'boolean') throw 502
         GM_deleteValue(name)
-        if (current?.id === data.video_id && key === keyNow())
-          current.button.textContent = '✓ Saved to media-recs'
-        delay = 10000
+        if (current?.id === data.video_id) current.button.textContent = '✓ Saved to media-recs'
+        state.delay = 10000
       }
     } catch (status) {
-      retryAt = Date.now() + (status === 401 ? 300000 : delay)
-      delay = Math.min(300000, delay * 2)
+      state.retryAt = Date.now() + (status === 401 ? 300000 : state.delay)
+      state.delay = Math.min(300000, state.delay * 2)
     } finally {
-      flushing = false
+      state.flushing = false
     }
   }
   function message(added) {
@@ -352,6 +355,7 @@
       if (manual) session.manual = false
     }
   }
+  const progressDenied = Symbol('progress denied')
   async function playback(ended = false, eventTarget = null) {
     syncPairing()
     const id = currentVideoId(),
@@ -426,19 +430,34 @@
         // Only an explicit permission denial can fall back to progress alone.
         if (status === 403 && name === 'watched' && progress && session.resolved)
           return write('progress', target)
-        return false
+        return !ended && status === 403 ? progressDenied : false
       }
     }
     const update = (async () => {
-      // Never look up a replacement item after waiting for another request.
-      if (previous && (!(await previous) || !session.itemId)) return false
+      if (previous) {
+        // Capture the end's target before waiting. A denied lookup cannot
+        // supply an item ID, and a later lookup could find a replacement.
+        const fallback =
+          watched && canSend('watched') && !session.itemId
+            ? action(key, id, 'watch_target').catch(() => null)
+            : null
+        const outcome = await previous
+        if (outcome === progressDenied && watched) {
+          const target = session.itemId
+            ? { item_id: session.itemId, revision: session.revision }
+            : await fallback
+          return target ? write('watched', target) : false
+        }
+        if (outcome !== true || !session.itemId) return false
+      }
       if (progress && canSend('progress')) {
         try {
           if (!(await resolvePosition())) return false
         } catch (status) {
           if (!valid('progress')) return false
           warn(status)
-          if (status !== 403 || !watched) return false
+          if (status !== 403) return false
+          if (!watched) return progressDenied
         }
       }
       const target = session.itemId && { item_id: session.itemId, revision: session.revision }
@@ -472,10 +491,10 @@
     }
   }
   // Keep pairing state off the page and discard it with each removed card.
-  const cardKeys = new WeakMap()
+  const cardPairings = new WeakMap()
   function cards() {
     if (!/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) return
-    const pairing = keyNow()
+    const pairing = { key: keyNow(), id: pairingId() }
     const selector =
       'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
     for (const card of document.querySelectorAll(selector)) {
@@ -486,12 +505,19 @@
         )
       const id = resultId(anchor())
       const old = card.querySelector(':scope > .yt-recs-card')
-      if (old && old.dataset.id === id && cardKeys.get(old) === pairing) continue
+      const previous = cardPairings.get(old)
+      if (
+        old &&
+        old.dataset.id === id &&
+        previous?.key === pairing.key &&
+        previous.id === pairing.id
+      )
+        continue
       old?.remove()
       if (!id) continue
       const button = document.createElement('button')
       let rejected
-      cardKeys.set(button, pairing)
+      cardPairings.set(button, pairing)
       button.className = 'yt-recs-card'
       button.type = 'button'
       button.dataset.id = id
@@ -506,8 +532,11 @@
         const stored = keyNow()
         const key = stored === rejected || !portOf(stored) ? connect() : stored
         if (!key || resultId(anchor()) !== id) return
-        cardKeys.set(button, key)
-        const active = () => key === keyNow() && button.isConnected && resultId(anchor()) === id
+        // First use may have paired this button while the prompt was open.
+        const generation = pairingId()
+        cardPairings.set(button, { key, id: generation })
+        const paired = () => key === keyNow() && generation === pairingId()
+        const active = () => paired() && button.isConnected && resultId(anchor()) === id
         rejected = undefined
         button.disabled = true
         try {
@@ -520,7 +549,7 @@
           button.textContent = notice(status) + ' · Retry'
         } finally {
           button.disabled = false
-          if (key !== keyNow()) cards()
+          if (!paired()) cards()
         }
       })
       card.append(button)
@@ -852,7 +881,7 @@
       .options button,.panel>button{font-size:12px}
       .panel>button{margin:10px 4px 0 0}
       .panel>button[aria-pressed=true]:before{content:"✓ "}
-      .panel[aria-busy] button{opacity:.65}
+      .panel[aria-busy="true"] button{opacity:.65}
       input{width:100%;border:1px solid #95a9a5;border-radius:9px;padding:8px}
       small:not(:empty){display:block;margin:7px 0}
     `
@@ -984,7 +1013,7 @@
     render()
   }
   GM_registerMenuCommand('media-recs · Retry queued saves', () => {
-    retryAt = 0
+    if (retry) retry.retryAt = 0
     flush()
   })
   setInterval(flush, 10000)

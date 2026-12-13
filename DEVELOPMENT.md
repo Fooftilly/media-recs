@@ -63,9 +63,12 @@ the original item ID and playback revision. Reset playback, increment its
 revision and mark pending videos watched in one transaction. Never retry
 a stale completion against a fresh target. The watched grant allows
 watch_target to register a baseline and return only that ID and revision.
-Validate both inside the complete transaction. The manual watched action
-changes status only. Bind result card labels to the current pairing without
-exposing the key in the document.
+Validate both inside the complete transaction. If an end overlaps an
+unresolved progress lookup, request the watched target at the end event.
+Only an explicit progress permission denial can use this fallback. A stale
+revision or an uncertain request outcome cancels completion.
+The manual watched action changes status only. Bind result card labels to
+the current pairing without exposing the key in the document.
 Keep automatic opt-ins and the offline queue ID together under a fresh
 pairing ID. Recheck the pairing and settings revision after confirmation.
 Discard only the queue that was selected when the dialog opened.
