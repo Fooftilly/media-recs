@@ -26,7 +26,7 @@ watch([kind, rare, q], () => {
 })
 const { data, error } = useReport(() =>
   kind.value === 'recycle'
-    ? '/recycle'
+    ? '/recycle?offset=' + offset.value
     : '/organize?' +
       new URLSearchParams({
         kind: creator.value ? 'creator' : kind.value,
@@ -45,7 +45,14 @@ const issues = {
   unavailable: 'Unavailable',
 }
 function remove(entry) {
-  if (confirm('Permanently remove this undo record?')) ui.change('/recycle/' + entry.id, 'DELETE')
+  if (
+    confirm(
+      ['delete', 'agent delete'].includes(entry.action)
+        ? 'Permanently delete ' + entry.summary + '?'
+        : 'Permanently remove this undo record?',
+    )
+  )
+    ui.change('/recycle/' + entry.id, 'DELETE')
 }
 function changeTag(drop) {
   if (!confirm((drop ? 'Remove' : 'Rename or merge') + ' “' + tag.value + '” across the library?'))
@@ -79,15 +86,19 @@ function changeTag(drop) {
   </template>
   <template v-else-if="kind === 'recycle'">
     <p>
-      Last 50 recoverable actions. Undo preserves unrelated changes. Deleting a record here is
-      permanent.
+      Deleted items stay here until you restore or permanently delete them. Undo is also available
+      for the last 50 agent edits and 50 other actions.
     </p>
     <div v-for="entry in data" :key="entry.id" class="actions row">
       <span>{{ entry.action }} · {{ entry.summary }} · {{ entry.created }} UTC</span>
       <button @click="ui.change('/recycle/' + entry.id, 'POST')">Undo</button>
-      <button class="danger" @click="remove(entry)">Forget</button>
+      <button class="danger" @click="remove(entry)">
+        {{ ['delete', 'agent delete'].includes(entry.action) ? 'Delete permanently' : 'Forget' }}
+      </button>
     </div>
-    <p v-if="!data.length">No recent changes.</p>
+    <p v-if="!data.length">No more changes.</p>
+    <button v-if="offset" @click="offset -= 50">Newer actions</button>
+    <button v-if="data.length === 50" @click="offset += 50">Older actions</button>
   </template>
   <template v-else-if="creator">
     <div class="actions">

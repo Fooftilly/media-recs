@@ -1,4 +1,4 @@
-"""Opt-in Linux Secret Service storage for a tunnel's runtime key."""
+"""Opt-in Linux Secret Service storage for the tunnel and TMDB credentials."""
 
 import json
 import os
@@ -15,14 +15,21 @@ def available():
     return all(path.is_file() and os.access(path, os.X_OK) for path in (SECRET_TOOL, BUSCTL))
 
 
+# A separate identity keeps TMDB independent of every tunnel, including its name.
+TMDB = object()
+
+
 def _attributes(tunnel):
+    if tunnel is TMDB:
+        return ["application", "yt-recs", "purpose", "metadata", "provider", "tmdb"]
     return ["application", "yt-recs", "purpose", "openai-tunnel", "tunnel", tunnel]
 
 
 def _request(action, tunnel, secret=b""):
     command = [SECRET_TOOL, action]
     if action == "store":
-        command.append("--label=ChatGPT tunnel for media-recs")
+        name = "TMDB" if tunnel is TMDB else "ChatGPT tunnel"
+        command.append(f"--label={name} for media-recs")
     command.extend(_attributes(tunnel))
     return _run(command, secret)
 
@@ -78,6 +85,11 @@ def _matches(tunnel, *, default=False):
     if not all(isinstance(group, list) for group in groups):
         return None
     return [path for group in groups for path in group]
+
+
+def tmdb_configured():
+    # Inspect paths only. Opening the editor must never prompt for an unlock.
+    return len(_matches(TMDB) or []) == 1
 
 
 def lookup(tunnel):

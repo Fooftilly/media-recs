@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from media import READING, MediaFilter, ReviewStatus
+from media import READING, MediaFilter, ReviewStatus, ScreenMatch
 
 # Agent pages require an explicit owner request. Title-only works skip the link queue.
 AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
@@ -266,7 +266,8 @@ def publisher_field(field: Literal["channel", "channel_id"]):
 # A work credit can fall back to a matched director. It never supplies a YouTube uploader.
 OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
 WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
-    THEN nullif(json_extract(screen,'$.director'),'') END)"""
+    THEN nullif(json_extract(screen,'$.director'),'')
+    WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'') END)"""
 
 
 def channel_field(field: Literal["channel", "channel_id"]):
@@ -365,7 +366,25 @@ def excluded(policy, video, channels, topics, *, site, channel_ids, required_cha
     return None
 
 
-def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups, *, site):
+# Project only exclusion fields during ranking. A match can contain thousands
+# of watched episodes that the eligibility check does not need.
+SCREEN_TOPIC_FIELDS = ("title", "original_title", "genres")
+SCREEN_TOPICS_SQL = (
+    "json_extract(screen," + ",".join(f"'$.{field}'" for field in SCREEN_TOPIC_FIELDS) + ")"
+)
+
+
+def screen_topics(screen: ScreenMatch | dict | None):
+    if not screen:
+        return ()
+    if isinstance(screen, ScreenMatch):
+        return tuple(getattr(screen, field) for field in SCREEN_TOPIC_FIELDS)
+    return tuple(screen.get(field) for field in SCREEN_TOPIC_FIELDS)
+
+
+def saved_exclusion(
+    policy, video, title, reason, meta, credits, tags, groups, *, site, match_topics
+):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
     channel_hint, channel_id_hint, creator = credits
     if not video and not (creator or "").strip():
@@ -374,7 +393,16 @@ def saved_exclusion(policy, video, title, reason, meta, credits, tags, groups, *
         policy,
         video,
         [meta.get("channel"), meta.get("channel_id"), channel_hint, channel_id_hint, creator],
-        [title, reason, creator, meta.get("title"), *tags, *(meta.get("tags") or []), *groups],
+        [
+            title,
+            reason,
+            creator,
+            meta.get("title"),
+            *tags,
+            *(meta.get("tags") or []),
+            *groups,
+            *match_topics,
+        ],
         site=site,
         channel_ids=(meta.get("channel_id"), channel_id_hint),
     )
@@ -406,7 +434,13 @@ def compact(item):
         )
     }
     if item.get("screen"):
-        data["screen"] = {k: v for k, v in item["screen"].items() if k != "overview" and v}
+        data["screen"] = {
+            k: v
+            for k, v in item["screen"].items()
+            if k not in {"overview", "poster_path", "seasons", "watched_episodes"} and v
+        }
+        if watched := item["screen"].get("watched_episodes"):
+            data["screen"]["episodes_watched"] = len(watched)
     if "evidence" in item:
         data["evidence"] = item["evidence"]
     data["metadata"] = {

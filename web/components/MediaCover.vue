@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from 'vue'
 import { mediaLabels, isScreen } from '../media'
 import {
   FileText,
@@ -28,6 +29,12 @@ const icons = {
 }
 const ui = useLibrary()
 const props = defineProps({ item: { type: Object, required: true } })
+const poster = computed(
+  () =>
+    props.item.screen?.poster_path ||
+    props.item.screen?.tvmaze_poster ||
+    props.item.screen?.commons_file,
+)
 function selectOrOpen(event) {
   if (!ui.checked.length) return
   event.preventDefault()
@@ -64,7 +71,9 @@ function domain(url) {
         >
       </div>
       <img
-        v-if="ui.info.settings.automatic && item.youtube_id"
+        v-if="ui.info.settings.automatic && (poster || item.youtube_id)"
+        :key="poster || item.youtube_id"
+        :class="{ poster: !!poster }"
         class="thumbnail"
         alt=""
         v-thumbnail="{ id: item.id, api: ui.api }"

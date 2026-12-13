@@ -12,6 +12,7 @@ import management
 import organizer
 import reports
 import screen_metadata
+import tmdb
 from browse import Browse, browse, queue
 from catalog import Rule
 from insights import Report, recommendation_stats
@@ -62,7 +63,12 @@ class Feedback(BaseModel):
 
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
+    app.get("/screen/providers")(screen_metadata.providers)
     app.post("/screen/search")(screen_metadata.lookup)
+    app.post("/screen/tmdb")(tmdb.details)
+    app.post("/screen/episodes")(tmdb.episodes)
+    app.post("/screen/wikidata")(screen_metadata.supplement)
+    app.post("/screen/tvmaze")(screen_metadata.tvmaze_details)
     reports.routes(app, db)
     discovery.routes(app, db)
 
@@ -72,7 +78,12 @@ def routes(app, db, thumbnails):
             data = await thumbnails.get(item_id)
         except ThumbnailUnavailable:
             return Response(status_code=503)
-        return Response(data, media_type="image/jpeg") if data else Response(status_code=204)
+        if not data:
+            return Response(status_code=204)
+        content_type, body = data
+        return Response(
+            body, media_type=content_type, headers={"X-Content-Type-Options": "nosniff"}
+        )
 
     @app.post("/bulk")
     def bulk_route(body: Bulk):
@@ -81,6 +92,10 @@ def routes(app, db, thumbnails):
     @app.put("/items/{item_id}/details")
     def edit_route(item_id: int, body: Edit):
         return edit(db, item_id, body)
+
+    @app.put("/items/{item_id}/episodes")
+    def episodes(item_id: int, body: management.Episode):
+        management.mark_episode(db, item_id, body)
 
     @app.put("/groups/{group_id}")
     def rename(group_id: int, body: GroupRename):

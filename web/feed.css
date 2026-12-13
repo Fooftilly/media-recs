@@ -43,6 +43,13 @@ article {
   height: 100%;
   object-fit: cover;
 }
+.thumbnail.poster[src] {
+  object-fit: contain;
+  background: #172035;
+}
+.preview:has(.poster) {
+  aspect-ratio: 4/3;
+}
 .art {
   display: grid;
   justify-items: center;

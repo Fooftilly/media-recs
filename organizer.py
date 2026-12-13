@@ -115,9 +115,14 @@ def remember(db, action, summary, data):
         "INSERT INTO recycle(action,summary,data) VALUES(?,?,?)",
         (action, summary, json.dumps(data)),
     )
-    db.execute(
-        "DELETE FROM recycle WHERE id IN (SELECT id FROM recycle ORDER BY id DESC LIMIT -1 OFFSET 50)"
-    )
+    # Deleted items stay until the owner restores or purges them. Agent edits
+    # cannot evict undo records for owner actions.
+    if action not in ("delete", "agent delete"):
+        db.execute(
+            """DELETE FROM recycle WHERE id IN (SELECT id FROM recycle
+            WHERE action NOT IN ('delete','agent delete') AND (action='agent edit')=? ORDER BY id DESC LIMIT -1 OFFSET 50)""",
+            (action == "agent edit",),
+        )
 
 
 def drop_group(db, group):
@@ -197,7 +202,7 @@ def keyed(action, records):
 
 
 @contextmanager
-def record_edit(db, action, ids, *, views=None):
+def record_edit(db, action, ids, *, views=None, agent=None):
     ids = list(set(ids))
     before = capture(db, action, ids)
     views_before = view_specs(db, views or ())
@@ -207,7 +212,9 @@ def record_edit(db, action, ids, *, views=None):
         if len(ids) == 1:
             row = before["items"][0]
             summary = row["title"] or row["url"] or row["youtube_id"]
-        remember(db, action, summary, before)
+        if agent:
+            summary = f"{agent} · #{ids[0]} · {summary}"
+        remember(db, "agent delete" if agent else action, summary, before)
     else:
         after = capture(db, action, ids)
         if action in RELATIONS:
@@ -237,7 +244,7 @@ def undo(db, key):
         raise ValueError("That change is no longer available.")
     action, raw = row
     data = json.loads(raw)
-    if action in ("delete", "delete group"):
+    if action in ("delete", "agent delete", "delete group"):
         # Only use schema-derived columns, never identifiers from imported data.
         for table in (
             "topics",
@@ -254,6 +261,16 @@ def undo(db, key):
             if table == "watch_later":
                 records.sort(key=lambda r: r["position"])
             for record in records:
+                # A group may have been permanently removed while this item
+                # was in the bin. Restore the item and surviving memberships.
+                if (
+                    table == "memberships"
+                    and action in ("delete", "agent delete")
+                    and not db.execute(
+                        "SELECT 1 FROM topics WHERE id=?", (record["group_id"],)
+                    ).fetchone()
+                ):
+                    continue
                 if table == "recommendation_sessions":
                     current = db.execute(
                         "SELECT * FROM recommendation_sessions WHERE id=?", (record["id"],)
@@ -278,6 +295,10 @@ def undo(db, key):
                     f"INSERT INTO {table} VALUES({','.join('?' for _ in columns)})",
                     [record[c] for c in columns],
                 )
+    elif action == "agent edit":
+        from management import undo_agent_edit
+
+        undo_agent_edit(db, data)
     else:
         ids = data["ids"]
         expected_views = {v["id"]: v["spec"] for v in data["views_after"]}
@@ -372,11 +393,12 @@ def routes(app, library):
             move(db, item, body)
 
     @app.get("/recycle")
-    def history():
+    def history(offset: int = 0):
         with library.connect() as db:
             return rows(
                 db,
-                "SELECT id,action,substr(summary,1,140) summary,created FROM recycle ORDER BY id DESC LIMIT 50",
+                "SELECT id,action,substr(summary,1,140) summary,created FROM recycle ORDER BY id DESC LIMIT 50 OFFSET ?",
+                (max(0, offset),),
             )
 
     @app.post("/recycle/{key}")

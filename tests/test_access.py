@@ -44,6 +44,8 @@ class AccessTests(LibraryCase):
                 "preferences",
                 "get_recommendation_stats",
                 "get_item",
+                "edit_media",
+                "recycle_media",
                 "list_items",
                 "get_library_summary",
                 "get_library_health",

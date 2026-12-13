@@ -142,6 +142,22 @@ class KeyringTests(unittest.TestCase):
         self.enterContext(patch("tunnel_keys.BUSCTL", Path("/bin/true")))
         self.service = self.enterContext(patch("tunnel_keys.subprocess.run", side_effect=service))
 
+    def test_tmdb_token_is_separate_from_tunnel_and_never_printed(self):
+        self.store[ID] = KEY.encode()
+        token = "sample.read.token"
+        with (
+            patch.object(sys, "argv", ["start.py", "--configure-tmdb"]),
+            patch("getpass.getpass", return_value=token),
+        ):
+            start.main()
+        self.assertEqual(tunnel_keys.lookup(tunnel_keys.TMDB), token)
+        self.assertTrue(tunnel_keys.tmdb_configured())
+        self.assertNotIn(token, self.output.getvalue())
+        with patch.object(sys, "argv", ["start.py", "--forget-tmdb-key"]):
+            start.main()
+        self.assertFalse(tunnel_keys.tmdb_configured())
+        self.assertEqual(tunnel_keys.lookup(ID), KEY)
+
     def test_store_after_local_check_then_reuse_without_input(self):
         with (
             patch("getpass.getpass", return_value=KEY) as prompt,

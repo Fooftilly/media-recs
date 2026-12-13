@@ -88,4 +88,17 @@ function saveRule() {
     · {{ r.value }}
     <button @click="ui.change('/rules/' + r.id, 'DELETE')">Remove rule</button>
   </div>
+  <h2>Film and TV credits</h2>
+  <p>
+    <img src="../tmdb.svg" width="52" height="52" alt="The Movie Database" /> This product uses the
+    TMDB API but is not endorsed or certified by TMDB.
+  </p>
+  <p>
+    To use TMDB by default, copy your
+    <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noreferrer"
+      >API Read Access Token</a
+    >
+    and run <code>./start.py --configure-tmdb</code> in a terminal. Use
+    <code>./start.py --forget-tmdb-key</code> to remove it.
+  </p>
 </template>

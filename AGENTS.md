@@ -6,8 +6,11 @@ compatibility layers for earlier development commits. Keep current-format
 backup, restore and supported external imports working. Never automatically
 delete a user's existing database to handle a schema change.
 
-- Keep the owner FastAPI routes separate from MCP. Only expose reads and
-  additive operations to agents. Audit every tool and mark mutations explicitly.
+- Keep the owner FastAPI routes separate from MCP. Agents can read, add,
+  edit media details and move items to the recycle bin. Require current edit
+  versions for changes to existing details and recycling. Keep feedback,
+  episode progress, restore and permanent deletion owner-only. Audit every
+  tool and mark mutations explicitly.
 - Reuse library normalization, catalog policy and owner operations. Apply
   identical integrity rules to imports, restores and interactive edits.
 - Use one transaction for related writes. Never wait on network I/O in it.

@@ -335,6 +335,16 @@ def argument_parser():
         action="store_true",
         help="remove the selected tunnel's key from the desktop keyring and exit",
     )
+    mode.add_argument(
+        "--configure-tmdb",
+        action="store_true",
+        help="save a TMDB API Read Access Token in the desktop keyring",
+    )
+    mode.add_argument(
+        "--forget-tmdb-key",
+        action="store_true",
+        help="remove the TMDB token from the desktop keyring",
+    )
     return parser
 
 
@@ -356,6 +366,8 @@ def launch_options(argv):
         ("Check ChatGPT setup and exit", ["--prepare", "--chatgpt"]),
         ("Change the ChatGPT tunnel or key", ["--configure-chatgpt"]),
         ("Forget the saved ChatGPT key", ["--forget-chatgpt-key"]),
+        ("Configure TMDB metadata", ["--configure-tmdb"]),
+        ("Forget the saved TMDB token", ["--forget-tmdb-key"]),
     ]
     while True:
         print("\nLibrary launcher\n")
@@ -383,6 +395,16 @@ def main():
     # Preserve both the menu selection and resolved database for self-update.
     sys.argv[1:] = launch_options(sys.argv[1:])
     args = parser.parse_args()
+    if args.configure_tmdb or args.forget_tmdb_key:
+        if len(sys.argv) != 2:
+            parser.error("Use the TMDB option on its own.")
+        from tmdb_setup import configure
+
+        try:
+            configure(forget=args.forget_tmdb_key)
+        except (EOFError, KeyboardInterrupt):
+            sys.exit("Cancelled.")
+        return
     if args.forget_chatgpt_key:
         if len(sys.argv) != 2:
             parser.error("Use --forget-chatgpt-key on its own.")

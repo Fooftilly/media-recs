@@ -1,11 +1,15 @@
 <script setup>
 import { computed } from 'vue'
 const props = defineProps({ record: { type: Object, required: true } })
-const tv = computed(() => props.record.provider === 'TVmaze')
+const tv = computed(() => props.record.provider === 'TVmaze' || props.record.tmdb_type === 'tv')
 const fields = computed(() => {
   const m = props.record
   return [
     ['Title', m.title],
+    ['Original title', m.original_title !== m.title && m.original_title],
+    ['Creators', m.created_by],
+    ['Cast', m.cast],
+    ['Production', m.production_companies],
     [tv.value ? 'Premiere year' : 'Release year', m.year],
     ['Director', m.director],
     ['Genres', m.genres],
@@ -26,7 +30,17 @@ const fields = computed(() => {
       >
     </dl>
     <p v-if="record.overview">{{ record.overview }}</p>
-    <small v-if="tv"
+    <small v-if="record.provider === 'TMDB'"
+      >Source ·
+      <a
+        :href="'https://www.themoviedb.org/' + record.tmdb_type + '/' + record.source_id"
+        target="_blank"
+        rel="noreferrer"
+        >TMDB</a
+      >
+      {{ record.locale }}</small
+    >
+    <small v-else-if="record.provider === 'TVmaze'"
       >Adapted from
       <a :href="'https://www.tvmaze.com/shows/' + record.source_id" target="_blank" rel="noreferrer"
         >TVmaze</a
@@ -43,6 +57,33 @@ const fields = computed(() => {
         target="_blank"
         rel="noreferrer"
         >Wikidata</a
+      ></small
+    >
+    <small v-if="record.imdb_id">
+      ·
+      <a
+        :href="'https://www.imdb.com/title/' + record.imdb_id + '/'"
+        target="_blank"
+        rel="noreferrer"
+        >IMDb</a
+      ></small
+    >
+    <small v-if="record.wikidata_id">
+      ·
+      <a
+        :href="'https://www.wikidata.org/wiki/' + record.wikidata_id"
+        target="_blank"
+        rel="noreferrer"
+        >Wikidata</a
+      ></small
+    >
+    <small v-if="record.commons_file">
+      ·
+      <a
+        :href="'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(record.commons_file)"
+        target="_blank"
+        rel="noreferrer"
+        >Cover credits and license</a
       ></small
     >
   </div>

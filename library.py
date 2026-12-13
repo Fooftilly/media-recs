@@ -10,7 +10,15 @@ from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 import access
 import catalog
@@ -29,6 +37,10 @@ class Group(BaseModel):
 
 
 class Recommendation(media.MediaFields):
+    @property
+    def work_creator(self):
+        return self.creator
+
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     url: str = Field(max_length=2083)
     title: str = Field(min_length=1, max_length=250)
@@ -40,8 +52,40 @@ class Recommendation(media.MediaFields):
     reason: str = Field(min_length=1, max_length=600)
 
 
-class MediaRecommendation(Recommendation):
+IMDB_TITLE = re.compile(r"https?://(?:(?:www|m)\.)?imdb\.com\.?/title/(tt[0-9]{7,12})/?(?:[?#].*)?")
+
+
+def imdb_title(url):
+    match = IMDB_TITLE.fullmatch(url or "")
+    return match[1] if match else None
+
+
+def bind_imdb(screen: media.ScreenMatch | None, url: str | None):
+    """Direct IMDb title links and provider matches must describe the same title."""
+    if screen and (title_id := imdb_title(url)):
+        if screen.imdb_id and screen.imdb_id != title_id:
+            raise ValueError("The IMDb URL and metadata identify different titles.")
+        screen.imdb_id = title_id
+
+
+class MediaRecommendation(Recommendation, media.MatchedMedia):
     media_type: media.MediaType
+    screen: media.ScreenMatch | None = Field(
+        default=None,
+        description="Verified film or series data. Use TVmaze for shows, Wikidata for films or TMDB with tmdb_type movie/tv. Supply the provider ID as a string and the IMDb tt ID when known.",
+    )
+
+    @model_validator(mode="after")
+    def match_link(self):
+        if self.screen:
+            bind_imdb(self.screen, str(parse_http_url(self.url)))
+        return self
+
+    @property
+    def work_creator(self):
+        if self.creator or not self.screen:
+            return self.creator
+        return self.screen.created_by if self.screen.is_tv else self.screen.director
 
 
 def parse_http_url(raw: str) -> HttpUrl:
@@ -171,11 +215,82 @@ def existing_item_id(db, kind, key, screen):
     item = db.execute(f"SELECT id,screen FROM items WHERE {column}=?", (key,)).fetchone()
     if screen:
         saved = json.loads(item["screen"]) or {}
-        if (saved.get("provider"), saved.get("source_id")) != (screen.provider, screen.source_id):
+        if (
+            saved.get("provider"),
+            saved.get("tmdb_type"),
+            saved.get("source_id"),
+        ) != screen.identity:
             raise ValueError(
                 "This entry is already saved without this match. Review the saved item in Edit details."
             )
+        for field in ("imdb_id", "wikidata_id"):
+            incoming = getattr(screen, field)
+            if saved.get(field) and incoming and saved[field] != incoming:
+                raise ValueError("External title IDs conflict with the saved match.")
     return item["id"]
+
+
+def screen_claims(screen: media.ScreenMatch | None, url: str | None):
+    """Use one key for a Wikidata title whether primary or linked from TMDB."""
+    claims = {}
+    if screen and screen.provider != "Wikidata":
+        claims["provider"] = screen.identity
+    if screen and screen.wikidata_key:
+        claims["wikidata"] = screen.wikidata_key
+    if imdb := (screen.imdb_id if screen else None) or imdb_title(url):
+        claims["imdb"] = imdb
+    return claims
+
+
+def screen_predicates(claims):
+    """Match the same screen IDs on active items and saved recycle snapshots."""
+    provider = claims.get("provider")
+    wikidata = claims.get("wikidata")
+    if provider or wikidata:
+        yield (
+            """screen!='null' AND (
+                (json_extract(screen,'$.provider')=? AND json_extract(screen,'$.tmdb_type') IS ?
+                 AND json_extract(screen,'$.source_id')=?)
+                OR CASE WHEN json_extract(screen,'$.provider')='Wikidata'
+                        THEN json_extract(screen,'$.source_id')
+                        ELSE json_extract(screen,'$.wikidata_id') END = ?)""",
+            (*(provider or (None, None, None)), wikidata),
+        )
+    if imdb := claims.get("imdb"):
+        yield (
+            """(screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
+                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?)""",
+            (imdb, imdb),
+        )
+
+
+def screen_item(db, claims, *, exclude_id=0):
+    for predicate, values in screen_predicates(claims):
+        found = db.execute(
+            f"SELECT id FROM items WHERE id!=? AND ({predicate}) LIMIT 1",
+            (exclude_id, *values),
+        ).fetchone()
+        if found:
+            return found
+
+
+def recycled_candidate(db, column, key, work_key, claims):
+    # Each agent deletion captures one item. Only title-only rows have a work_key.
+    predicates = [f"{column}=?", "work_key=?"]
+    params = [key, work_key]
+    for predicate, values in screen_predicates(claims):
+        predicates.append(predicate)
+        params.extend(values)
+    return db.execute(
+        f"""WITH deleted AS (
+            SELECT json_extract(data,'$.items[0].youtube_id') AS youtube_id,
+                   json_extract(data,'$.items[0].url') AS url,
+                   json_extract(data,'$.items[0].work_key') AS work_key,
+                   json_extract(data,'$.items[0].screen') AS screen
+            FROM recycle WHERE action='agent delete'
+        ) SELECT 1 FROM deleted WHERE {" OR ".join(predicates)} LIMIT 1""",
+        params,
+    ).fetchone()
 
 
 def candidate_details(db, policy, key, kind, candidate, group):
@@ -183,27 +298,43 @@ def candidate_details(db, policy, key, kind, candidate, group):
         raise ValueError("Use direct YouTube video links.")
     column = "youtube_id" if kind == "video" else "url"
     existing = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
+    screen = getattr(candidate, "screen", None)
+    creator = candidate.work_creator
+    claims = screen_claims(screen, key)
+    identities = {key, *claims.items()}
     if not existing:
-        identity = media.work_key(
-            media.classify(candidate.media_type, kind),
-            candidate.title,
-            candidate.creator,
-            candidate.release_year,
-        )
+        existing = screen_item(db, claims)
+    identity = media.work_key(
+        media.classify(candidate.media_type, kind),
+        candidate.title,
+        candidate.creator,
+        candidate.release_year,
+        screen,
+    )
+    if not existing:
         existing = db.execute("SELECT id FROM items WHERE work_key=?", (identity,)).fetchone()
     topics = [tag_name(t) for t in candidate.topics]
     block = catalog.excluded(
         policy,
         key if kind == "video" else None,
-        [candidate.channel, candidate.channel_id, candidate.creator],
-        [candidate.title, candidate.reason, candidate.creator, group, *topics],
+        [candidate.channel, candidate.channel_id, creator],
+        [
+            candidate.title,
+            candidate.reason,
+            creator,
+            group,
+            *topics,
+            *catalog.screen_topics(screen),
+        ],
         site=catalog.source_site(kind == "video", key),
         channel_ids=(candidate.channel_id,),
         required_channels=(candidate.channel, candidate.channel_id)
         if kind == "video"
-        else (candidate.creator,),
+        else (creator,),
     )
-    return topics, block, existing
+    if not block and not existing and recycled_candidate(db, column, key, identity, claims):
+        block = "In recycle bin"
+    return topics, block, existing, identities
 
 
 def add_membership(db, item_id, group_id):
@@ -430,6 +561,7 @@ class Library:
         db.create_function(
             "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
+        db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(
@@ -488,8 +620,11 @@ class Library:
             batch = discovery.Batch(db)
             for video in videos:
                 key, kind = normalize(video.url)
-                topics, block, existing = candidate_details(db, policy, key, kind, video, group)
-                if not block and not existing and key not in accepted:
+                topics, block, existing, identities = candidate_details(
+                    db, policy, key, kind, video, group
+                )
+                repeated = not accepted.isdisjoint(identities)
+                if not block and not existing and not repeated:
                     block = batch.consider(video, topics, kind)
                 status = (
                     "blocked"
@@ -497,11 +632,11 @@ class Library:
                     else "known"
                     if existing
                     else "repeated"
-                    if key in accepted
+                    if repeated
                     else "eligible"
                 )
                 if status == "eligible":
-                    accepted.add(key)
+                    accepted.update(identities)
                 results.append(
                     {
                         "url": link(key, kind),
@@ -535,7 +670,9 @@ class Library:
             for index, (raw, title, reason) in enumerate(entries, 1):
                 candidate = candidates[index - 1] if candidates else None
                 details = candidate or fields or media.MediaFields()
-                screen = details.screen if isinstance(details, media.OwnerMedia) else None
+                screen = details.screen if isinstance(details, media.MatchedMedia) else None
+                if screen and candidate:
+                    screen = media.ScreenDetails.model_validate(screen.model_dump())
                 if raw is None and source == "owner":
                     kind = "work"
                     key = media.work_key(
@@ -550,6 +687,8 @@ class Library:
                         key, kind = normalize(raw)
                     except ValueError as exc:
                         raise ValueError(f"Link {index}: {exc}") from None
+                if kind == "page":
+                    bind_imdb(screen, key)
                 if source == "agent" and (
                     rating is not None or (kind != "video" and not candidate)
                 ):
@@ -557,7 +696,7 @@ class Library:
                 column = IDENTITY_COLUMN[kind]
                 topics = []
                 if candidate:
-                    topics, block, existing = candidate_details(
+                    topics, block, existing, _ = candidate_details(
                         db, policy, key, kind, candidate, group
                     )
                     if not block and existing:
@@ -748,6 +887,7 @@ class Library:
                     row["tags"],
                     [groups[i] for i in row["groups"]],
                     site=site,
+                    match_topics=catalog.screen_topics(row["screen"]),
                 )
             return rows
 
