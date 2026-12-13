@@ -114,8 +114,9 @@ def apply(db, body):
             mark_watched(db, item)
         return {"ok": True, "item_id": item, "revision": revision + 1}
     if isinstance(body, (Rate, SaveRating)):
-        with record_edit(db, "rate", [item]):
-            db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
+        if row["rating"] != body.rating:
+            with record_edit(db, "rate", [item]):
+                db.execute("UPDATE items SET rating=? WHERE id=?", (body.rating, item))
     elif isinstance(body, Tag):
         with record_edit(db, "tag", [item]):
             insert_tags(db, item, body.tags, "owner")
