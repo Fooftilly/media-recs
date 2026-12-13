@@ -161,6 +161,9 @@ Use the channel ID for YouTube identity when available. For other media,
 prefer explicit credits, then corrected or fetched author names, then
 channel hints. Use the same identity in profiles, filters and taste reports.
 Apply exclusions to all submitted channel hints as well as creator credits.
+Use the server's `site_blocked` flag for the site shortcut. It checks all
+site exclusions with `catalog.site_matches`, even when the first matching
+rule in `excluded` describes a different reason.
 Check publisher names and IDs for batch limits and cooldowns without using
 page publisher IDs as author identities. Only video media use title and
 live-status heuristics for feedback formats.

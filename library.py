@@ -656,6 +656,11 @@ class Library:
             args.extend([limit, offset])
         with self.transaction(write=False) as db:
             policy = catalog.rules(db)
+            blocked_sites = [
+                catalog.rule_key("site", rule["value"])
+                for rule in policy
+                if rule["kind"] == "site" and rule["preference"] == "exclude"
+            ]
             rows = [dict(row) for row in db.execute(query, args)]
             by_id = {row["id"]: row for row in rows}
             discovery.explain(db, by_id)
@@ -700,6 +705,10 @@ class Library:
                     row["url"] = link(row["youtube_id"], "video")
                 site = catalog.source_site(row["youtube_id"], row["url"])
                 row["site"] = site if can_block_site(site) else None
+                # The first exclusion reason can hide a matching site rule.
+                row["site_blocked"] = bool(site) and any(
+                    catalog.site_matches(site, domain) for domain in blocked_sites
+                )
                 row["excluded"] = catalog.saved_exclusion(
                     policy,
                     row["youtube_id"],

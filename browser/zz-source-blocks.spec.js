@@ -1,5 +1,11 @@
 import { test, expect } from '@playwright/test'
 
+async function removeRule(page, value) {
+  const row = page.locator('div.actions').filter({ hasText: 'exclude · ' + value })
+  await row.getByRole('button', { name: 'Remove rule' }).click()
+  await expect(row).toHaveCount(0)
+}
+
 test('block a channel by ID and a site from saved items, then remove the rules', async ({
   page,
   request,
@@ -52,13 +58,8 @@ test('block a channel by ID and a site from saved items, then remove the rules',
   await site.getByRole('button', { name: 'Block site' }).click()
   await expect(site.getByText('Excluded site')).toBeVisible()
   await page.getByText('Preferences', { exact: true }).click()
-  const remove = async (value) => {
-    const row = page.locator('div.actions').filter({ hasText: value })
-    await row.getByRole('button', { name: 'Remove rule' }).click()
-    await expect(row).toHaveCount(0)
-  }
-  await remove('exclude · channel ID · ' + id)
-  await remove('exclude · site · blocksite.example')
+  await removeRule(page, 'channel ID · ' + id)
+  await removeRule(page, 'site · blocksite.example')
   await expect(video.getByText('Excluded channel')).toHaveCount(0)
   await expect(site.getByText('Excluded site')).toHaveCount(0)
   const types = page.getByRole('group', { name: 'Rule type' })
@@ -69,10 +70,49 @@ test('block a channel by ID and a site from saved items, then remove the rules',
   await field.fill(id)
   await page.getByText('Save rule').click()
   await expect(video.getByText('Excluded channel')).toBeVisible()
-  await remove('exclude · channel ID · ' + id)
+  await removeRule(page, 'channel ID · ' + id)
   await types.getByRole('button', { name: 'Site' }).click()
   await page.getByLabel('Domain or website URL').fill('https://blocksite.example/more')
   await page.getByText('Save rule').click()
   await expect(site.getByText('Excluded site')).toBeVisible()
-  await remove('exclude · site · blocksite.example')
+  await removeRule(page, 'site · blocksite.example')
+})
+
+test('site shortcut follows the YouTube block regardless of topic rule order', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const titles = ['Early topic', 'Late topic']
+  for (const [index, title] of titles.entries()) {
+    const added = await request.post('/items', {
+      headers,
+      data: { urls: ['https://news.youtu.be/article/' + index], title, rating: 'like' },
+    })
+    expect(added.ok()).toBeTruthy()
+  }
+  for (const [kind, value] of [
+    ['topic', titles[0]],
+    ['site', 'youtube.com'],
+    ['topic', titles[1]],
+  ]) {
+    expect((await request.post('/rules', { headers, data: { kind, value } })).ok()).toBeTruthy()
+  }
+  await page.goto('/')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const cards = titles.map((title) => page.locator('article').filter({ hasText: title }))
+  for (const [index, card] of cards.entries()) {
+    await card.locator('summary').filter({ hasText: 'Metadata' }).click()
+    await expect(card.getByText(index === 0 ? 'Excluded topic' : 'Excluded site')).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Block site' })).toHaveCount(0)
+    await expect(card.getByText('Blocked in Preferences')).toBeVisible()
+  }
+  await page.getByText('Preferences', { exact: true }).click()
+  await removeRule(page, 'site · youtube.com')
+  for (const card of cards) {
+    await expect(card.getByText('Excluded topic')).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Block site' })).toBeVisible()
+  }
+  for (const title of titles) await removeRule(page, 'topic · ' + title)
 })

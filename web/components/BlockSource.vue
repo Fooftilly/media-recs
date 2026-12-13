@@ -6,13 +6,12 @@ import { useLibrary } from '../useLibrary'
 const props = defineProps({ kind: { type: String, required: true }, value: String })
 const ui = useLibrary()
 const missingId = computed(() => props.kind === 'channel' && !channelIdPattern.test(props.value))
-const blocked = computed(() =>
-  ui.info.rules?.some(
-    (r) =>
-      r.kind === props.kind &&
-      r.preference === 'exclude' &&
-      (r.value === props.value || (r.kind === 'site' && props.value?.endsWith('.' + r.value))),
-  ),
+const channelBlocked = computed(
+  () =>
+    props.kind === 'channel' &&
+    ui.info.rules?.some(
+      (r) => r.kind === 'channel' && r.preference === 'exclude' && r.value === props.value,
+    ),
 )
 function block() {
   const { kind, value } = props
@@ -32,7 +31,7 @@ function block() {
   <small v-if="missingId"
     >Channel ID unavailable. Refresh metadata to enable channel blocking.</small
   >
-  <small v-else-if="blocked">Blocked in Preferences</small>
+  <small v-else-if="channelBlocked">Blocked in Preferences</small>
   <button v-else-if="value" type="button" :disabled="ui.writing" @click="block">
     {{ kind === 'channel' ? 'Block channel' : 'Block site' }}
   </button>

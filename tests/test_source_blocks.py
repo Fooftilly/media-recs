@@ -146,7 +146,10 @@ class SourceBlockTests(LibraryCase):
         self.owner.post("/items", json={"urls": urls, "rating": "like"}).raise_for_status()
         self.assertEqual([r["site"] for r in self.owner.get("/page").json()["items"]], [None, None])
         self.block("example.org")
-        self.assertEqual(self.db.items(url=urls[1])[0]["excluded"], "Excluded site")
+        row = self.db.items(url=urls[1])[0]
+        self.assertEqual(row["excluded"], "Excluded site")
+        self.assertTrue(row["site_blocked"])
+        self.assertIsNone(row["site"])
 
     def test_youtube_alias_rules_cover_descendants_at_domain_boundaries(self):
         for alias in ("youtube-nocookie.com", "youtu.be"):
@@ -169,6 +172,10 @@ class SourceBlockTests(LibraryCase):
                 )
                 added.raise_for_status()
                 self.assertEqual(self.db.items(url=urls[0])[0]["excluded"], "Excluded site")
+                self.assertEqual(
+                    [self.db.items(url=url)[0]["site_blocked"] for url in urls],
+                    [True, False, False],
+                )
                 self.assertEqual(
                     {r["url"] for r in self.owner.get("/path", params={"topic": alias}).json()},
                     set(urls[1:]),
