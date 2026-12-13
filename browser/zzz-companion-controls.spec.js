@@ -239,8 +239,12 @@ test('failed rating stays visible and a delayed success cannot hide a different 
     .poll(() => page.evaluate(() => window.panelRoot.querySelector('[role=status]').textContent))
     .toContain('Permission missing')
   await expect(host).toBeVisible()
+  const opacity = () =>
+    page.evaluate(() => getComputedStyle(window.panelRoot.querySelector('.ratings button')).opacity)
+  expect(await opacity()).toBe('1')
   await click(page, 'Like')
   await expect.poll(() => sent(page)).toEqual(['save_rate', 'save_rate'])
+  expect(await opacity()).toBe('0.65')
   await navigate(page, second)
   release()
   await expect(host).toBeVisible()
@@ -488,9 +492,17 @@ test('two tabs reject delayed completion and restart, then resume from a cleared
   await expect.poll(async () => (await read()).seconds).toBe(55)
 })
 
-for (const delayed of [false, true]) {
+for (const [delayed, sameKey] of [
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+]) {
   test(
-    'switching libraries resets ' + (delayed ? 'pending' : 'saved') + ' result cards',
+    'switching libraries resets ' +
+      (delayed ? 'pending' : 'saved') +
+      ' result cards' +
+      (sameKey ? ' on reconnection' : ''),
     async ({ page, request }) => {
       let release
       const held = new Promise((resolve) => (release = resolve))
@@ -503,15 +515,22 @@ for (const delayed of [false, true]) {
       await button.click()
       if (delayed) await expect(button).toBeDisabled()
       else await expect(button).toContainText('✓ Saved')
-      await page.evaluate((key) => (window.store.browserKey = key), replacement)
+      const nextKey = sameKey ? original : replacement
+      await page.evaluate(
+        ({ key, sameKey }) => {
+          window.store.browserKey = key
+          if (sameKey) window.store.pairingId = 'reconnected'
+        },
+        { key: nextKey, sameKey },
+      )
       release()
-      await expect(button).toHaveText(label)
       await expect(button).toBeEnabled()
+      await expect(button).toHaveText(label)
       await button.click()
       await expect(button).toContainText('✓ Saved')
       expect(await page.evaluate(() => window.sent.map((r) => r.key))).toEqual([
         'Bearer ' + original,
-        'Bearer ' + replacement,
+        'Bearer ' + nextKey,
       ])
       expect(await sent(page)).toEqual(['save', 'save'])
     },
@@ -770,3 +789,186 @@ test('automatic completion preserves an unresolved resume position', async ({ pa
     .toContain('Choose Resume')
   expect(await sent(page)).toEqual(['resume'])
 })
+
+test('a watched-only key completes while a progress lookup is denied', async ({
+  page,
+  request,
+}) => {
+  const owner = { Authorization: 'Bearer test-owner' }
+  const issued = await request.post('/companion/keys', {
+    headers: owner,
+    data: { name: 'Overlapping completion', scopes: ['watched'] },
+  })
+  expect(issued.ok()).toBeTruthy()
+  const { token } = await issued.json()
+  const headers = { Authorization: 'Bearer ' + token, Origin: 'https://www.youtube.com' }
+  expect(
+    (await request.post('/companion/videos', { headers, data: { video_id: first } })).ok(),
+  ).toBeTruthy()
+  const status = async () =>
+    (await (await request.get('/page?query=' + first, { headers: owner })).json()).items[0].status
+  expect(await status()).toBe('pending')
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  const responses = []
+  await fixture(
+    page,
+    request,
+    'watch?v=' + first,
+    { browserKey: token, progress: true, watched: true },
+    async ({ body }) => {
+      const response = await request.post('/companion/action', { headers, data: body })
+      responses.push([body.action, response.status()])
+      if (body.action === 'resume') await held
+      return response.ok() ? await response.json() : { status: response.status() }
+    },
+  )
+  await pause(page, 99)
+  await expect.poll(() => responses).toEqual([['resume', 403]])
+  await finish(page)
+  try {
+    await expect
+      .poll(() => responses)
+      .toEqual([
+        ['resume', 403],
+        ['watch_target', 200],
+      ])
+    await navigate(page, second)
+  } finally {
+    release()
+  }
+  await expect.poll(() => responses.at(-1)).toEqual(['complete', 200])
+  await expect.poll(status).toBe('watched')
+  expect(await sent(page)).toEqual(['resume', 'watch_target', 'complete'])
+  expect(await page.evaluate(() => window.sent.at(-1).video_id)).toBe(first)
+})
+
+for (const outcome of [409, 'network failure', 'replaced', 'opted out']) {
+  test(
+    'overlapping completion keeps the original target and stops on ' + outcome,
+    async ({ page, request }) => {
+      let release
+      const held = new Promise((resolve) => (release = resolve))
+      await fixture(
+        page,
+        request,
+        'watch?v=' + first,
+        { progress: true, watched: true },
+        async ({ body }) => {
+          if (body.action === 'resume') {
+            await held
+            if (outcome === 'network failure') return null
+            return { status: outcome === 409 ? 409 : 403 }
+          }
+          if (body.action === 'watch_target') return { item_id: 1, revision: 6 }
+          return { status: 409 }
+        },
+      )
+      await page.evaluate(() => {
+        const send = window.GM_xmlhttpRequest
+        window.GM_xmlhttpRequest = async (options) => {
+          await send(options)
+          if (JSON.parse(options.data).action === 'resume')
+            setTimeout(() => (window.finished = true), 0)
+        }
+      })
+      await pause(page, 99)
+      await finish(page)
+      try {
+        await expect.poll(() => sent(page)).toEqual(['resume', 'watch_target'])
+        if (outcome === 'opted out')
+          await page.evaluate(() => (window.store['optIns:initial'].watched = false))
+      } finally {
+        release()
+      }
+      await expect.poll(() => page.evaluate(() => window.finished)).toBe(true)
+      if (outcome === 'replaced') {
+        await expect
+          .poll(() => page.evaluate(() => window.panelRoot.querySelector('button').textContent))
+          .toContain('Position changed')
+        expect(await sent(page)).toEqual(['resume', 'watch_target', 'complete'])
+        expect(await page.evaluate(() => window.sent.at(-1))).toMatchObject({
+          item_id: 1,
+          revision: 6,
+        })
+      } else {
+        expect(await sent(page)).toEqual(['resume', 'watch_target'])
+      }
+    },
+  )
+}
+
+test('offline saves queue transport failures but reject malformed success responses', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'results?search_query=linux', { offline: true, queueId: 'test' })
+  await page.evaluate(() => {
+    window.GM_listValues = () => Object.keys(window.store)
+    window.GM_xmlhttpRequest = ({ onload }) => onload({ status: 200, responseText: 'not JSON' })
+  })
+  const button = page.locator('.yt-recs-card')
+  const queued = () =>
+    page.evaluate(() => Object.keys(window.store).filter((k) => k.startsWith('pending:')))
+  await button.click()
+  expect(await queued()).toEqual([])
+  await expect(button).toContainText('Retry')
+  await page.evaluate(() => {
+    window.GM_xmlhttpRequest = ({ onerror }) => onerror()
+  })
+  await button.click()
+  await expect(button).toHaveText('Queued offline')
+  expect(await queued()).toEqual(['pending:test:' + first])
+})
+
+for (const late of [false, true]) {
+  test(
+    'offline retry delay stays with its queue after a ' + (late ? 'late' : 'prior') + ' failure',
+    async ({ page, request }) => {
+      await page.addInitScript(() => {
+        const interval = window.setInterval
+        window.setInterval = (fn, time, ...args) => {
+          if (time === 10000) {
+            window.flush = fn
+            return 0
+          }
+          return interval(fn, time, ...args)
+        }
+      })
+      await fixture(page, request, 'results?search_query=linux', { offline: true, queueId: 'old' })
+      const requests = await page.evaluate(
+        async ({ first, second, replacement, late }) => {
+          window.GM_listValues = () => Object.keys(window.store)
+          window.GM_deleteValue = (k) => delete window.store[k]
+          window.store['pending:old:' + first] = { video_id: first }
+          const requests = []
+          let reject
+          window.GM_xmlhttpRequest = ({ data, onload }) => {
+            const { video_id } = JSON.parse(data)
+            requests.push(video_id)
+            if (video_id === first) reject = () => onload({ status: 401 })
+            else onload({ status: 200, responseText: '{"inserted":true}' })
+          }
+          const initial = window.flush()
+          if (!late) {
+            reject()
+            await initial
+            await window.flush()
+          }
+          window.store.browserKey = replacement
+          window.store.pairingId = 'new'
+          window.store['optIns:new'] = { offline: true, queueId: 'new' }
+          window.store['pending:new:' + second] = { video_id: second }
+          if (late) {
+            reject()
+            await initial
+          }
+          await window.flush()
+          return requests
+        },
+        { first, second, replacement, late },
+      )
+      expect(requests).toEqual([first, second])
+    },
+  )
+}
