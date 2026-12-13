@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.4.0
+// @version      2.4.1
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -531,6 +531,14 @@
       color:white;background:rgba(0,0,0,.65);vertical-align:middle
     }
     .yt-recs-thumbnail > .yt-recs-card{position:absolute;top:4px;left:4px;z-index:3}
+    @supports (anchor-scope: --yt-recs-image){
+      .yt-recs-thumbnail{anchor-scope:--yt-recs-image}
+      .yt-recs-image{anchor-name:--yt-recs-image}
+      .yt-recs-thumbnail > .yt-recs-card{
+        left:calc(anchor(--yt-recs-image left, 0px) + 4px);
+        top:calc(anchor(--yt-recs-image top, 0px) + 4px)
+      }
+    }
     .yt-recs-card svg{width:22px;height:22px;pointer-events:none}
     .yt-recs-card span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
     .yt-recs-card:hover,.yt-recs-card:focus-visible{background:rgba(0,0,0,.9)}
@@ -545,13 +553,59 @@
   `
   document.head.append(cardStyle)
 
-  function thumbnailFrame(card) {
+  // Keep the button outside the navigation link. Its parent can span an entire
+  // row, so position it against the thumbnail itself, even in RTL layouts.
+  const nativeAnchors = CSS.supports('anchor-scope: --yt-recs-image')
+  const placements = new WeakMap()
+  function clearPlacement(button) {
+    const previous = placements.get(button)
+    if (!previous) return
+    previous.observer?.disconnect()
+    previous.image?.classList.remove('yt-recs-image')
+    previous.host.classList.remove('yt-recs-thumbnail')
+    button.style.removeProperty('left')
+    button.style.removeProperty('top')
+    placements.delete(button)
+  }
+  function placeBookmark(card, button) {
     const image =
+      card.querySelector('ytd-thumbnail,yt-thumbnail-view-model,ytm-thumbnail-cover') ||
       card.querySelector(
-        'ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail,a.yt-lockup-view-model__content-image,.media-item-thumbnail-container,ytm-thumbnail-cover',
-      ) || card.querySelector('a[href*="/watch?"] img,a[href*="/shorts/"] img')
-    // A save button must be a sibling of the thumbnail link, never inside it.
-    return image?.closest('a')?.parentElement || image
+        'a#thumbnail,a.yt-lockup-view-model__content-image,.media-item-thumbnail-container',
+      ) ||
+      card.querySelector('a[href*="/watch?"] img,a[href*="/shorts/"] img')
+    const host = image?.closest('a')?.parentElement || image || card
+    const previous = placements.get(button)
+    const unchanged = previous?.image === image && previous.host === host
+    if (!unchanged) clearPlacement(button)
+    if (image && !host.classList.contains('yt-recs-thumbnail'))
+      host.classList.add('yt-recs-thumbnail')
+    if (button.parentElement !== host) host.append(button)
+    if (unchanged) {
+      previous.align?.()
+      return
+    }
+    const placement = { image, host }
+    placements.set(button, placement)
+    if (!image || image === host) return
+    if (nativeAnchors) {
+      image.classList.add('yt-recs-image')
+      return
+    }
+    // Older engines need offsets from the containing block's padding edge.
+    placement.align = () => {
+      const parent = button.offsetParent
+      if (!parent) return
+      const origin = parent.getBoundingClientRect()
+      const box = image.getBoundingClientRect()
+      const left = box.left - origin.left - parent.clientLeft + parent.scrollLeft + 4 + 'px'
+      const top = box.top - origin.top - parent.clientTop + parent.scrollTop + 4 + 'px'
+      if (button.style.left !== left) button.style.left = left
+      if (button.style.top !== top) button.style.top = top
+    }
+    placement.observer = new ResizeObserver(placement.align)
+    placement.observer.observe(host)
+    placement.observer.observe(image)
   }
 
   const icons = {
@@ -596,23 +650,20 @@
           'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
         )
       const id = resultId(anchor())
-      const frame = thumbnailFrame(card)
-      const host = frame || card
       const previous = cardStates.get(card)
       const old = previous?.button
       const mounted = card.querySelector('.yt-recs-card')
       if (mounted && mounted !== old) mounted.remove()
-      if (id && frame && !frame.classList.contains('yt-recs-thumbnail'))
-        frame.classList.add('yt-recs-thumbnail')
       if (
         old &&
         old.dataset.id === id &&
         previous?.key === pairing.key &&
         previous.id === pairing.id
       ) {
-        if (old.parentElement !== host) host.append(old)
+        placeBookmark(card, old)
         continue
       }
+      clearPlacement(old)
       old?.remove()
       if (!id) {
         cardStates.delete(card)
@@ -656,7 +707,7 @@
           if (!paired()) cards()
         }
       })
-      host.append(button)
+      placeBookmark(card, button)
     }
   }
 
@@ -1194,7 +1245,7 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['href'],
+    attributeFilter: ['href', 'dir'],
   })
   for (const name of ['yt-navigate-finish', 'yt-page-data-updated', 'popstate', 'pageshow']) {
     window.addEventListener(name, render, true)

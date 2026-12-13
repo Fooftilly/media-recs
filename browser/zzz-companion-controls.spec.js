@@ -116,6 +116,47 @@ test('channel thumbnail save stays opposite Watch Later and does not open the li
   expect(await page.evaluate(() => window.opened)).toBe(true)
 })
 
+for (const fallback of [false, true]) {
+  test(
+    'bookmark follows a padded horizontal thumbnail in RTL and LTR' +
+      (fallback ? ' without CSS anchors' : ''),
+    async ({ page, request }) => {
+      if (fallback) {
+        await page.addInitScript(() => {
+          const supports = CSS.supports.bind(CSS)
+          CSS.supports = (...args) => !args[0].startsWith('anchor-scope') && supports(...args)
+        })
+      }
+      await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
+      await page.evaluate((id) => {
+        const item = document.createElement('yt-lockup-view-model')
+        item.innerHTML = `<div dir="rtl" style="display:flex;width:640px;padding:13px 20px;border:2px solid">
+        <a class="yt-lockup-view-model__content-image" style="width:240px;height:135px" href="/watch?v=${id}"></a>
+        <h3>Network talk</h3>
+      </div>`
+        document.querySelector('ytd-video-renderer').replaceWith(item)
+      }, second)
+      const row = page.locator('yt-lockup-view-model > div')
+      const thumbnail = row.locator('a')
+      const button = row.locator('button.yt-recs-card')
+      await expect(button).toHaveCount(1)
+      await expect(row.locator('a button')).toHaveCount(0)
+      async function checkPosition() {
+        const box = await thumbnail.boundingBox()
+        await expect.poll(() => button.boundingBox()).toMatchObject({ x: box.x + 4, y: box.y + 4 })
+      }
+      await checkPosition()
+      await row.evaluate((node) => (node.style.width = '480px'))
+      await checkPosition()
+      await row.evaluate((node) => (node.dir = 'ltr'))
+      await checkPosition()
+      await thumbnail.hover()
+      await button.click()
+      expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([second])
+    },
+  )
+}
+
 test('search thumbnail save supports keyboard focus and recycled video cards', async ({
   page,
   request,
