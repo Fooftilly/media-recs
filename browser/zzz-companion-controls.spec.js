@@ -116,17 +116,17 @@ test('channel thumbnail save stays opposite Watch Later and does not open the li
   expect(await page.evaluate(() => window.opened)).toBe(true)
 })
 
+function disableCssAnchors() {
+  const supports = CSS.supports.bind(CSS)
+  CSS.supports = (...args) => !args[0].startsWith('anchor-scope') && supports(...args)
+}
+
 for (const fallback of [false, true]) {
   test(
     'bookmark follows a padded horizontal thumbnail in RTL and LTR' +
       (fallback ? ' without CSS anchors' : ''),
     async ({ page, request }) => {
-      if (fallback) {
-        await page.addInitScript(() => {
-          const supports = CSS.supports.bind(CSS)
-          CSS.supports = (...args) => !args[0].startsWith('anchor-scope') && supports(...args)
-        })
-      }
+      if (fallback) await page.addInitScript(disableCssAnchors)
       await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
       await page.setViewportSize({ width: 1200, height: 700 })
       await page.addStyleTag({
@@ -177,6 +177,45 @@ for (const fallback of [false, true]) {
     },
   )
 }
+
+test('fallback watches offscreen thumbnails but releases removed cards on navigation', async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(disableCssAnchors)
+  await page.addInitScript(() => {
+    window.watched = new Set()
+    window.IntersectionObserver = class extends IntersectionObserver {
+      observe(node) {
+        window.watched.add(this)
+        super.observe(node)
+      }
+      disconnect() {
+        window.watched.delete(this)
+        super.disconnect()
+      }
+    }
+  })
+  await fixture(page, request, '@lab/videos')
+  await page.evaluate((id) => {
+    document.body.style.height = '3000px'
+    const row = document.createElement('yt-lockup-view-model')
+    row.style.cssText = 'display:flex;width:500px'
+    row.innerHTML = `<a id="thumbnail" href="/watch?v=${id}" style="width:200px;height:120px"></a>`
+    document.querySelector('ytd-video-renderer').replaceWith(row)
+  }, first)
+  const count = () => page.evaluate(() => window.watched.size)
+  await expect.poll(count).toBe(1)
+  const thumbnail = page.locator('#thumbnail')
+  await page.evaluate(() => window.scrollTo(0, 1500))
+  await expect(thumbnail).not.toBeInViewport()
+  expect(await count()).toBe(1)
+  await page.evaluate((id) => {
+    history.pushState({}, '', '/watch?v=' + id)
+    document.querySelector('yt-lockup-view-model').remove()
+  }, first)
+  await expect.poll(count).toBe(0)
+})
 
 test('search thumbnail save supports keyboard focus and recycled video cards', async ({
   page,

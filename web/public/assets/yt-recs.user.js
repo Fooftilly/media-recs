@@ -1260,7 +1260,18 @@
   render()
   cards()
   let pendingCards = false
-  new MutationObserver(() => {
+  new MutationObserver((records) => {
+    // Removed cards are no longer reachable from cards(). Release observers
+    // even when navigation to a player suppresses the next card scan.
+    if (!nativeAnchors) {
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE || node.isConnected) continue
+          clearPlacement(node)
+          for (const button of node.getElementsByClassName('yt-recs-card')) clearPlacement(button)
+        }
+      }
+    }
     if (pendingCards || currentVideoId()) return
     pendingCards = true
     setTimeout(() => {
