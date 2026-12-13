@@ -105,7 +105,7 @@ def classify(value, kind):
     return "video" if kind == "video" else "web"
 
 
-def work_key(media_type, title, creator, year):
+def work_key(media_type, title, creator, year, screen: ScreenDetails | None = None):
     """Match complete bibliographic identities without merging unrelated URLs."""
 
     def fold(value):
@@ -113,4 +113,9 @@ def work_key(media_type, title, creator, year):
 
     if not fold(title):
         raise ValueError("Enter a title for an item without a link.")
+    if screen:
+        if media_type in ("film", "documentary") and not fold(creator):
+            creator = screen.director
+        if year is None:
+            year = screen.year
     return json.dumps([media_type, fold(title), fold(creator), year])

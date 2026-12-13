@@ -645,7 +645,14 @@ under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 Film records link to [Wikidata](https://www.wikidata.org/).
 **Linked source details** keeps trailer and web page information separate.
 Refreshing the link keeps your match. Removing the match keeps previously
-saved title, creator and year. Archives include the match and review status.
+saved title, creator and year. Changing the media type or adding a second
+link clears unsaved automatic values and keeps your edits.
+
+For entries without a link, duplicate checks use the type, title, creator
+and year. A match supplies a missing year and, for films and documentaries,
+a missing director. If an existing entry has the same details or link but
+a different match, saving or merging stops to protect the saved rating.
+Use **Edit details** to change the match. Archives include the match and review status.
 
 ### Link metadata
 

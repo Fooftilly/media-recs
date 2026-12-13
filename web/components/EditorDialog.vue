@@ -22,6 +22,7 @@ const {
   mediaType,
   screen,
   generation,
+  chooseMatch,
   creator,
   year,
   name,
@@ -109,10 +110,9 @@ defineExpose({ show })
             :key="'lookup-' + generation + mediaType"
             :type="mediaType"
             :fallback="selected?.metadata?.title || ''"
-            v-model:screen="screen"
-            v-model:title="title"
-            v-model:year="year"
-            v-model:creator="creator"
+            :screen="screen"
+            :title="title"
+            @choose="chooseMatch"
           />
         </template>
         <template v-if="mode === 'links'">

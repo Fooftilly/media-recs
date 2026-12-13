@@ -157,7 +157,11 @@ Import only the Lucide icons each component needs.
 The UI groups types in `web/media.js`. Store `media_type`, `creator` and
 `release_year` on the item. `kind` selects the transport. For a title-only
 work store a unique normalized key from type, title, creator and year.
-Preserve the original wording for display. A known URL or a matching
+Use `media.work_key` on insert, edit, import and candidate lookup. For missing
+fields use the matched year and, for films and documentaries, the director.
+Keep the original fields for display and editing. If an incoming match
+conflicts with the saved entry, reject the insert or archive merge before
+changing feedback. A known URL or a matching
 manual identity must never let an agent overwrite the owner's feedback.
 `watched` is the stored completion status across formats.
 

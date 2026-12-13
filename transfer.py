@@ -19,6 +19,7 @@ from library import (
     Group,
     add_membership,
     ensure_group,
+    existing_item_id,
     insert_tags,
     normalize,
     upsert_rule,
@@ -291,7 +292,11 @@ def apply_records(library, data, mode):
             args.update(
                 kind=kind,
                 work_key=media.work_key(
-                    record.media_type, record.title, record.creator, record.release_year
+                    record.media_type,
+                    record.title,
+                    record.creator,
+                    record.release_year,
+                    record.screen,
                 )
                 if kind == "work"
                 else None,
@@ -311,6 +316,8 @@ def apply_records(library, data, mode):
             if not cursor.rowcount:
                 if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")
+                if mode == "merge" and record.screen:
+                    existing_item_id(db, kind, args["work_key"] or key, record.screen)
                 if mode == "likes":
                     db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue

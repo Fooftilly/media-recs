@@ -35,15 +35,29 @@ export function useEditor(ui, dialog) {
       .filter(Boolean),
   )
 
-  watch(
-    [() => form.mediaType, () => urls.value.length > 1],
-    () => {
-      form.screen = null
-    },
-    { flush: 'sync' },
-  )
+  // Track automatic values for the entire draft, even when the lookup remounts.
+  const filled = new Map()
+  function chooseMatch(match) {
+    form.screen = match
+    for (const [field, value] of [
+      ['title', match?.title],
+      ['year', match?.year],
+      ['creator', match?.director?.length <= 200 ? match.director : null],
+    ]) {
+      const autoFilled = filled.has(field) && form[field] === filled.get(field)
+      filled.delete(field)
+      if (autoFilled || !String(form[field] || '').trim()) {
+        form[field] = value || ''
+        if (value) filled.set(field, value)
+      }
+    }
+  }
+  watch([() => form.mediaType, () => urls.value.length > 1], () => chooseMatch(null), {
+    flush: 'sync',
+  })
   function show(mode, item = null, text = '') {
     if (form.saving) return
+    filled.clear()
     form.generation++
     form.transcript = text
     form.selected = item
@@ -147,5 +161,5 @@ export function useEditor(ui, dialog) {
     })
     form.saving = false
   }
-  return { ...toRefs(form), tags, urls, submit, show }
+  return { ...toRefs(form), tags, urls, submit, show, chooseMatch }
 }

@@ -2,18 +2,23 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
 import ScreenDetails from './ScreenDetails.vue'
-const props = defineProps({ type: { type: String, required: true }, fallback: String })
-const screen = defineModel('screen')
-const title = defineModel('title')
-const year = defineModel('year')
-const creator = defineModel('creator')
+const props = defineProps({
+  type: { type: String, required: true },
+  fallback: String,
+  screen: Object,
+  title: String,
+})
+const emit = defineEmits(['choose'])
 const ui = useLibrary()
 const provider = computed(() => (props.type === 'tv_show' ? 'TVmaze' : 'Wikidata'))
-const query = ref(title.value || screen.value?.title || props.fallback || '')
+const query = ref(props.title || props.screen?.title || props.fallback || '')
 const edited = ref(false)
-watch(title, (value) => {
-  if (!edited.value) query.value = value || props.fallback || ''
-})
+watch(
+  () => props.title,
+  (value) => {
+    if (!edited.value) query.value = value || props.fallback || ''
+  },
+)
 const results = ref(null)
 const error = ref('')
 const loading = ref(false)
@@ -46,23 +51,9 @@ async function search() {
     if (!signal.aborted) loading.value = false
   }
 }
-// Keep the owner's input when previewing a different match or undoing a choice.
-const filled = new Map()
 function choose(match) {
   reset()
-  screen.value = match
-  for (const [field, value] of [
-    [title, match?.title],
-    [year, match?.year],
-    [creator, match?.director?.length <= 200 ? match.director : null],
-  ]) {
-    const autoFilled = filled.has(field) && field.value === filled.get(field)
-    filled.delete(field)
-    if (autoFilled || !String(field.value || '').trim()) {
-      field.value = value || ''
-      if (value) filled.set(field, value)
-    }
-  }
+  emit('choose', match)
 }
 </script>
 <template>

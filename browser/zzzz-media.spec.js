@@ -270,3 +270,66 @@ test('clearing a film credit uses the matched director for the byline and exclus
   await expect(card.locator('.byline')).toHaveText('Film')
   await expect(card.getByText('Excluded channel')).toHaveCount(0)
 })
+
+test('invalidating a match clears only its automatic fields across lookup remounts', async ({
+  page,
+}) => {
+  const film = {
+    provider: 'Wikidata',
+    source_id: 'Q771',
+    title: 'Winter Film',
+    director: 'Film Director',
+    year: 1995,
+  }
+  const show = {
+    provider: 'TVmaze',
+    source_id: '771',
+    title: 'Winter Series',
+    network: 'Telecast',
+    year: 2022,
+  }
+  await page.route('**/screen/search', (route) =>
+    route.fulfill({
+      json: [route.request().postDataJSON().media_type === 'film' ? film : show],
+    }),
+  )
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  const title = dialog.getByLabel('Title or topic')
+  const creator = dialog.getByLabel('Creator')
+  const year = dialog.getByLabel('Year')
+  const links = dialog.getByPlaceholder('https://…')
+  async function choose(match) {
+    await dialog.getByLabel('Search title').fill('Winter')
+    await dialog.getByText('Search ' + match.provider).click()
+    await dialog.getByText('Use ' + match.title + ' ' + match.year).click()
+  }
+  await choose(film)
+  await expect(creator).toHaveValue(film.director)
+  await dialog.locator('.media-picker summary').click()
+  await dialog.getByRole('button', { name: 'TV show', exact: true }).click()
+  await choose(show)
+  await expect(title).toHaveValue(show.title)
+  await expect(creator).toHaveValue('')
+  await expect(year).toHaveValue('2022')
+  const single = 'https://example.org/winter'
+  const multiple = single + '\nhttps://example.org/winter-2'
+  await links.fill(single)
+  await links.fill(multiple)
+  await links.fill(single)
+  await expect(title).toHaveValue('')
+  await expect(year).toHaveValue('')
+  await choose(show)
+  await title.fill('My winter series')
+  await creator.fill('My credit')
+  await links.fill(multiple)
+  await links.clear()
+  await choose(show)
+  await dialog.getByText('Save work').click()
+  const card = page.locator('article').filter({ hasText: 'My winter series' })
+  await page.getByRole('link', { name: 'TV shows', exact: true }).click()
+  await expect(card.locator('.byline')).toHaveText('TV show · My credit · 2022')
+})

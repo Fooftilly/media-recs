@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import httpx
@@ -239,3 +240,72 @@ class ScreenTests(LibraryCase):
         self.assertEqual(self.db.items()[0]["excluded"], "Excluded channel")
         self.assertEqual(self.owner.get("/page?blocked=true").json()["total"], 0)
         self.assertEqual(self.owner.get("/path?topic=grid").json(), [])
+
+    def test_matched_work_identity_survives_edit_and_archive(self):
+        first = dict(
+            provider="Wikidata", source_id="Q101", title="Grid Film", director="Jo East", year=1995
+        )
+        second = dict(first, source_id="Q102", director="Jo West", year=2022)
+        work = dict(urls=[], media_type="film", title=first["title"], rating="like")
+        for screen, rating in [(first, "like"), (second, "dislike")]:
+            response = self.owner.post("/items", json=dict(work, screen=screen, rating=rating))
+            response.raise_for_status()
+            self.assertTrue(response.json()[0]["inserted"])
+        self.assertEqual([row["rating"] for row in self.db.items()], ["dislike", "like"])
+        candidate = dict(
+            url="https://example.org/grid-film",
+            title="grid film",
+            media_type="film",
+            creator="Jo East",
+            release_year=1995,
+            reason="Power networks",
+        )
+
+        def known():
+            return self.call("check_media_candidates", items=[candidate])["result"][0]["status"]
+
+        self.assertEqual(known(), "known")
+        self.assertFalse(self.call("recommend_media", items=[candidate])["result"][0]["inserted"])
+        self.owner.put(
+            "/items/1/details", json=dict(title="Revised title", corrections={})
+        ).raise_for_status()
+        self.assertEqual(known(), "eligible")
+        candidate["title"] = "Revised title"
+        self.assertEqual(known(), "known")
+        for fmt in ("json", "csv"):
+            text = self.owner.get("/export/" + fmt).text
+            self.owner.post(
+                "/import", json=dict(mode="restore", format=fmt, text=text)
+            ).raise_for_status()
+            self.assertEqual(known(), "known")
+            restored = next(row for row in self.db.items() if row["title"] == candidate["title"])
+            self.assertEqual(
+                (restored["creator"], restored["release_year"], restored["rating"]),
+                ("", None, "like"),
+            )
+        self.owner.put(
+            f"/items/{restored['id']}/details",
+            json=dict(title=candidate["title"], screen=None, corrections={}),
+        ).raise_for_status()
+        self.assertEqual(known(), "eligible")
+
+    def test_provider_conflict_cannot_rerate_a_saved_work_or_link(self):
+        first = dict(provider="TVmaze", source_id="11", title="Grid Series", year=2018)
+        for urls in ([], [VIDEO]):
+            work = dict(
+                urls=urls, media_type="tv_show", title=first["title"], rating="like", screen=first
+            )
+            self.owner.post("/items", json=work).raise_for_status()
+            other = dict(work, rating="dislike", screen=dict(first, source_id="12"))
+            response = self.owner.post("/items", json=other)
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("match", response.json()["detail"])
+            archive = self.owner.get("/export/json").json()
+            archive["items"][0]["screen"]["source_id"] = "12"
+            response = self.owner.post(
+                "/import", json=dict(mode="merge", format="json", text=json.dumps(archive))
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("match", response.json()["detail"])
+            for row in self.db.items():
+                self.assertEqual((row["screen"]["source_id"], row["rating"]), ("11", "like"))

@@ -117,11 +117,16 @@ def edit(library, item_id: int, body: Edit):
         media_type = body.media_type or row["media_type"]
         creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
         year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
-        screen = row["screen"]
-        if "screen" in body.model_fields_set or media_type != row["media_type"]:
-            screen = body.screen.model_dump_json() if body.screen else "null"
+        screen = body.screen
+        if "screen" not in body.model_fields_set and media_type == row["media_type"]:
+            saved = json.loads(row["screen"])
+            screen = media.ScreenDetails.model_validate(saved) if saved else None
         title = body.title.strip()
-        key = media.work_key(media_type, title, creator, year) if row["kind"] == "work" else None
+        key = (
+            media.work_key(media_type, title, creator, year, screen)
+            if row["kind"] == "work"
+            else None
+        )
         try:
             db.execute(
                 "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
@@ -132,7 +137,7 @@ def edit(library, item_id: int, body: Edit):
                     creator,
                     year,
                     key,
-                    screen,
+                    screen.model_dump_json() if screen else "null",
                     item_id,
                 ),
             )

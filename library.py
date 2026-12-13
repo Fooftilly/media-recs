@@ -162,6 +162,22 @@ def group_name(db, group_id):
     return group[0]
 
 
+IDENTITY_COLUMN = {"video": "youtube_id", "page": "url", "work": "work_key"}
+
+
+def existing_item_id(db, kind, key, screen):
+    """A duplicate key must not silently discard a different selected match."""
+    column = IDENTITY_COLUMN[kind]
+    item = db.execute(f"SELECT id,screen FROM items WHERE {column}=?", (key,)).fetchone()
+    if screen:
+        saved = json.loads(item["screen"]) or {}
+        if (saved.get("provider"), saved.get("source_id")) != (screen.provider, screen.source_id):
+            raise ValueError(
+                "This entry is already saved without this match. Review the saved item in Edit details."
+            )
+    return item["id"]
+
+
 def candidate_details(db, policy, key, kind, candidate, group):
     if kind != "video" and not isinstance(candidate, MediaRecommendation):
         raise ValueError("Use direct YouTube video links.")
@@ -519,6 +535,7 @@ class Library:
             for index, (raw, title, reason) in enumerate(entries, 1):
                 candidate = candidates[index - 1] if candidates else None
                 details = candidate or fields or media.MediaFields()
+                screen = details.screen if isinstance(details, media.OwnerMedia) else None
                 if raw is None and source == "owner":
                     kind = "work"
                     key = media.work_key(
@@ -526,6 +543,7 @@ class Library:
                         title,
                         details.creator,
                         details.release_year,
+                        screen,
                     )
                 else:
                     try:
@@ -536,7 +554,7 @@ class Library:
                     rating is not None or (kind != "video" and not candidate)
                 ):
                     raise ValueError("Agents can only add unrated recommendations.")
-                column = {"video": "youtube_id", "page": "url", "work": "work_key"}[kind]
+                column = IDENTITY_COLUMN[kind]
                 topics = []
                 if candidate:
                     topics, block, existing = candidate_details(
@@ -573,16 +591,14 @@ class Library:
                         media.classify(details.media_type, kind),
                         details.creator.strip(),
                         details.release_year,
-                        details.screen.model_dump_json()
-                        if isinstance(details, media.OwnerMedia) and details.screen
-                        else "null",
+                        screen.model_dump_json() if screen else "null",
                         "manual"
                         if kind == "work" or (kind == "page" and source == "agent")
                         else "queued",
                     ),
                 )
                 added = bool(result.rowcount)
-                item_id = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()[0]
+                item_id = result.lastrowid if added else existing_item_id(db, kind, key, screen)
                 if added and candidate:
                     discovery.record(db, item_id, candidate, strategy)
                 if added and topics:
