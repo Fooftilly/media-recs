@@ -48,10 +48,37 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
-The public userscript contains no per-user data. The only cross-origin
-write it uses is POST /companion/videos on the owner listener. The middleware
-checks its browser key before dispatch. The save rechecks the key under
-the same lock as the duplicate-safe owner insert and history event.
+The public userscript contains no per-user data. The rate grant allows
+an atomic save_rate action. The status grant reads saved and rated flags only.
+The tag_suggestions grant reads up to 12 matching labels per nonempty prefix.
+Bind drafts to the panel's library. Finish validated playback events for the
+original video after navigation. Recheck pairing and opt-ins before each
+write. Wait for automatic writes before restart. Store a per-item revision in
+playback and return it on resume and every successful write. Every
+position, including zero, must match the autoincrement item ID and current
+revision inside the write transaction. Resume registers an initial zero
+position if absent. Recycle undo advances the restored playback revision.
+Portable replacement allocates new item IDs. Automatic completion must use
+the original item ID and playback revision. Reset playback, increment its
+revision and mark pending videos watched in one transaction. Never retry
+a stale completion against a fresh target. The watched grant allows
+watch_target to register a baseline and return only that ID and revision.
+Validate both inside the complete transaction. If an end overlaps an
+unresolved progress lookup, request the watched target at the end event.
+Only an explicit progress permission denial can use this fallback. A stale
+revision or an uncertain request outcome cancels completion.
+The manual watched action changes status only. Bind result card labels to
+the current pairing without exposing the key in the document.
+Keep automatic opt-ins and the offline queue ID together under a fresh
+pairing ID. Recheck the pairing and settings revision after confirmation.
+Discard only the queue that was selected when the dialog opened.
+Restart and completion write zero and advance the revision even if no position
+was saved. Confirm restart against a fresh read. Automatic completion uses
+the session revision and must never retry a stale write. Resume at zero
+keeps the current player time and accepts the latest revision.
+Browser requests use POST /companion/videos and /companion/action on the owner listener. The middleware
+checks its browser key before dispatch. Each action rechecks the key and any required scope under
+the same lock as the operation and history event. Browser grants reference credentials and playback references items. Both cascade on deletion.
 Browser credentials use a youtube: prefix on the stored digest so the MCP
 lookup cannot match them. Both types share the credential name constraint
 and the backup restore cleanup. The browser test uses a local YouTube

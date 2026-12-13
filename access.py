@@ -29,7 +29,16 @@ def digest(token):
 COMPANION_PREFIX = "youtube:"
 
 
-def issue(library, name, *, companion=False):
+def install_browser(db):
+    db.execute("""CREATE TABLE browser_grants(
+        credential_id INTEGER REFERENCES credentials ON DELETE CASCADE,
+        scope TEXT NOT NULL,PRIMARY KEY(credential_id,scope))""")
+    db.execute("""CREATE TABLE playback(
+        item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE,
+        seconds INTEGER NOT NULL, revision INTEGER NOT NULL)""")
+
+
+def issue(library, name, *, companion=False, scopes=()):
     name = name.strip()
     if not 1 <= len(name) <= 80 or name.casefold() in {"stdio", "local"}:
         raise ValueError("Choose a unique key name (1–80 characters, excluding stdio and local).")
@@ -38,7 +47,13 @@ def issue(library, name, *, companion=False):
         token = f"yt-recs.{OWNER_PORT}.{token}"
     stored = (COMPANION_PREFIX if companion else "") + digest(token)
     with library.connect() as db:
-        db.execute("INSERT INTO credentials(name,digest) VALUES(?,?)", (name, stored))
+        key = db.execute(
+            "INSERT INTO credentials(name,digest) VALUES(?,?)", (name, stored)
+        ).lastrowid
+        if companion:
+            db.executemany(
+                "INSERT INTO browser_grants VALUES(?,?)", [(key, s) for s in set(scopes)]
+            )
     return {"name": name, "token": token}
 
 
@@ -53,13 +68,23 @@ def companion_name(db, header):
 
 
 def list_keys(db, *, companion=False):
-    return [
+    keys = [
         dict(row)
         for row in db.execute(
             "SELECT id,name,created FROM credentials WHERE (instr(digest,?)=1)=? ORDER BY name",
             (COMPANION_PREFIX, companion),
         )
     ]
+
+    if companion:
+        grants = {}
+        for key, scope in db.execute(
+            "SELECT credential_id,scope FROM browser_grants ORDER BY scope"
+        ):
+            grants.setdefault(key, []).append(scope)
+        for key in keys:
+            key["scopes"] = grants.get(key["id"], [])
+    return keys
 
 
 def revoke(library, key_id, *, companion=False):

@@ -161,3 +161,93 @@ test('a stalled save expires even if the manager ignores timeout and replies lat
   expect(await state()).toEqual({ text: '✓ Saved to yt-recs', disabled: false })
   expect(await page.evaluate(() => window.aborts)).toBe(1)
 })
+
+test('scoped menus, opt-in playback and queued search saves', async ({ page, request }) => {
+  const script = await (await request.get('/assets/yt-recs.user.js')).text()
+  await page.route('**/*', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<ytd-video-renderer><a id="video-title" href="/watch?v=YTtest00007">Offline test</a></ytd-video-renderer><ytd-watch-flexy video-id="YTtest00007"><video></video></ytd-watch-flexy>',
+    }),
+  )
+  await page.goto('https://www.youtube.com/results?search_query=test')
+  await page.evaluate(() => {
+    const store = new Map([['browserKey', 'yt-recs.18793.' + 'x'.repeat(43)]])
+    window.GM_getValue = (k, v) => store.get(k) ?? v
+    window.GM_setValue = (k, v) => store.set(k, v)
+    window.GM_deleteValue = (k) => store.delete(k)
+    window.GM_listValues = () => Array.from(store.keys())
+    window.commands = {}
+    window.GM_registerMenuCommand = (label, fn) => (window.commands[label] = fn)
+    window.confirm = () => true
+    window.alert = (message) => {
+      window.result = message
+    }
+    window.calls = []
+    window.down = true
+    window.GM_xmlhttpRequest = ({ data, onload, onerror }) => {
+      window.calls.push(JSON.parse(data))
+      if (window.down) return onerror()
+      onload({
+        status: 200,
+        responseText: JSON.stringify({
+          inserted: true,
+          saved: true,
+          rating: 'like',
+          comment: 'hello',
+          seconds: 37,
+          revision: 4,
+          item_id: 7,
+        }),
+      })
+    }
+  })
+  const button = await installScript(page, script)
+  const menu = (caption) =>
+    page.evaluate((caption) => window.commands['yt-recs · ' + caption](), caption)
+  const calls = () => page.evaluate(() => window.calls)
+  expect(await calls()).toEqual([])
+  await menu('Queue offline saves locally')
+  await page.locator('.yt-recs-card').click()
+  await expect(page.locator('.yt-recs-card')).toHaveText('Queued offline')
+  await page.evaluate(() => {
+    window.down = false
+  })
+  await menu('Retry queued saves')
+  await expect.poll(async () => (await calls()).length).toBe(2)
+  expect((await calls())[1]).toEqual({ video_id: 'YTtest00007', title: 'Offline test' })
+  await page.evaluate(() => {
+    history.pushState({}, '', '/watch?v=YTtest00007')
+    document.dispatchEvent(new Event('yt-navigate-finish'))
+  })
+  await expect(button).toBeVisible()
+  await menu('Check saved status automatically')
+  await expect.poll(() => page.evaluate(() => window.readButton().text)).toBe('✓ Already saved')
+  await menu('Show rating and comment')
+  expect(await page.evaluate(() => window.result)).toBe('like\nhello')
+  await menu('Track playback position')
+  await menu('Mark completed videos watched')
+  await page.locator('video').evaluate((v) => {
+    Object.defineProperty(v, 'duration', { value: 100 })
+    v.currentTime = 15
+    v.dispatchEvent(new Event('pause'))
+  })
+  await expect.poll(() => page.evaluate(() => window.readButton().text)).toContain('Choose Resume')
+  expect((await calls()).filter((r) => r.action === 'progress')).toEqual([])
+  await menu('Resume playback')
+  expect(await page.locator('video').evaluate((v) => v.currentTime)).toBe(37)
+  await page.locator('video').evaluate((v) => {
+    v.dispatchEvent(new Event('pause'))
+  })
+  await expect
+    .poll(async () => (await calls()).at(-1))
+    .toMatchObject({ action: 'progress', seconds: 37 })
+  await page.locator('video').evaluate((v) => {
+    Object.defineProperty(v, 'ended', { value: true })
+    v.dispatchEvent(new Event('ended'))
+  })
+  await expect
+    .poll(async () => (await calls()).at(-1))
+    .toMatchObject({ action: 'complete', item_id: 7, revision: 4 })
+  expect((await calls()).at(-2)).toMatchObject({ action: 'progress', seconds: 37 })
+})

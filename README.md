@@ -2,8 +2,7 @@
 
 A personal YouTube recommendation library. Rate videos, save articles and
 organize topics in a local web app. Connected AI assistants use a sample
-of your feedback to recommend new videos in chat. Only you can change
-ratings or delete entries.
+of your feedback to recommend new videos in chat. You control ratings, browser grants and deletion.
 
 ## Launch preferences and recovery
 
@@ -273,13 +272,13 @@ close the library tab after setup.
    Confirm the installation in the manager. If your browser shows the
    source, import the linked `.user.js` file in the manager.
 3. Enter a unique browser name, click **Create browser key** and copy the
-   key. This is a dedicated save-only key. Keep your owner and MCP keys private.
+   key. Leave the optional permissions unchecked for a save-only key. Keep your owner and MCP keys private.
 4. Reload your YouTube tab. Click **Save to yt-recs** on a video, paste
    the browser key into the first-use prompt and allow the manager to
    contact `127.0.0.1` if it asks. Later saves take one click.
 
 The button follows watch pages, Shorts and live videos, including supported
-video links on mobile YouTube and YouTube Music. Only a click sends the video
+video links on mobile YouTube and YouTube Music. By default, only a click sends the video
 ID and, when available, a matching title. Playlist IDs and timestamps stay
 in the browser. The new item is **Unrated** and **pending**. Existing links
 keep their rating, comments, review status and source. Metadata uses the
@@ -288,13 +287,59 @@ library to see the item immediately.
 
 If a save stalls, the button offers **Retry** after eight seconds. Check
 that the app is running and click again. Retrying a saved video keeps its
-existing entry. There is no background upload queue. The userscript manager
+existing entry. Offline saves are disabled by default. The userscript manager
 remembers the browser key across restarts.
 
 Use **Revoke browser key** in Library tools to disconnect
 a browser. To switch libraries or owner ports, create a new key and choose
 **Connect yt-recs** in the userscript manager menu on YouTube. **Forget
 yt-recs key** removes the local copy. SQLite restore clears browser keys.
+
+### Optional companion features
+
+Use **Library tools → YouTube companion → Optional browser permissions** to
+create a dedicated key. Each checkbox grants a limited capability. Revoke the old key after changing keys. The save-only option
+also works on supported search and channel result cards.
+
+Drag either side of the floating control to move it. The manager remembers
+the position. Use **Reset button position** to restore the default.
+
+- Choose **Quick ratings** before creating a key to grant rating and status
+  access. In YouTube, open **Rate** and choose **Like**, **Neutral** or
+  **Dislike**. This saves and rates the current video in one transaction.
+  The control disappears after confirmation. Failed ratings stay visible.
+- Select **Hide rated videos** in the panel to check each opened video ID
+  with the local app. The button stays hidden for previously rated videos.
+  Use **Show video controls** in the manager menu to change a rating.
+- For a saved video, grant **Add tags** and **Search existing tag names**
+  to see matching tags as you type. Tag search is a separate permission.
+  You can also use the panel to mark a video watched, assign it to an existing
+  group, view its rating and comment or resume playback with the relevant grants.
+
+In the userscript manager menu on YouTube, choose Check saved status, Show
+rating and comment, Rate video, Add tags, Add to group or Resume playback.
+Enter an existing group name. Resume uses the saved position. It requires the
+playback permission. Automatic features require separate opt-in.
+
+- Automatic status checks send the opened video ID to the local app.
+- Tracking sends positions every 15 seconds and on pause for recognized
+  players. When a saved position exists, choose Resume playback or Restart
+  playback in the manager menu before tracking continues. If another tab
+  clears the position, Resume keeps your current time. Restart seeks to zero.
+- Mark completed videos watched clears the saved position when playback
+  ends, even without position tracking. It changes only pending videos to
+  watched. The manual Watched button leaves the position intact. A delayed
+  completion cannot change a deleted and restored or re-added video. Update the
+  userscript along with the app to get this protection. Neither playback
+  feature adds new videos to the library.
+- Offline saves keep up to 100 clicked IDs and titles in userscript storage.
+  They retry while YouTube is open. You can manually retry from the menu.
+  Disabling the queue or confirming a key change discards unsent entries.
+  Ratings, tags, comments and playback actions are never queued.
+
+After changing libraries, issue a new key and select Connect yt-recs.
+Private progress and browser grants are outside portable archives. A SQLite
+restore clears credentials and grants.
 
 ## Connect an assistant
 

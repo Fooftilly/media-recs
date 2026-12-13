@@ -127,7 +127,7 @@ def capture(db, action, ids):
                 args,
             ),
         }
-        for table in ("item_tags", "memberships", "watch_later", "evidence"):
+        for table in ("item_tags", "memberships", "watch_later", "evidence", "playback"):
             data[table] = rows(db, f"SELECT * FROM {table} WHERE item_id" + keys, args)
         return data
     if action in ("tag", "group"):
@@ -231,6 +231,7 @@ def undo(db, key):
             "item_tags",
             "watch_later",
             "evidence",
+            "playback",
         ):
             columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
             records = data.get(table, [])
@@ -243,8 +244,9 @@ def undo(db, key):
                     ).fetchone()
                     if current and dict(current) == record:
                         continue
-                if table == "items":
+                if table in ("items", "playback"):
                     record["revision"] += 1
+                if table == "items":
                     record["edit_version"] += 1
                 if (
                     table == "watch_later"
