@@ -1,19 +1,28 @@
 <script setup>
-import { ref } from 'vue'
+import BrowserPermissions from './BrowserPermissions.vue'
+import { ref, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
 import { Download, Copy } from '@lucide/vue'
 
 const ui = useLibrary()
 const scopes = ref([])
-const permissions = {
-  status: 'Check saved and rated status',
-  tag_suggestions: 'Search existing tag names',
-  details: 'Read rating and comment',
-  rate: 'Save and rate videos',
-  tag: 'Add tags',
-  group: 'Add to existing groups',
-  progress: 'Read and write playback position',
-  watched: 'Mark pending videos watched and clear playback on completion',
+const editing = ref(null)
+watch(
+  () => ui.info.companions,
+  (keys) => {
+    if (editing.value && !keys.some((key) => key.id === editing.value.id)) editing.value = null
+  },
+)
+function editKey(key) {
+  editing.value = { id: key.id, previous: [...key.scopes], scopes: [...key.scopes] }
+}
+function updateKey() {
+  const { id, previous, scopes } = editing.value
+  ui.run(async () => {
+    await ui.api('/companion/keys/' + id + '/permissions', 'PUT', { previous, scopes })
+    editing.value = null
+    ui.notice = 'Permissions updated. Retry the action on YouTube with the same key.'
+  })
 }
 const name = ref('')
 const issued = ref(null)
@@ -68,23 +77,16 @@ function revoke(key) {
         <strong>Rate</strong> to open the panel. Paste the key on the first action.
       </li>
     </ol>
-    <details>
+    <details open>
       <summary>Optional browser permissions · {{ scopes.length }} selected</summary>
       <p>
         For one-click ratings, choose Save and rate videos. Enable status access and turn on Hide
         rated videos in the YouTube panel to skip videos you have already rated. Search existing tag
         names lets the companion read matching library tags.
       </p>
-      <div class="actions">
-        <button type="button" @click="scopes = ['rate', 'status']">Quick ratings</button
-        ><button type="button" @click="scopes = []">Save only</button>
-      </div>
-      <div class="grid">
-        <label v-for="(label, scope) in permissions" :key="scope"
-          ><input type="checkbox" v-model="scopes" :value="scope" />{{ label }}</label
-        >
-      </div>
+      <BrowserPermissions v-model="scopes" />
     </details>
+    <p v-if="!scopes.length">Save only. Select permissions above for ratings and other actions.</p>
     <form class="actions" @submit.prevent="issue">
       <input
         aria-label="Browser name"
@@ -111,10 +113,20 @@ function revoke(key) {
       </div>
       <p role="status" v-if="copied">{{ copied }}</p>
     </div>
-    <div class="actions" v-for="key in ui.info.companions" :key="key.id">
-      {{ key.name }} · {{ key.created }} UTC · {{ key.scopes?.join(', ') || 'Save only' }}
-      <button class="danger" @click="revoke(key)">Revoke browser key</button>
-    </div>
+    <section v-for="key in ui.info.companions" :key="key.id" :aria-label="key.name">
+      <div class="actions">
+        {{ key.name }} · {{ key.created }} UTC · {{ key.scopes?.join(', ') || 'Save only' }}
+        <button @click="editKey(key)" :disabled="!!editing">Edit permissions</button>
+        <button class="danger" @click="revoke(key)">Revoke browser key</button>
+      </div>
+      <form v-if="editing?.id === key.id" @submit.prevent="updateKey">
+        <BrowserPermissions v-model="editing.scopes" />
+        <div class="actions">
+          <button class="primary">Save permissions</button>
+          <button type="button" @click="editing = null">Cancel</button>
+        </div>
+      </form>
+    </section>
   </section>
 </template>
 <style scoped>

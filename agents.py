@@ -10,7 +10,7 @@ import insights
 import reports
 import semantics
 from access import audited, identity
-from catalog import Filters, GroupScope, compact, criteria, rules
+from catalog import BLOCKED_VIDEO, Filters, GroupScope, compact, criteria, rules
 from library import (
     Group,
     Library,
@@ -80,6 +80,7 @@ Never claim a duplicate or a failed save as a new saved recommendation.
 def topic_connections(db, filters, target, words=None, group_id=None, tag=None):
     """Find interests across the full feedback scope, including rarely sampled types."""
     tests, args = criteria(filters, words)
+    tests.append("NOT " + BLOCKED_VIDEO)
     groups, values = group_scope(group_id)
     tests.extend(groups)
     args.extend(values)
@@ -139,6 +140,7 @@ def build_mcp(library: Library):
             scope = "matched" if scoped or source_media else "global"
             rows = library.items(
                 full=False,
+                hide_blocked=True,
                 sample=limit,
                 filters=evidence,
                 query_text=words,
@@ -147,11 +149,11 @@ def build_mcp(library: Library):
             )
             if scoped and not rows:
                 scope = "source_fallback" if source_media else "global_fallback"
-                rows = library.items(full=False, sample=limit, filters=evidence)
+                rows = library.items(full=False, hide_blocked=True, sample=limit, filters=evidence)
             recent = [
                 r[0]
                 for r in db.execute(
-                    "SELECT id FROM items WHERE source='agent' ORDER BY created DESC,id DESC LIMIT 10"
+                    f"SELECT id FROM items WHERE source='agent' AND NOT {BLOCKED_VIDEO} ORDER BY created DESC,id DESC LIMIT 10"
                 )
             ]
             picks = {r["id"]: r for r in library.items(full=False, ids=recent)} if recent else {}
@@ -250,7 +252,12 @@ def build_mcp(library: Library):
         return [
             compact(r)
             for r in library.items(
-                full=False, sample=limit, group_id=group_id, tag=tag, filters=filters
+                full=False,
+                hide_blocked=True,
+                sample=limit,
+                group_id=group_id,
+                tag=tag,
+                filters=filters,
             )
         ]
 
@@ -293,7 +300,12 @@ def build_mcp(library: Library):
         return [
             compact(r)
             for r in library.items(
-                full=False, query_text=query, filters=filters, limit=limit, offset=offset
+                full=False,
+                hide_blocked=True,
+                query_text=query,
+                filters=filters,
+                limit=limit,
+                offset=offset,
             )
         ]
 

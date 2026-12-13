@@ -143,6 +143,11 @@ function deleteGroup() {
         </div>
       </div>
       <div class="media-filter"><MediaSelect v-model="ui.filters.media_type" filter /></div>
+      <div v-if="ui.filters.blocked" class="actions">
+        <strong>Blocked videos</strong>
+        <button @click="delete ui.filters.blocked">Back to library</button>
+        <button @click="panel = 'Preferences'">Manage blocks</button>
+      </div>
       <div v-if="ui.filters.later || ui.filters.creator || ui.filters.health" class="actions">
         <strong>{{
           ui.filters.later

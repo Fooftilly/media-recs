@@ -428,3 +428,36 @@ class CompanionTests(LibraryCase):
         version = self.db.items()[0]["edit_version"]
         rate("rate", "neutral")
         self.assertEqual(comment(version).status_code, 409)
+
+    def test_browser_permission_editor_checks_previous_grants_and_key_type(self):
+        def action(**payload):
+            return self.owner.post("/companion/action", headers=self.headers, json=payload)
+
+        path = KEYS + "/1/permissions"
+        update = dict(previous=[], scopes=["rate", "block_channel"])
+        self.assertEqual(action(action="permissions").json(), {"name": "Firefox", "scopes": []})
+        self.assertEqual(self.owner.put(path, headers=self.headers, json=update).status_code, 401)
+        self.owner.post("/agents", json={"name": "Reader"}).raise_for_status()
+        self.assertEqual(self.owner.put(KEYS + "/2/permissions", json=update).status_code, 404)
+        block = dict(action="block_channel", channel_id="UC" + "a" * 22)
+        self.assertEqual(action(**block).status_code, 403)
+        version = self.owner.get("/queue").json()["overview_version"]
+        self.owner.put(path, json=update).raise_for_status()
+        self.assertGreater(self.owner.get("/queue").json()["overview_version"], version)
+        self.assertEqual(self.owner.put(path, json=update).status_code, 409)
+        self.assertEqual(action(action="permissions").json()["scopes"], ["block_channel", "rate"])
+        self.assertEqual(action(action="block_channel", channel_id="By name").status_code, 422)
+        action(**block).raise_for_status()
+        action(**block).raise_for_status()
+        self.assertEqual(self.db.items(), [])
+        [rule] = self.owner.get("/library").json()["rules"]
+        self.assertEqual(
+            (rule["kind"], rule["value"], rule["preference"]),
+            ("channel", block["channel_id"], "exclude"),
+        )
+        rate = dict(action="save_rate", video_id=BODY["video_id"], rating="like")
+        action(**rate).raise_for_status()
+        self.owner.put(path, json=dict(previous=update["scopes"], scopes=[])).raise_for_status()
+        self.assertEqual(action(**rate).status_code, 403)
+        self.assertEqual(action(**block).status_code, 403)
+        self.owner.post(SAVE, headers=self.headers, json=BODY).raise_for_status()

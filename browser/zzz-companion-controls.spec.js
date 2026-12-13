@@ -973,3 +973,93 @@ for (const late of [false, true]) {
     },
   )
 }
+
+test('check the paired key and grant actions without changing the key', async ({
+  page,
+  request,
+  context,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const issued = await request.post('/companion/keys', { headers, data: { name: 'Study browser' } })
+  const { token } = await issued.json()
+  const channel = 'UC' + 'c'.repeat(22)
+  await fixture(
+    page,
+    request,
+    'watch?v=' + first,
+    { browserKey: token, status: true },
+    async ({ headers, body, url }) => {
+      const result = await request.post(url, {
+        headers: { ...headers, Origin: 'https://www.youtube.com' },
+        data: body,
+      })
+      return result.ok() ? await result.json() : { status: result.status() }
+    },
+  )
+  await page.evaluate(
+    ({ first, channel }) => {
+      for (const [prop, content] of [
+        ['videoId', first],
+        ['channelId', channel],
+      ]) {
+        const meta = document.createElement('meta')
+        meta.setAttribute('itemprop', prop)
+        meta.content = content
+        document.head.append(meta)
+      }
+    },
+    { first, channel },
+  )
+  await click(page, 'Save to media-recs')
+  await expect.poll(() => sent(page)).toEqual(['status', 'save'])
+  await click(page, 'Rate ▴')
+  const message = () =>
+    page.evaluate(() => window.panelRoot.querySelector('[role=status]').textContent)
+  await click(page, 'Check key')
+  await expect.poll(message).toContain('Study browser · Save only')
+  await click(page, 'Like')
+  await expect.poll(message).toContain('Save and rate videos')
+  await click(page, 'Block channel')
+  await expect.poll(message).toContain('Block YouTube channels by ID')
+  const app = await context.newPage()
+  await app.goto('/')
+  await app.locator('input[type=password]').fill('test-owner')
+  await app.getByText('Open library').click()
+  await app.getByText('Library tools', { exact: true }).click()
+  const key = app.getByRole('region', { name: 'Study browser' })
+  await key.getByText('Edit permissions').click()
+  await key.getByLabel('Block YouTube channels by ID').check()
+  await key.getByText('Quick ratings').click()
+  await key.getByText('Save permissions').click()
+  await expect(key).toContainText('block_channel')
+  await page.bringToFront()
+  await click(page, 'Block channel')
+  await expect.poll(message).toContain('Channel blocked')
+  expect(await page.evaluate(() => window.sent.at(-1).channel_id)).toBe(channel)
+  await click(page, 'Like')
+  await expect(page.locator('#yt-recs-companion')).toBeHidden()
+  const library = await (await request.get('/library?query=' + first, { headers })).json()
+  expect(library.items[0].rating).toBe('like')
+  const rule = library.rules.find((r) => r.value === channel && r.kind === 'channel')
+  expect((await request.delete('/rules/' + rule.id, { headers })).ok()).toBeTruthy()
+})
+
+test('channel blocking cancels if the video changes during confirmation', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'watch?v=' + first)
+  await page.evaluate((second) => {
+    window.prompt = () => 'UC' + 'd'.repeat(22)
+    window.confirm = () => {
+      history.pushState({}, '', '/watch?v=' + second)
+      return true
+    }
+  }, second)
+  await click(page, 'Rate ▴')
+  await click(page, 'Block channel')
+  await expect
+    .poll(() => page.evaluate(() => window.panelRoot.querySelector('[role=status]').textContent))
+    .toContain('changed')
+  expect(await sent(page)).toEqual([])
+})

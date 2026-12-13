@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from fastapi import HTTPException, Query
 
 from browse import HEALTH, Browse, conditions
-from catalog import CHANNEL_IDENTITY, channel_field, compact
+from catalog import BLOCKED_VIDEO, CHANNEL_IDENTITY, channel_field, compact
 from organizer import rows
 
 NAME = channel_field("channel")
@@ -105,7 +105,7 @@ def profile(db, creator):
         ),
         "history": rows(
             db,
-            f"""SELECT id,{LABEL} title,media_type,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? ORDER BY id DESC LIMIT 30""",
+            f"""SELECT id,{LABEL} title,media_type,rating,status,source,agent,session_id,created FROM items WHERE {KEY}=? AND NOT {BLOCKED_VIDEO} ORDER BY id DESC LIMIT 30""",
             (creator,),
         ),
     }

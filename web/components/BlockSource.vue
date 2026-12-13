@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { channelIdPattern } from '../media'
 import { useLibrary } from '../useLibrary'
 
-const props = defineProps({ kind: { type: String, required: true }, value: String })
+const props = defineProps({ kind: { type: String, required: true }, value: String, item: Object })
 const ui = useLibrary()
 const missingId = computed(() => props.kind === 'channel' && !channelIdPattern.test(props.value))
 const channelBlocked = computed(
@@ -20,7 +20,10 @@ function block() {
     confirm(
       'Block future recommendations from ' +
         target +
-        '? Saved items will stay in your library. Remove the rule in Preferences to unblock.',
+        (kind === 'channel'
+          ? '? Saved videos move to the Blocked videos view.'
+          : '? Saved items stay in your library.') +
+        ' Remove the rule in Preferences to unblock.',
     )
   ) {
     ui.change('/rules', 'POST', { kind, value, preference: 'exclude' })
@@ -29,7 +32,9 @@ function block() {
 </script>
 <template>
   <small v-if="missingId"
-    >Channel ID unavailable. Refresh metadata to enable channel blocking.</small
+    >Channel ID unavailable.
+    <button v-if="item" @click="ui.show('edit', item)">Add channel ID</button
+    ><span v-else>Refresh metadata to enable channel blocking.</span></small
   >
   <small v-else-if="channelBlocked">Blocked in Preferences</small>
   <button v-else-if="value" type="button" :disabled="ui.writing" @click="block">

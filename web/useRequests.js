@@ -104,7 +104,11 @@ export function useRequests(ui, api, getQuery, broadcast) {
       }
       if (version !== generation) return
       let data
-      let overview = overviewDirty || ui.group !== ui.info.scope || mode === 'user'
+      let overview =
+        overviewDirty ||
+        ui.group !== ui.info.scope ||
+        !!ui.filters?.blocked !== !!ui.info.blocked_scope ||
+        mode === 'user'
       let page = overview || mode !== 'poll' || needsPage()
       if (!page) {
         data = await read('/queue')
@@ -131,7 +135,12 @@ export function useRequests(ui, api, getQuery, broadcast) {
         if (stale() || (direction && !edge.nearby())) return
         // A page can see a catalog change that occurred even after a queue check.
         // Do not combine newer rows with an older overview.
-        if (!overview && data.overview_version !== ui.info.overview_version) {
+        if (
+          !overview &&
+          (data.overview_version !== ui.info.overview_version ||
+            (data.metadata_version !== ui.info.metadata_version &&
+              ui.info.rules?.some((r) => r.kind === 'channel' && r.preference === 'exclude')))
+        ) {
           overviewDirty = true
           overview = true
           data = await read('/library' + query)

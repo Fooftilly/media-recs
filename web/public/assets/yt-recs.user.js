@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.2.10
+// @version      2.3.0
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -234,7 +234,36 @@
     const actual = node.closest('#movie_player')?.getVideoData?.()?.video_id
     if (!actual || actual === id) return node
   }
-  function notice(status) {
+  function channelFor(id) {
+    const data = player(id)?.closest('#movie_player')?.getVideoData?.()
+    if (data?.video_id === id && /^UC[A-Za-z0-9_-]{22}$/.test(data.channel_id))
+      return data.channel_id
+    if (document.querySelector('meta[itemprop="videoId"]')?.content !== id) return
+    const channel = document.querySelector('meta[itemprop="channelId"]')?.content
+    if (/^UC[A-Za-z0-9_-]{22}$/.test(channel)) return channel
+  }
+
+  const grants = {
+    status: 'Check saved and rated status',
+    rate: 'Save and rate videos',
+    tag_suggestions: 'Search existing tag names',
+    watched: 'Mark videos watched',
+    details: 'Read rating and comment',
+    tag: 'Add tags',
+    group: 'Add to existing groups',
+    resume: 'Read and write playback position',
+    restart: 'Read and write playback position',
+    progress: 'Read and write playback position',
+    block_channel: 'Block YouTube channels by ID',
+  }
+  function notice(status, name) {
+    if (status === 403 && grants[name])
+      return (
+        'Permission missing · Enable “' +
+        grants[name] +
+        '” in Library tools → YouTube companion → Edit permissions.'
+      )
+
     return (
       {
         401: 'Reconnect media-recs',
@@ -350,7 +379,7 @@
         session.resolved = false
         session.pendingResume = true
       }
-      alert(notice(status))
+      alert(notice(status, name === 'save_rate' ? 'rate' : name))
     } finally {
       if (manual) session.manual = false
     }
@@ -384,9 +413,10 @@
     const valid = (name) => session.pairing === pairingId() && key === keyNow() && enabled(name)
     const canSend = (name) =>
       valid(name) && (ended || (current?.playback === session && id === currentVideoId()))
-    function warn(status) {
-      if (current?.playback === session && (status === 403 || status === 409))
-        current.button.textContent = notice(status)
+    function warn(status, name) {
+      if (current?.playback !== session) return
+      if (status === 403) current.permission(name)
+      if (status === 409) current.button.textContent = notice(status, name)
     }
     async function resolvePosition() {
       if (session.pendingResume) return false
@@ -426,7 +456,7 @@
           session.resolved = false
           session.pendingResume = true
         }
-        warn(status)
+        warn(status, name)
         // Only an explicit permission denial can fall back to progress alone.
         if (status === 403 && name === 'watched' && progress && session.resolved)
           return write('progress', target)
@@ -455,7 +485,7 @@
           if (!(await resolvePosition())) return false
         } catch (status) {
           if (!valid('progress')) return false
-          warn(status)
+          warn(status, 'progress')
           if (status !== 403) return false
           if (!watched) return progressDenied
         }
@@ -466,7 +496,7 @@
           // This grant never reads seconds. Completion resets and marks atomically.
           return write('watched', target || (await action(key, id, 'watch_target')))
         } catch (status) {
-          if (valid('watched')) warn(status)
+          if (valid('watched')) warn(status, 'watched')
           return false
         }
       }
@@ -713,7 +743,7 @@
       if (!e.isTrusted || !tags().length) return
       clear()
       const draft = input.value
-      run(async (key) => {
+      run('tag', async (key) => {
         await action(key, state.id, 'tag', { tags: tags() })
         if (input.value === draft) input.value = ''
         return 'Tags added'
@@ -742,13 +772,17 @@
     panel.setAttribute('aria-label', 'Video actions')
     const title = element('strong', titleFor(id) || id)
     const message = element('small')
+    const permission = element('small')
     message.setAttribute('role', 'status')
+    state.permission = (name) => {
+      permission.textContent = notice(403, name)
+    }
     const ratings = element('div'),
       tools = element('div'),
       tags = element('div')
     ratings.className = 'ratings'
     tools.className = 'options'
-    panel.append(title, ratings, tools, tags, message)
+    panel.append(title, ratings, tools, message, permission, tags)
     function show(open) {
       panel.hidden = !open
       toggle.setAttribute('aria-expanded', String(open))
@@ -770,17 +804,18 @@
       panel.setAttribute('aria-busy', String(on))
       for (const action of root.querySelectorAll('button')) action.disabled = on
     }
-    const run = async (fn) => {
+    const run = async (name, fn) => {
       syncPairing()
       if (button.disabled || current !== state || currentVideoId() !== id) return
       const key = portOf(state.key) ? state.key : connect()
       if (!key || key !== keyNow() || current !== state || currentVideoId() !== id) return
       state.busy(true)
-      message.textContent = 'Saving…'
+      permission.textContent = ''
+      message.textContent = name === 'permissions' ? 'Checking…' : 'Saving…'
       try {
         message.textContent = await fn(key)
       } catch (status) {
-        message.textContent = notice(status)
+        message.textContent = notice(status, name)
       } finally {
         state.busy(false)
       }
@@ -797,7 +832,7 @@
     }
     for (const label of ['Like', 'Neutral', 'Dislike']) {
       add(ratings, label, () =>
-        run(async (key) => {
+        run('rate', async (key) => {
           const result = await action(key, id, 'save_rate', {
             rating: label.toLowerCase(),
             title: titleFor(id),
@@ -810,7 +845,7 @@
       )
     }
     add(tools, 'Watched', () =>
-      run(async (key) => {
+      run('watched', async (key) => {
         await action(key, id, 'watched')
         return 'Marked watched'
       }),
@@ -822,6 +857,53 @@
     ]) {
       add(tools, caption, () => menu(actionName))
     }
+    add(tools, 'Check key', () =>
+      run('permissions', async (key) => {
+        const result = await send(key, 'action', { action: 'permissions' })
+        if (!Array.isArray(result?.scopes) || !result.name) throw 502
+        const allowed = result.scopes.map((scope) => grants[scope] || scope)
+        return (
+          result.name +
+          ' · ' +
+          (allowed.length ? ['Save', ...allowed].join(' · ') : 'Save only') +
+          '. Edit permissions in Library tools → YouTube companion.'
+        )
+      }),
+    )
+    add(tools, 'Block channel', () =>
+      run('block_channel', async (key) => {
+        const before = consentState()
+        const detected = channelFor(id)
+        const channel =
+          detected ||
+          prompt(
+            'Channel ID unavailable. Paste the 24-character YouTube channel ID (UC…), or cancel and reload the video.',
+          )?.trim()
+        if (!channel) return 'Cancelled'
+        if (!/^UC[A-Za-z0-9_-]{22}$/.test(channel)) return 'Enter a valid YouTube channel ID.'
+        if (
+          !confirm(
+            'Block future recommendations from ' +
+              channel +
+              '? Saved videos stay in the library. Remove the rule in Preferences to unblock.',
+          )
+        )
+          return 'Cancelled'
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        if (
+          state !== current ||
+          id !== currentVideoId() ||
+          before.id !== state.playback.pairing ||
+          key !== before.key ||
+          !stillCurrent(before) ||
+          (detected && channelFor(id) !== detected)
+        )
+          return 'Video or library changed. Try again.'
+        const result = await send(key, 'action', { action: 'block_channel', channel_id: channel })
+        if (result?.ok !== true) throw 502
+        return 'Channel blocked in Preferences'
+      }),
+    )
     tagEditor(state, tags, run)
     const visibility = add(panel, 'Hide rated videos', () => {
       if (!portOf(keyNow()) && !connect()) return
@@ -920,7 +1002,7 @@
         .catch((status) => {
           if (!valid()) return
           host.hidden = rated.has(id)
-          if (status === 403) button.textContent = notice(status)
+          if (status === 403) state.permission('status')
           state.layout()
         })
     }

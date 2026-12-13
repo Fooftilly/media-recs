@@ -410,6 +410,7 @@ class Library:
             lambda text: catalog.transcript_or_none(text) is not None,
             deterministic=True,
         )
+        db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(
             "channel_key",
@@ -606,6 +607,7 @@ class Library:
         full=True,
         ids=None,
         include_defaults=False,
+        hide_blocked=False,
     ):
         filters = filters or catalog.Filters()
         group_id = group_id if group_id is not None else filters.group_id
@@ -617,6 +619,8 @@ class Library:
         if item_id is not None:
             conditions.append("id=?")
             args.append(item_id)
+        if hide_blocked:
+            conditions.append("NOT " + catalog.BLOCKED_VIDEO)
         scope, values = group_scope(group_id)
         conditions.extend(scope)
         args.extend(values)
