@@ -648,6 +648,7 @@ class Library:
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
+        projection += f", {catalog.WORK_CREDIT} AS work_credit"
         if include_defaults:
             projection += f", {catalog.AUTOMATIC_METADATA} AS automatic_metadata"
         query = f"SELECT {projection} FROM items" + where + " ORDER BY id DESC"
@@ -727,7 +728,7 @@ class Library:
                     row["title"],
                     row["reason"],
                     meta,
-                    [row["channel_hint"], row["channel_id_hint"], row["creator"]],
+                    [row["channel_hint"], row["channel_id_hint"], row["work_credit"]],
                     row["tags"],
                     [groups[i] for i in row["groups"]],
                     site=site,

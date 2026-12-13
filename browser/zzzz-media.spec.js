@@ -228,3 +228,45 @@ test('resetting web publisher corrections restores the creator and clears an exc
     description: 'Keep this edit',
   })
 })
+
+test('clearing a film credit uses the matched director for the byline and exclusion', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const title = 'Summer Lights'
+  const director = 'Rae North'
+  const added = await request.post('/items', {
+    headers,
+    data: {
+      urls: [],
+      title,
+      media_type: 'film',
+      creator: 'Owner credit',
+      rating: null,
+      screen: { provider: 'Wikidata', source_id: 'Q103', title, director, year: 2016 },
+    },
+  })
+  expect(added.ok()).toBeTruthy()
+  const rule = await request.post('/rules', { headers, data: { kind: 'channel', value: director } })
+  expect(rule.ok()).toBeTruthy()
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const card = page.locator('article').filter({ hasText: title })
+  await expect(card.locator('.byline')).toHaveText('Film · Owner credit · 2016')
+  await expect(card.getByText('Excluded channel')).toHaveCount(0)
+  const edit = card.getByRole('button', { name: 'Edit details' })
+  await edit.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Creator').clear()
+  await dialog.getByText('Save details').click()
+  await expect(card.locator('.byline')).toHaveText('Film · Rae North · 2016')
+  await expect(card.getByText('Excluded channel')).toBeVisible()
+  await edit.click()
+  await expect(dialog.getByLabel('Creator')).toHaveValue('')
+  await dialog.getByText('Remove match').click()
+  await dialog.getByText('Save details').click()
+  await expect(card.locator('.byline')).toHaveText('Film')
+  await expect(card.getByText('Excluded channel')).toHaveCount(0)
+})

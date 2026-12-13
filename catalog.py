@@ -261,15 +261,20 @@ def publisher_field(field: Literal["channel", "channel_id"]):
         nullif(json_extract(metadata,'$.{field}'),''),{field}_hint),'')"""
 
 
+# A work credit can fall back to a matched director. It never supplies a YouTube uploader.
+OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
+WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
+    THEN nullif(json_extract(screen,'$.director'),'') END)"""
+
+
 def channel_field(field: Literal["channel", "channel_id"]):
     source = publisher_field(field)
     if field == "channel_id":
         # A publisher hint on a page is not a stable ID for its author.
         return f"CASE WHEN kind='video' THEN {source} END"
-    credit = "CASE WHEN channel_key(creator) != '' THEN creator END"
     author = "nullif(coalesce(json_extract(corrections,'$.author'),json_extract(metadata,'$.author')),'')"
-    return f"""CASE WHEN kind='video' THEN coalesce({source},{credit})
-               ELSE coalesce({credit},{author},{source}) END"""
+    return f"""CASE WHEN kind='video' THEN coalesce({source},{OWNER_CREDIT})
+               ELSE coalesce({WORK_CREDIT},{author},{source}) END"""
 
 
 CHANNEL_IDENTITY = f"coalesce('id:'||{channel_field('channel_id')},'name:'||channel_key({channel_field('channel')}))"

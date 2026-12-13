@@ -229,8 +229,9 @@ web search and MCP search include the selected labels.
   checks agent picks during preview and again on save. A channel ID exclusion
   requires a valid ID on every YouTube pick. Name exclusions require
   channel name and ID for YouTube or a creator name for other media. Topic checks use case-insensitive phrase
-  boundaries and include creator credits. Saved items use the current credit
-  or, for pages without one, the effective author. Incomplete or inaccurate
+  boundaries and include creator credits. Saved films and documentaries use
+  the matched director when Creator is blank. YouTube channel IDs still
+  identify the uploader. Pages without a work credit use the effective author. Incomplete or inaccurate
   agent data can miss a match.
   The UI flags later matches using fetched metadata. Rules cannot control
   what a model says outside MCP.

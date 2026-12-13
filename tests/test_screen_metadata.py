@@ -150,3 +150,92 @@ class ScreenTests(LibraryCase):
             )
             self.assertEqual(response.status_code, 422)
         self.assertFalse(self.db.items())
+
+    def test_director_credit_controls_reports_and_exclusions_before_path_ranking(self):
+        match = dict(provider="Wikidata", source_id="Q10", title="Grid", director="Jo North")
+
+        def add(index, **fields):
+            body = dict(
+                urls=[],
+                title=f"Grid basics {index}",
+                media_type="film",
+                rating="like",
+                screen=match,
+            )
+            self.owner.post("/items", json=body | fields).raise_for_status()
+
+        add(0, creator="Owner credit")
+        for i in range(1, 6):
+            add(i)
+        add(6, urls=["https://example.org/grid"], media_type="documentary")
+        self.owner.put(
+            "/items/7/details",
+            json=dict(
+                title="Grid basics 6",
+                corrections={"author": "Web writer", "channel": "Web publisher"},
+            ),
+        ).raise_for_status()
+        self.owner.post("/rules", json=dict(kind="channel", value="Jo North")).raise_for_status()
+        with self.subTest("cards"):
+            items = self.owner.get("/page").json()["items"]
+            self.assertEqual([row["excluded"] for row in items], ["Excluded channel"] * 6 + [None])
+            self.assertEqual(items[0]["creator"], "")
+        with self.subTest("profiles"):
+            profile = self.call("get_channel_profile", creator="Jo North")
+            self.assertEqual(profile.get("media_types"), {"film": 5, "documentary": 1})
+            self.assertEqual(self.owner.get("/page?creator=name:jo%20north").json()["total"], 6)
+            self.assertEqual(
+                len(self.call("list_items", filters={"channel": "Jo North"})["items"]), 6
+            )
+            self.assertEqual(
+                self.call("get_taste_analysis")["patterns"]["creators"][0]["creator"],
+                "name:jo north",
+            )
+        with self.subTest("path"):
+            self.assertEqual([row["id"] for row in self.owner.get("/path?topic=grid").json()], [1])
+        self.owner.put(
+            "/items/7/details",
+            json=dict(title="Grid basics 6", creator="Owner credit", corrections={}),
+        ).raise_for_status()
+        self.assertEqual(self.owner.get("/page?channel=Owner").json()["total"], 2)
+        self.assertIsNone(self.db.items(item_id=7)[0]["excluded"])
+
+    def test_film_director_is_not_the_youtube_channel(self):
+        channel_id = "UC" + "A" * 22
+        match = dict(provider="Wikidata", source_id="Q10", title="Grid", director="Jo North")
+        pick = dict(
+            url=VIDEO,
+            title="Grid",
+            media_type="film",
+            reason="Power networks",
+            channel="Trailer studio",
+            channel_id=channel_id,
+        )
+        self.assertTrue(self.call("recommend_media", items=[pick])["result"][0]["inserted"])
+        self.owner.put(
+            "/items/1/details",
+            json=dict(title="Grid", media_type="film", screen=match, corrections={}),
+        ).raise_for_status()
+        [recent] = self.call("get_recommendation_context")["recent_picks"]
+        self.assertEqual((recent["creator"], recent["channel"]), ("Jo North", "Trailer studio"))
+        self.owner.put("/discovery?revision=0", json={"channel_days": 1}).raise_for_status()
+        other = dict(
+            url="https://example.org/second",
+            title="Another film",
+            creator="Jo North",
+            media_type="film",
+            reason="Power networks",
+        )
+        self.assertEqual(
+            self.call("check_media_candidates", items=[other])["result"][0]["blocked"],
+            "Channel cooldown",
+        )
+        self.assertEqual(
+            self.call("get_channel_profile", creator="Trailer studio")["creator"],
+            "id:" + channel_id,
+        )
+        self.assertEqual(self.owner.get("/page?channel=Jo").json()["total"], 0)
+        self.owner.post("/rules", json=dict(kind="channel", value="Jo North")).raise_for_status()
+        self.assertEqual(self.db.items()[0]["excluded"], "Excluded channel")
+        self.assertEqual(self.owner.get("/page?blocked=true").json()["total"], 0)
+        self.assertEqual(self.owner.get("/path?topic=grid").json(), [])

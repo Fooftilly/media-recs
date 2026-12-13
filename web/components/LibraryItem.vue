@@ -18,7 +18,7 @@ function byline(item) {
   if (isScreen(item.media_type))
     return [
       mediaLabels[item.media_type],
-      item.creator || item.screen?.director || item.screen?.network,
+      item.work_credit || item.screen?.network,
       item.release_year || item.screen?.year,
     ]
       .filter(Boolean)

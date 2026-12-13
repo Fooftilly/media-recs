@@ -161,9 +161,13 @@ Preserve the original wording for display. A known URL or a matching
 manual identity must never let an agent overwrite the owner's feedback.
 `watched` is the stored completion status across formats.
 
-Use the channel ID for YouTube identity when available. For other media,
-prefer explicit credits, then corrected or fetched author names, then
-channel hints. Use the same identity in profiles, filters and taste reports.
+Use the channel ID for YouTube identity when available. Keep the uploader
+separate from the work credit. `catalog.WORK_CREDIT` prefers the explicit
+creator and falls back to the matched director for films and documentaries.
+Use it for screen bylines and exclusion checks before ranking. Keep the
+original creator field for editing and archive round trips. For non-YouTube
+identity, prefer the work credit, then the corrected or fetched author,
+then channel hints. Use the same identity in profiles, filters and taste reports.
 Apply exclusions to all submitted channel hints as well as creator credits.
 Use `catalog.BLOCKED_VIDEO` before paging and ranking. Match only YouTube
 channel IDs, including the original channel hint. The owner can inspect

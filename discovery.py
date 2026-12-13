@@ -72,7 +72,7 @@ class Batch:
             and self.db.execute(
                 f"""WITH names AS (SELECT value FROM json_each(?))
               SELECT 1 FROM items WHERE id<=? AND items.source='agent' AND created>=datetime('now',?)
-              AND (channel_key(creator) IN names OR
+              AND (channel_key({catalog.WORK_CREDIT}) IN names OR
                    channel_key({catalog.channel_field("channel")}) IN names OR
                    channel_key({catalog.publisher_field("channel")}) IN names OR
                    channel_key({catalog.publisher_field("channel_id")}) IN names) LIMIT 1""",
@@ -305,7 +305,7 @@ def learning_path(library, db, topic):
     # Rank eligible rows once. A rare or absent stage must not force repeated
     # searches or full hydration of every matching item.
     matches = db.execute(
-        """WITH candidates AS MATERIALIZED (
+        f"""WITH candidates AS MATERIALIZED (
             SELECT id, status IN ('pending','in_progress') AS pending, coalesce(rating='like',0) AS liked,
                 path_stage(coalesce(nullif(title,''),
                     nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
@@ -314,7 +314,7 @@ def learning_path(library, db, topic):
               AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
                 OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
               AND (:unrestricted OR path_eligible(youtube_id,url,title,reason,json_patch(metadata,corrections),
-                   json_array(channel_hint,channel_id_hint,creator),
+                   json_array(channel_hint,channel_id_hint,{catalog.WORK_CREDIT}),
                    (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
                    (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
                     WHERE item_id=items.id)))
