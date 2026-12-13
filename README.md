@@ -586,7 +586,8 @@ The UI and MCP share these optional filters:
   with or without a link. A maximum of 10 minutes excludes a 601-second item.
 - `language` matches a case-insensitive language code and its variants.
   For matched films and series, the filter checks each language reported by
-  the provider. An unrecognized language name can be searched by its full label.
+  the provider. Film matches keep Wikidata's ISO codes alongside the display
+  names. You can also search for a language by its full label.
   For example, `en` matches `en-GB`. Missing metadata cannot match a
   duration, language, publication date or broadcast constraint.
 - `live_status` uses `not_live`, `is_live`, `is_upcoming`, `was_live` or

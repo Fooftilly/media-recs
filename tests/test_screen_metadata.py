@@ -85,11 +85,11 @@ class ScreenTests(LibraryCase):
             side_effect=[
                 {"search": [hit, dict(id="Q12", label="Book", description="a novel")]},
                 {"entities": {"Q10": {"claims": claims}}},
+                {"entities": {"Q11": {"labels": {"en": {"value": "Jo North"}}}}},
                 {
                     "entities": {
                         qid: {"labels": {"en": {"value": label}}}
                         for qid, label in [
-                            ("Q11", "Jo North"),
                             ("Q12", "French"),
                             ("Q13", "English"),
                             ("Q14", "Serbian language"),
@@ -100,7 +100,9 @@ class ScreenTests(LibraryCase):
         ) as read:
             [record] = self.search("film", "The Grid").json()
             self.assertEqual(read.call_args_list[1].kwargs["ids"], "Q10")
-            self.assertEqual(read.call_args_list[2].kwargs["ids"], "Q11|Q12|Q13|Q14")
+            self.assertEqual(read.call_args_list[2].kwargs["ids"], "Q11")
+            self.assertEqual(read.call_args_list[2].kwargs["props"], "labels")
+            self.assertEqual(read.call_args_list[3].kwargs["ids"], "Q12|Q13|Q14")
         self.assertEqual(
             (record["director"], record["year"], record["runtime_minutes"]), ("Jo North", 2002, 107)
         )
@@ -309,3 +311,89 @@ class ScreenTests(LibraryCase):
             self.assertIn("match", response.json()["detail"])
             for row in self.db.items():
                 self.assertEqual((row["screen"]["source_id"], row["rating"]), ("11", "like"))
+
+    def test_wikidata_language_codes_survive_matching_and_restore(self):
+        title = "In the Name of the Law"
+        self.owner.post(
+            "/items", json=dict(urls=[VIDEO], title=title, media_type="film", rating=None)
+        ).raise_for_status()
+        self.owner.post("/items/1/refresh").raise_for_status()
+        with patch("metadata.fetch", return_value={"language": "el", "title": "Trailer"}):
+            self.assertTrue(metadata.process_one(self.db))
+
+        def matches(code, expected):
+            page = self.owner.get("/page", params={"language": code}).json()
+            self.assertEqual(page["total"], expected, code)
+            picks = self.call("list_items", filters={"language": code})["items"]
+            self.assertEqual(len(picks), expected, code)
+
+        matches("el", 1)
+
+        def code(value, rank="normal"):
+            return dict(rank=rank, mainsnak=dict(datavalue=dict(value=value)))
+
+        def lookup(languages):
+            hit = dict(id="Q12877079", label=title, description="1970 film")
+            claims = dict(P31=claim(id="Q11424"), P364=[claim(id=key)[0] for key in languages])
+            with patch(
+                "screen_metadata.read",
+                side_effect=[
+                    {"search": [hit]},
+                    {"entities": {hit["id"]: {"claims": claims}}},
+                    {"entities": languages},
+                ],
+            ) as read:
+                [match] = self.search("film", title).json()
+                self.assertEqual(read.call_args.kwargs["ids"], "|".join(languages))
+                self.assertEqual(
+                    set(read.call_args.kwargs["props"].split("|")), {"labels", "claims"}
+                )
+                return match
+
+        def attach(record):
+            self.owner.put(
+                "/items/1/details",
+                json=dict(title=title, media_type="film", screen=record, corrections={}),
+            ).raise_for_status()
+
+        greek = dict(
+            labels={"en": {"value": "Modern Greek"}},
+            claims={"P218": [code("xx", "deprecated"), code("el")], "P220": [code("ell")]},
+        )
+        match = lookup({"Q36510": greek})
+        attach(match)
+        matches("el", 1)
+        self.assertEqual(match["language"], "Modern Greek")
+        self.assertEqual(match["language_codes"], ["el"])
+        matches("grc", 0)
+        matches("el-GR", 0)
+        matches("xx", 0)
+
+        attach(dict(match, language="Modern Greek, English", language_codes=[]))
+        matches("el", 1)
+        matches("en", 1)
+        attach(dict(match, language="Ancient Greek", language_codes=["grc"]))
+        matches("el", 0)
+        matches("grc", 1)
+
+        # A label outside the display-name dictionary still has a usable ISO code.
+        other = dict(
+            labels={"en": {"value": "Unlisted local name"}}, claims={"P220": [code("ABC")]}
+        )
+        attach(lookup({"Q123": other}))
+        matches("abc", 1)
+        matches("el", 0)
+
+        english = dict(labels={"en": {"value": "English"}}, claims={"P218": [code("en")]})
+        multi = lookup({"Q36510": greek, "Q1860": english})
+        self.assertEqual(multi["language"], "Modern Greek, English")
+        self.assertEqual(multi["language_codes"], ["el", "en"])
+        attach(multi)
+        text = self.owner.get("/export/json").text
+        self.owner.post(
+            "/import", json=dict(mode="restore", format="json", text=text)
+        ).raise_for_status()
+        matches("EL", 1)
+        matches("en", 1)
+        [restored] = self.owner.get("/page?query=Modern%20Greek").json()["items"]
+        self.assertEqual(restored["screen"], multi)

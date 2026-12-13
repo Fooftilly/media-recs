@@ -68,13 +68,30 @@ async def shows(client, title):
     return results
 
 
-def values(entity, prop):
+def claim_values(entity, prop):
     for claim in entity.get("claims", {}).get(prop, []):
         if claim.get("rank") == "deprecated":
             continue
-        value = claim["mainsnak"].get("datavalue", {}).get("value")
+        yield claim["mainsnak"].get("datavalue", {}).get("value")
+
+
+def values(entity, prop):
+    for value in claim_values(entity, prop):
         if isinstance(value, dict):
             yield value
+
+
+def language_code(entity):
+    # Prefer ISO 639-1, then ISO 639-3 or 639-2 for languages without a two-letter code.
+    for prop, size in (("P218", 2), ("P220", 3), ("P219", 3)):
+        for value in claim_values(entity, prop):
+            if (
+                isinstance(value, str)
+                and len(value) == size
+                and value.isascii()
+                and value.isalpha()
+            ):
+                return value.lower()
 
 
 def runtime(entity):
@@ -122,6 +139,7 @@ async def films(client, title):
     # Resolve credits in bounded label batches, preserving result order.
     candidates = []
     ids = {}
+    language_ids = {}
     for hit in hits:
         record = records.get(hit["id"], {})
         types = {v["id"] for v in values(record, "P31")}
@@ -139,19 +157,31 @@ async def films(client, title):
         ):
             limit = 10 if field == "language" else 2
             credits[field] = [v["id"] for v in values(record, prop)][:limit]
-            ids.update(dict.fromkeys(credits[field]))
+            target = language_ids if field == "language" else ids
+            target.update(dict.fromkeys(credits[field]))
         candidates.append((hit, record, credits))
+
+    def english_label(entity):
+        return entity.get("labels", {}).get("en", {}).get("value")
+
     labels = {}
-    keys = list(ids)
+    keys = [key for key in ids if key not in language_ids]
     for start in range(0, len(keys), 50):
-        labels.update(await entities(keys[start : start + 50], "labels"))
+        batch = await entities(keys[start : start + 50], "labels")
+        labels.update({key: english_label(entity) for key, entity in batch.items()})
+
+    # Fetch claims only for languages. Other linked entities can have very large records.
+    codes = {}
+    keys = list(language_ids)
+    for start in range(0, len(keys), 10):
+        batch = await entities(keys[start : start + 10], "labels|claims")
+        for key, entity in batch.items():
+            if code := language_code(entity):
+                codes[key] = code
+            labels[key] = english_label(entity) or codes.get(key)
 
     def names(keys):
-        return ", ".join(
-            name
-            for key in keys
-            if (name := labels.get(key, {}).get("labels", {}).get("en", {}).get("value"))
-        )
+        return ", ".join(name for key in keys if (name := labels.get(key)))
 
     results = []
     for hit, record, credits in candidates:
@@ -166,6 +196,9 @@ async def films(client, title):
                 year=year(release),
                 overview=hit["description"],
                 runtime_minutes=runtime(record),
+                language_codes=list(
+                    dict.fromkeys(codes[k] for k in credits["language"] if k in codes)
+                ),
                 **{key: names(keys) for key, keys in credits.items()},
             )
         )

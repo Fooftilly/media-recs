@@ -133,6 +133,8 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
           year: 2022,
           director: 'Jo West',
           runtime_minutes: 116,
+          language: 'Modern Greek, English',
+          language_codes: ['el', 'en'],
         },
       ],
     }),
@@ -154,6 +156,16 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
   const card = page.locator('article').filter({ hasText: 'Long Lines' })
   await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
   await expect(card.locator('.stamp')).toContainText('116 min')
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const language = page.getByLabel('Language code', { exact: true })
+  await language.fill('grc')
+  await expect(page.getByText('No matching items')).toBeVisible()
+  await language.fill('el')
+  await expect(card).toBeVisible()
+  await card.locator('details.metadata > summary').click()
+  await expect(card.locator('.screen-details')).toContainText('Modern Greek, English')
+  await language.clear()
+  await page.getByRole('button', { name: 'Close panel' }).click()
   await card.getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog.getByText('Search Wikidata')).toBeVisible()
   await expect(dialog.getByText('YouTube metadata')).toBeHidden()

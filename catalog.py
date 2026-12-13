@@ -215,9 +215,11 @@ def criteria(filters, query):
             args.append(minutes * 60)
     if language := (filters.language or "").strip().casefold().replace("_", "-"):
         # Match en and en-GB for en, without treating user punctuation as SQL wildcards.
-        tests.append(f"""CASE WHEN {SCREEN_WORK} THEN screen_language_matches(json_extract(screen,'$.language'),?)
+        tests.append(f"""CASE WHEN {SCREEN_WORK} THEN
+            screen_language_matches(json_extract(screen,'$.language'),?)
+            OR ? IN (SELECT value FROM json_each(screen,'$.language_codes'))
             ELSE instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1 END""")
-        args.extend([language, language + "-"])
+        args.extend([language, language, language + "-"])
     if filters.live_status:
         tests.append(f"json_extract({meta},'$.live_status')=?")
         args.append(filters.live_status)

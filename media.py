@@ -42,7 +42,12 @@ def _language_codes():
         for code, name in Locale("en").languages.items()
     }
     codes.update(
-        {"mandarin chinese": "zh", "standard chinese": "zh", "modern standard arabic": "ar"}
+        {
+            "mandarin chinese": "zh",
+            "standard chinese": "zh",
+            "modern standard arabic": "ar",
+            "modern greek": "el",
+        }
     )
     return codes
 
@@ -69,6 +74,9 @@ class ScreenDetails(BaseModel):
     overview: str = Field(default="", max_length=4000)
     genres: str = Field(default="", max_length=400)
     language: str = Field(default="", max_length=1000)
+    language_codes: list[
+        Annotated[str, StringConstraints(to_lower=True, pattern=r"^[a-zA-Z]{2,3}$")]
+    ] = Field(default_factory=list, max_length=10)
     country: str = Field(default="", max_length=200)
     director: str = Field(default="", max_length=400)
     network: str = Field(default="", max_length=200)
