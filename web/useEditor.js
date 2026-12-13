@@ -39,10 +39,11 @@ export function useEditor(ui, dialog) {
   const filled = new Map()
   function chooseMatch(match) {
     form.screen = match
+    const credit = form.mediaType === 'tv_show' ? match?.created_by : match?.director
     for (const [field, value] of [
       ['title', match?.title],
       ['year', match?.year],
-      ['creator', match?.director?.length <= 200 ? match.director : null],
+      ['creator', credit?.length <= 200 ? credit : null],
     ]) {
       const autoFilled = filled.has(field) && form[field] === filled.get(field)
       filled.delete(field)
@@ -90,6 +91,18 @@ export function useEditor(ui, dialog) {
       ui.error = 'Save already in progress.'
       return
     }
+    const previous = form.selected?.screen
+    const discardProgress =
+      form.mode === 'edit' &&
+      previous?.watched_episodes?.length &&
+      (previous.provider !== form.screen?.provider ||
+        previous.source_id !== form.screen?.source_id ||
+        previous.tmdb_type !== form.screen?.tmdb_type)
+    if (
+      discardProgress &&
+      !confirm('This will erase watched episodes for the previous match. Continue?')
+    )
+      return
     form.saving = true
     await ui.run(async () => {
       const media = {
@@ -105,6 +118,7 @@ export function useEditor(ui, dialog) {
         await ui.api('/items/' + form.selected.id + '/details', 'PUT', {
           title: form.title,
           corrections,
+          ...(discardProgress ? { discard_progress: true } : {}),
           ...media,
           edit_version: form.selected.edit_version,
         })

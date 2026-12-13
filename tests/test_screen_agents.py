@@ -1,0 +1,168 @@
+from unittest.mock import patch
+
+from tests.support import LibraryCase
+
+SHOW = dict(
+    provider="TVmaze",
+    source_id="20",
+    title="Signals",
+    created_by="Jo North",
+    year=2017,
+    network="Telecast",
+    tvmaze_poster="/uploads/images/medium_portrait/12/12345.jpg",
+)
+PICK = dict(
+    url="https://www.imdb.com/title/tt1234567/",
+    title="Signals",
+    media_type="tv_show",
+    screen=SHOW,
+    reason="Topic match",
+)
+
+
+class ScreenAgentTests(LibraryCase):
+    def reject(self, name, **args):
+        result = self.rpc("tools/call", name=name, arguments=args)
+        self.assertTrue(result.get("isError"), result)
+
+    def test_structured_metadata_on_preview_and_save(self):
+        tools = {t["name"]: t for t in self.rpc("tools/list")["tools"]}
+        for name in ("check_media_candidates", "recommend_media"):
+            self.assertIn("IMDb", tools[name]["description"])
+            self.assertIn(
+                "screen", tools[name]["inputSchema"]["$defs"]["MediaRecommendation"]["properties"]
+            )
+        other = dict(
+            PICK,
+            url="https://example.com/signals",
+            screen=dict(SHOW, source_id="21", imdb_id="tt1234567"),
+        )
+        same = dict(PICK, url="https://example.com/series")
+        mobile = dict(PICK, url="https://m.imdb.com/title/tt1234567?ref_=abc", screen=None)
+        batch = [PICK, other, same, mobile]
+        with (
+            patch("tunnel_keys.lookup") as token,
+            patch("httpx.AsyncHTTPTransport.handle_async_request") as send,
+        ):
+            preview = self.call("check_media_candidates", items=batch)["result"]
+            self.assertEqual(
+                [r["status"] for r in preview], ["eligible", "repeated", "repeated", "repeated"]
+            )
+            rows = self.call("recommend_media", items=batch)["result"]
+            self.assertEqual([r["inserted"] for r in rows], [True, False, False, False])
+            item = self.call("get_item", item_id=1)
+            self.assertEqual(item["screen"]["imdb_id"], "tt1234567")
+            self.assertEqual(item["screen"]["tvmaze_poster"], SHOW["tvmaze_poster"])
+            self.assertEqual(item["metadata_status"], "manual")
+            self.assertEqual(self.owner.get("/page?query=Telecast").json()["total"], 1)
+            token.assert_not_called()
+            send.assert_not_called()
+        for bad in [
+            dict(PICK, media_type="film"),
+            dict(PICK, screen=dict(SHOW, imdb_id="tt2345678")),
+            dict(PICK, screen=dict(SHOW, watched_episodes=[[1, 1]])),
+        ]:
+            for name in ("recommend_media", "check_media_candidates"):
+                self.reject(name, items=[bad])
+
+    def test_creator_exclusion_and_title_only_duplicate(self):
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[],
+                media_type="tv_show",
+                title="Signals",
+                creator="Jo North",
+                release_year=2017,
+                rating="like",
+            ),
+        ).raise_for_status()
+        self.assertEqual(
+            self.call("check_media_candidates", items=[PICK])["result"][0]["status"], "known"
+        )
+        self.owner.post("/rules", json=dict(kind="channel", value="Jo North")).raise_for_status()
+        for name in ("check_media_candidates", "recommend_media"):
+            self.assertEqual(
+                self.call(name, items=[PICK])["result"][0]["blocked"], "Excluded channel"
+            )
+
+    def test_edit_existing_unmatched_entry_then_undo(self):
+        self.call("recommend_media", items=[dict(PICK, screen=None)])
+        item = self.call("get_item", item_id=1)
+        args = dict(item_id=1, edit_version=item["edit_version"])
+        for invalid in [
+            dict(rating="like"),
+            dict(status="watched"),
+            dict(user_comment="new"),
+            dict(screen=dict(SHOW, imdb_id="tt1111111")),
+            dict(screen=dict(SHOW, watched_episodes=[[1, 1]])),
+        ]:
+            self.reject("edit_media", **args, changes=invalid)
+        result = self.call("edit_media", **args, changes=dict(screen=SHOW))
+        self.assertGreater(result["edit_version"], args["edit_version"])
+        self.reject("edit_media", **args, changes=dict(title="Stale"))
+        self.reject("recycle_media", **args)
+        updated = self.call("get_item", item_id=1)
+        self.assertEqual(updated["screen"]["imdb_id"], "tt1234567")
+        self.assertEqual(updated["url"], PICK["url"])
+        self.assertEqual(updated["title"], PICK["title"])
+        [record] = self.owner.get("/recycle").json()
+        self.assertEqual(record["action"], "agent edit")
+        self.owner.post(f"/recycle/{record['id']}").raise_for_status()
+        self.assertIsNone(self.db.items()[0]["screen"])
+
+    def test_recycle_survives_history_rotation_and_is_owner_only(self):
+        self.call("recommend_media", items=[PICK])
+        self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+        self.owner.post("/items/1/tags", json={"tags": ["special"]}).raise_for_status()
+        self.owner.post("/later/1", json={"action": "add"}).raise_for_status()
+        original = self.call("get_item", item_id=1)
+        args = dict(item_id=1, edit_version=original["edit_version"])
+        self.assertTrue(self.call("recycle_media", **args)["recycled"])
+        self.assertEqual(self.db.items(), [])
+        self.reject("get_item", item_id=1)
+        for method in ("check_media_candidates", "recommend_media"):
+            self.assertEqual(
+                self.call(method, items=[PICK])["result"][0]["blocked"], "In recycle bin"
+            )
+        self.reject("recycle_media", **args)
+        with self.db.transaction() as db:
+            from organizer import remember
+
+            for n in range(60):
+                remember(db, "tag", str(n), {})
+        [record] = self.owner.get("/recycle?offset=50").json()
+        self.assertEqual(record["action"], "agent delete")
+        path = f"/recycle/{record['id']}"
+        self.assertEqual(self.agent.delete(path).status_code, 404)
+        self.owner.post(path).raise_for_status()
+        [restored] = self.owner.get("/page?later=true").json()["items"]
+        for field in ["screen", "session_id", "rating", "tags", "url"]:
+            self.assertEqual(restored[field], original[field])
+        self.reject("recycle_media", **args)
+        self.call("recycle_media", item_id=1, edit_version=restored["edit_version"])
+        key = self.owner.get("/recycle").json()[0]["id"]
+        self.owner.delete(f"/recycle/{key}").raise_for_status()
+        self.assertEqual(self.owner.post(f"/recycle/{key}").status_code, 400)
+        self.assertFalse(self.db.items())
+
+    def test_restore_after_group_is_permanently_removed(self):
+        group = self.owner.post("/groups", json={"name": "Temporary"}).json()
+        self.call("recommend_media", items=[PICK], group_id=group["id"])
+        self.call("recycle_media", item_id=1, edit_version=0)
+        self.owner.delete(f"/groups/{group['id']}").raise_for_status()
+        group_record, item_record = self.owner.get("/recycle").json()
+        self.owner.delete(f"/recycle/{group_record['id']}").raise_for_status()
+        self.owner.post(f"/recycle/{item_record['id']}").raise_for_status()
+        self.assertEqual(self.db.items()[0]["groups"], [])
+
+    def test_failed_audit_rolls_back_edits_and_recycling(self):
+        self.call("recommend_media", items=[PICK])
+        with self.db.transaction() as db:
+            db.execute(
+                "CREATE TRIGGER stop BEFORE INSERT ON history BEGIN SELECT RAISE(ABORT,'failed'); END"
+            )
+        self.reject("edit_media", item_id=1, edit_version=0, changes=dict(title="Changed"))
+        self.reject("recycle_media", item_id=1, edit_version=0)
+        self.assertEqual(self.db.items()[0]["title"], "Signals")
+        self.assertFalse(self.owner.get("/recycle").json())

@@ -158,7 +158,7 @@ The UI groups types in `web/media.js`. Store `media_type`, `creator` and
 `release_year` on the item. `kind` selects the transport. For a title-only
 work store a unique normalized key from type, title, creator and year.
 Use `media.work_key` on insert, edit, import and candidate lookup. For missing
-fields use the matched year and, for films and documentaries, the director.
+fields use the matched year, film director or TV series creator.
 Keep the original fields for display and editing. If an incoming match
 conflicts with the saved entry, reject the insert or archive merge before
 changing feedback. A known URL or a matching
@@ -167,7 +167,7 @@ manual identity must never let an agent overwrite the owner's feedback.
 
 Use the channel ID for YouTube identity when available. Keep the uploader
 separate from the work credit. `catalog.WORK_CREDIT` prefers the explicit
-creator and falls back to the matched director for films and documentaries.
+creator and falls back to the matched film director or TV series creator.
 Use it for screen bylines and exclusion checks before ranking. Keep the
 original creator field for editing and archive round trips. For non-YouTube
 identity, prefer the work credit, then the corrected or fetched author,
@@ -209,6 +209,20 @@ any transaction. Keep the response a draft until owner save, validate type
 and provider on writes and archive imports, and keep it separate from link
 refreshes. The FTS projection indexes both. Type changes clear stale matches.
 The owner page hash selects the media scope for both paging and rating counts.
+
+Screen extensions use the existing JSON column. The optional fields do not
+require a schema change. `ScreenMatch` is the agent input contract. Only
+`ScreenDetails` includes watched episodes. Keep TMDB movie and TV IDs in
+separate namespaces. Preserve watched pairs on same-ID refresh. Reject agent
+changes that would discard progress. List responses summarize progress.
+
+`tmdb.py` uses a new bounded client per request. The TMDB read token uses
+separate Secret Service attributes and only goes in the authorization header
+to api.themoviedb.org. Never reuse the client for artwork or another service.
+Keep provider requests out of MCP operations. The credits mark in
+`web/tmdb.svg` is the monochrome [TMDB logo from Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/themoviedatabase.svg).
+The [TMDB attribution rules](https://developer.themoviedb.org/docs/faq)
+apply to the mark and API use.
 
 Bump schema.version in the same commit as any incompatible schema change.
 The launcher compares this contract before updating and verifies the existing
@@ -273,7 +287,7 @@ archive can resume manual work. Ordinary imports clear that marker.
   signals the worker and joins it. On POSIX a timeout kills the subprocess
   group. Pausing prevents new automatic work and thumbnail requests.
 - Thumbnail downloads use an async HTTP client closed at owner shutdown.
-  Acquire a slot before checking the saved setting and video ID. Close the
+  Acquire a slot before checking the saved setting and validated artwork path or video ID. Close the
   database connection before HTTP. Keep the queue and stream under one
   deadline. Return 503 on transient failure and 204 for ineligible images.
 - The UI sends the item edit version for rating, status, comment with feedback labels, details,
@@ -357,6 +371,10 @@ restore snapshots while any owner or MCP process is running.
 Organizer storage is created only in fresh databases.
 The independent saved_views, watch_later and recycle tables store owner state.
 They invalidate the overview on writes. Item deletion cascades to queue entries.
+Agent edits and recycling require the item edit version and commit with
+the audit record. Keep item deletions out of undo history rotation. Only the
+owner can restore or purge them. Keep undo histories for agent edits and
+other owner actions separate. Page through the combined history 50 at a time.
 The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.
 Tag and membership records contain only changed keys. Compare surviving

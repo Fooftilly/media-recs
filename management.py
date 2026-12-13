@@ -4,7 +4,7 @@ import json
 import sqlite3
 from typing import Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import media
 from catalog import validate_corrections
@@ -51,6 +51,7 @@ class Rename(BaseModel):
 class Edit(media.OwnerMedia):
     title: str = Field(max_length=250)
     corrections: dict
+    discard_progress: bool = False
     edit_version: int | None = None
 
 
@@ -118,9 +119,19 @@ def edit(library, item_id: int, body: Edit):
         creator = body.creator.strip() if "creator" in body.model_fields_set else row["creator"]
         year = body.release_year if "release_year" in body.model_fields_set else row["release_year"]
         screen = body.screen
+        saved = json.loads(row["screen"])
         if "screen" not in body.model_fields_set and media_type == row["media_type"]:
-            saved = json.loads(row["screen"])
             screen = media.ScreenDetails.model_validate(saved) if saved else None
+        if saved and saved.get("watched_episodes"):
+            previous = media.ScreenDetails.model_validate(saved)
+            if screen and screen.identity == previous.identity:
+                screen.watched_episodes = previous.watched_episodes
+            elif not body.discard_progress:
+                raise ValueError(
+                    "Changing this match would remove watched episodes. Confirm in the owner editor."
+                )
+        elif screen and screen.watched_episodes:
+            raise ValueError("Use episode controls to change progress.")
         title = body.title.strip()
         key = (
             media.work_key(media_type, title, creator, year, screen)
@@ -145,6 +156,85 @@ def edit(library, item_id: int, body: Edit):
             if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
                 raise ValueError("This work is already saved.") from error
             raise
+
+
+class Episode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edit_version: int
+    season: media.SeasonNumber
+    episode: media.EpisodeNumber
+    watched: bool
+
+
+def mark_episode(library, item_id, change):
+    with library.transaction() as db:
+        check_version(db, item_id, change.edit_version)
+        row = db.execute("SELECT screen,media_type FROM items WHERE id=?", (item_id,)).fetchone()
+        if row["media_type"] != "tv_show" or not (saved := json.loads(row["screen"])):
+            raise ValueError("Choose a TV match first.")
+        screen = media.ScreenDetails.model_validate(saved)
+        watched = set(screen.watched_episodes)
+        key = (change.season, change.episode)
+        if change.watched:
+            watched.add(key)
+        else:
+            watched.discard(key)
+        if len(watched) > 20000:
+            raise ValueError("Episode tracking limit reached.")
+        screen.watched_episodes = sorted(watched)
+        db.execute(
+            """UPDATE items SET screen=?, status=CASE WHEN status='pending' AND ?
+            THEN 'in_progress' ELSE status END WHERE id=?""",
+            (screen.model_dump_json(), change.watched, item_id),
+        )
+
+
+class AgentChanges(media.MediaFields):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str | None = Field(default=None, min_length=1, max_length=250)
+    screen: media.ScreenMatch | None = None
+
+
+def edit_media(library, item_id, version, changes, agent):
+    patch = changes.model_dump(exclude_unset=True)
+    if not patch or any(patch[k] is None for k in ("title", "media_type") if k in patch):
+        raise ValueError("Specify changed fields. Title and type cannot be null.")
+    with library.transaction() as db:
+        check_version(db, item_id, version)
+        row = db.execute(
+            "SELECT title,media_type,corrections,url FROM items WHERE id=?", (item_id,)
+        ).fetchone()
+        data = dict(
+            title=row["title"],
+            media_type=row["media_type"],
+            corrections=json.loads(row["corrections"]),
+            edit_version=version,
+        )
+        data.update(patch)
+        body = Edit.model_validate(data)
+        if body.screen:
+            from library import imdb_title
+
+            if imdb := imdb_title(row["url"]):
+                if body.screen.imdb_id and body.screen.imdb_id != imdb:
+                    raise ValueError("The IMDb URL and metadata identify different titles.")
+                body.screen.imdb_id = imdb
+        with record_edit(db, "agent edit", [item_id], agent=agent):
+            edit(library, item_id, body)
+        return {
+            "id": item_id,
+            "edit_version": db.execute(
+                "SELECT edit_version FROM items WHERE id=?", (item_id,)
+            ).fetchone()[0],
+        }
+
+
+def recycle_media(library, item_id, version, agent):
+    with library.transaction() as db:
+        check_version(db, item_id, version)
+        with record_edit(db, "delete", [item_id], agent=agent):
+            db.execute("DELETE FROM items WHERE id=?", (item_id,))
+    return {"id": item_id, "recycled": True}
 
 
 def merge(library, body: Rename):

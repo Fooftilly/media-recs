@@ -8,6 +8,7 @@ const similar = ref(false)
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import BlockSource from './BlockSource.vue'
+import EpisodeTracker from './EpisodeTracker.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
@@ -85,6 +86,19 @@ function drop(e) {
         >{{ item.title || item.metadata.title || item.url }}</a
       >
       <p class="byline">{{ byline(item) }}</p>
+      <EpisodeTracker
+        v-if="item.media_type === 'tv_show' && item.screen"
+        :item="item"
+        :key="
+          item.id +
+          '-' +
+          item.screen.provider +
+          '-' +
+          item.screen.source_id +
+          '-' +
+          item.screen.locale
+        "
+      />
       <p v-if="item.source === 'agent'" class="reason">
         {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>

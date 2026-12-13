@@ -62,7 +62,7 @@ function bulk() {
   if (
     action === 'delete' &&
     !confirm(
-      'Permanently delete all ' +
+      'Move to the recycle bin all ' +
         ui.checked.length +
         ' selected links, including selections outside this view?',
     )

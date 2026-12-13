@@ -51,7 +51,9 @@ class Batch:
     def consider(self, v, tags, kind):
         c = self.config
         channels = {
-            catalog.rule_key("channel", key) for key in (v.channel_id, v.channel, v.creator) if key
+            catalog.rule_key("channel", key)
+            for key in (v.channel_id, v.channel, v.work_creator)
+            if key
         }
         topics = {tag.casefold() for tag in tags}
         if c.channel_limit or c.channel_days:
@@ -59,7 +61,7 @@ class Batch:
                 not v.channel or not catalog.CHANNEL_ID.fullmatch(v.channel_id or "")
             ):
                 return "Supply channel and a valid channel_id for diversity checks"
-            if kind == "page" and not (v.creator or v.channel):
+            if kind == "page" and not (v.work_creator or v.channel):
                 return "Supply a creator or publisher for diversity checks"
         if (c.topic_limit or c.topic_days) and not topics:
             return "Supply topics for diversity checks"

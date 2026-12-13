@@ -87,6 +87,8 @@ Ctrl+C.
 | --- | --- |
 | `./start.py --local` | Start the owner UI without the tunnel. |
 | `./start.py --chatgpt --remember` | Start with ChatGPT and make this mode and database the menu default. |
+| `./start.py --configure-tmdb` | Save or replace a TMDB API Read Access Token in the desktop keyring. |
+| `./start.py --forget-tmdb-key` | Remove the saved TMDB token. |
 | `./start.py --configure-chatgpt` | Change the tunnel ID or enter a replacement runtime key, run local checks and exit. |
 | `./start.py --forget-chatgpt-key` | Confirm removal of the selected tunnel's saved key. Keep the tunnel ID. |
 | `./start.py --update` | Fast-forward a clean `main` from `origin/main` and start. Stop other processes using this checkout first. |
@@ -540,6 +542,37 @@ use only the local library. Verify availability and channel details
 separately. Never resubmit a blocked pick with different labels to evade a
 rule. The save checks current rules and duplicates again.
 
+### Screen metadata from agents
+
+Prefer the verified IMDb title URL for films, documentaries, TV shows and
+other titles listed there unless the owner requests another source. Verify
+the title and year. If you cannot verify an IMDb ID, use an official or
+catalog link. Never invent an ID.
+
+Send the same optional `screen` object to `check_media_candidates` and
+`recommend_media`. Include the verified provider, source ID as a string and
+title. TVmaze accepts TV shows. Wikidata accepts films and documentaries.
+TMDB accepts both and requires `tmdb_type` set to `tv` or `movie`.
+Supply `imdb_id` when known. Direct IMDb title links supply it automatically
+for matched entries. Include verified `poster_path` for TMDB, `tvmaze_poster`
+for a TVmaze medium portrait path or `commons_file` for a Wikidata image.
+Use the path or filename only. Never include keys or episode progress.
+
+Preview and save compare exact provider identities and IMDb IDs as well
+as links and title-only works. A duplicate recommendation changes nothing.
+The `metadata` and `metadata_status` fields refer to the linked page.
+An IMDb page can remain `manual` with full credits stored in `screen`.
+
+To correct existing entries at the owner's request, call `get_item`, then
+`edit_media` with `item_id`, its current `edit_version` and a `changes` object.
+Supply only the title, creator, release_year, media_type or complete screen
+match to replace. Setting `screen` to null or changing type clears the match.
+Agents cannot clear tracked episodes. For requested deletions, use
+`recycle_media` with the same ID and version. Re-read after any conflict.
+Agents cannot recommend the same link again while the item they recycled
+is awaiting an owner decision. Restoring an item skips groups that no longer exist.
+Refresh the client's tool list after updating.
+
 ### Recommendation workflow
 
 Try asking **“Use media-recs to find three new videos on networking. Explain
@@ -633,17 +666,36 @@ and any saved transcript. No MCP read triggers external retrieval.
 ### Films, documentaries and TV shows
 
 In **Add media** or **Edit details**, choose one film, documentary or TV show.
-Enter a search title and choose **Search Wikidata** for films and documentaries
-or **Search TVmaze** for shows. Only this action sends the search title to
-the provider. No provider key is required. Review the year, director or network,
-choose the match and save. You can enter details manually if no match appears.
-Searches use English Wikidata descriptions and may miss some releases.
+Choose the provider and search. Review a match before saving. The app sends
+the query only to the selected provider. Switching providers is explicit.
 
-The saved record includes the provider ID, available credits, genres, language,
-country, year and runtime (episode length for TV). TV records can include
-series status and a summary adapted from [TVmaze](https://www.tvmaze.com/)
-under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
-Film records link to [Wikidata](https://www.wikidata.org/).
+- To make TMDB the default, install `secret-tool` (libsecret on Arch Linux)
+  and `busctl` and unlock your desktop Secret Service keyring. Copy the
+  **API Read Access Token** from [TMDB settings](https://www.themoviedb.org/settings/api).
+  Run `./start.py --configure-tmdb` and paste it at the hidden prompt. Open
+  the editor again. The short v3 API key is unsuitable for this prompt.
+  Only the server reads the saved token. The first search checks access.
+- Enter a title or IMDb ID and a locale such as `sr-RS` or `en-US`.
+  The browser remembers the locale. Selecting a TMDB result requests
+  details, credits and external IDs. Availability varies by title and language.
+  **Fill gaps from Wikidata** requests the linked entity by ID when available.
+  This product uses the TMDB API but is not endorsed or certified by TMDB.
+- Without a token, use [Wikidata](https://www.wikidata.org/) for films
+  and documentaries or [TVmaze](https://www.tvmaze.com/) for shows.
+  TVmaze summaries are adapted under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+  Wikidata title searches use English descriptions. You can also enter details manually.
+- Matches include available cast, directors, series creators, production
+  companies, runtime, country, genres, languages, summary and artwork references.
+  Covers load through the owner server when automatic requests are enabled.
+  Refresh an existing match in **Edit details** to get missing information.
+- On a matched TV show, expand **Episodes**. Toggle watched episodes or enter
+  season and episode numbers when counts are unavailable. Season zero is for
+  specials. Loading episode titles sends the series ID, season and locale to TMDB.
+  The first watched episode moves a pending show to **In progress**. Choose
+  **Watched** yourself when finished. Refreshing the same match preserves progress.
+  The owner must confirm before removing a match with progress. JSON and CSV
+  archives include the match and watched episodes.
+
 **Linked source details** keeps trailer and web page information separate.
 Refreshing the link keeps your match. Removing the match keeps previously
 saved title, creator and year. Changing the media type or adding a second
@@ -651,7 +703,7 @@ link clears unsaved automatic values and keeps your edits.
 
 For entries without a link, duplicate checks use the type, title, creator
 and year. A match supplies a missing year and, for films and documentaries,
-a missing director. If an existing entry has the same details or link but
+a missing director. TV shows use a missing creator from the match. If an existing entry has the same details or link but
 a different match, saving or merging stops to protect the saved rating.
 Use **Edit details** to change the match. Archives include the match and review status.
 
@@ -669,7 +721,8 @@ new links wait until the web server starts. Imports and ratings work offline.
   to stop future scheduled lookups and browser thumbnails. A running
   request may finish. Explicit refreshes, playlist imports and transcript
   requests still contact their sources. The owner server checks the saved setting
-  before each thumbnail request to i.ytimg.com, including requests from
+  before each image request to i.ytimg.com, image.tmdb.org, static.tvmaze.com
+  or upload.wikimedia.org, including requests from
   idle tabs. It does not store the images. Each owner server allows four
   concurrent thumbnail downloads. The five-second deadline includes queue
   time, DNS and the full response. Images are limited to 512 KiB.
@@ -741,9 +794,10 @@ frontend changes. No Node server runs in deployment. Keep Node available
 for YouTube metadata extraction. See [Development](DEVELOPMENT.md) for
 architecture, schema, workflow and recovery conventions.
 
-The MCP interface supports reads and inserts only. A duplicate agent
-submission cannot change titles, ratings or memberships. Only the owner
-API can rate, change comments, remove tags or memberships, or delete a record. Give agents only
+All connected MCP agents, including existing named keys and the ChatGPT tunnel,
+can read, add, edit media details and move items to the recycle bin.
+Only the owner API can rate, change comments and progress, remove tags
+or memberships, restore items or permanently delete them. Give agents only
 the MCP tools. An agent with direct write access to your files, shell,
 owner browser or owner key is outside this permission boundary.
 
@@ -774,9 +828,10 @@ another. Open **All media** to see the full queue.
 Open Organize for health checks, tag cleanup, channel histories and the recycle
 bin. Creator histories include attributed media. YouTube channel IDs
 distinguish channels with the same name. Page publisher IDs do not identify authors. Similar names and duplicate titles are suggestions. Review them first.
-Undo retains up to 50 recent operations, including deleted links and groups,
-bulk changes and global tag changes. Undo conflicting changes newest first.
-Forget permanently removes an undo record. Full SQLite backups include this
+Deleted items stay in the recycle bin until you choose **Undo** or
+**Delete permanently**. Other undo records cover the latest 50 agent edits
+and 50 owner actions such as bulk changes and group removals. Undo
+conflicting changes newest first. **Forget** removes an undo record. Full SQLite backups include this
 private history, shortcuts and queue. Portable link archives omit them.
 Replacing the library from a portable archive clears them.
 

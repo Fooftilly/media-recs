@@ -1,9 +1,14 @@
-"""Owner-only, bounded thumbnail requests to the fixed YouTube image host."""
+"""Owner-only, bounded thumbnail requests to fixed provider image hosts."""
 
 import asyncio
+import hashlib
+import json
 import re
+from urllib.parse import quote
 
 import httpx
+
+from media import ScreenMatch
 
 MAX_CONCURRENT = 4
 DEADLINE = 5.0
@@ -14,15 +19,32 @@ class ThumbnailUnavailable(Exception):
     """A later attempt may succeed."""
 
 
-def eligible_video(library, item_id):
+def poster_url(screen):
+    if screen.poster_path:
+        return "https://image.tmdb.org/t/p/w342" + screen.poster_path
+    if screen.tvmaze_poster:
+        return "https://static.tvmaze.com" + screen.tvmaze_poster
+    if screen.commons_file:
+        name = screen.commons_file.replace(" ", "_")
+        digest = hashlib.md5(name.encode(), usedforsecurity=False).hexdigest()
+        file = quote(name, safe="")
+        return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{digest[0]}/{digest[:2]}/{file}/330px-{file}"
+
+
+def eligible_image(library, item_id):
     with library.connect() as db:
         row = db.execute(
-            """SELECT youtube_id FROM items WHERE id=? AND kind='video'
+            """SELECT youtube_id,screen FROM items WHERE id=?
                AND (SELECT automatic FROM settings WHERE id=1)""",
             (item_id,),
         ).fetchone()
-    if row and re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0]):
-        return row[0]
+    if row:
+        if saved := json.loads(row["screen"]):
+            saved.pop("watched_episodes", None)
+            if url := poster_url(ScreenMatch.model_validate(saved)):
+                return url
+        if re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0] or ""):
+            return f"https://i.ytimg.com/vi/{row[0]}/mqdefault.jpg"
     return None
 
 
@@ -31,8 +53,10 @@ class Thumbnails:
         self.library = library
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
         self.client = httpx.AsyncClient(
-            base_url="https://i.ytimg.com",
-            headers={"Accept-Encoding": "identity"},
+            headers={
+                "Accept-Encoding": "identity",
+                "User-Agent": "media-recs/1.0 (https://github.com/Fooftilly/media-recs)",
+            },
             follow_redirects=False,
             trust_env=False,
         )
@@ -42,20 +66,26 @@ class Thumbnails:
             # Include the queue, DNS, headers and the entire streamed body in one budget.
             async with asyncio.timeout(DEADLINE), self.slots:
                 # A pause while this request was queued must prevent external I/O.
-                video = await asyncio.to_thread(eligible_video, self.library, item_id)
-                if not video:
+                url = await asyncio.to_thread(eligible_image, self.library, item_id)
+                if not url:
                     return None
-                return await self._download(video)
+                return await self._download(url)
         except (TimeoutError, httpx.HTTPError, OSError) as exc:
             raise ThumbnailUnavailable from exc
 
-    async def _download(self, video):
-        async with self.client.stream("GET", f"/vi/{video}/mqdefault.jpg") as response:
+    async def _download(self, url):
+        async with self.client.stream("GET", url) as response:
             if response.status_code in (408, 429) or response.status_code >= 500:
                 raise ThumbnailUnavailable
             if (
                 response.status_code != 200
-                or response.headers.get("content-type") != "image/jpeg"
+                or (
+                    response.headers.get("content-type") != "image/jpeg"
+                    and not (
+                        url.startswith("https://upload.wikimedia.org/")
+                        and response.headers.get("content-type") == "image/png"
+                    )
+                )
                 or response.headers.get("content-encoding", "identity") != "identity"
             ):
                 return None
@@ -64,4 +94,4 @@ class Thumbnails:
                 if len(data) + len(chunk) > MAX_BYTES:
                     return None
                 data.extend(chunk)
-            return bytes(data) or None
+            return (response.headers["content-type"], bytes(data)) if data else None

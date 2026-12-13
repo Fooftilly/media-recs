@@ -115,9 +115,14 @@ def remember(db, action, summary, data):
         "INSERT INTO recycle(action,summary,data) VALUES(?,?,?)",
         (action, summary, json.dumps(data)),
     )
-    db.execute(
-        "DELETE FROM recycle WHERE id IN (SELECT id FROM recycle ORDER BY id DESC LIMIT -1 OFFSET 50)"
-    )
+    # Deleted items stay until the owner restores or purges them. Agent edits
+    # cannot evict undo records for owner actions.
+    if action not in ("delete", "agent delete"):
+        db.execute(
+            """DELETE FROM recycle WHERE id IN (SELECT id FROM recycle
+            WHERE action NOT IN ('delete','agent delete') AND (action='agent edit')=? ORDER BY id DESC LIMIT -1 OFFSET 50)""",
+            (action == "agent edit",),
+        )
 
 
 def drop_group(db, group):
@@ -150,6 +155,7 @@ def capture(db, action, ids):
         table = "item_tags" if action == "tag" else "memberships"
         return rows(db, f"SELECT * FROM {table} WHERE item_id" + keys + " ORDER BY 1,2", args)
     fields = {
+        "agent edit": "title,media_type,creator,release_year,work_key,screen",
         "rate": "rating",
         "status": "status",
         "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
@@ -197,17 +203,21 @@ def keyed(action, records):
 
 
 @contextmanager
-def record_edit(db, action, ids, *, views=None):
+def record_edit(db, action, ids, *, views=None, agent=None):
     ids = list(set(ids))
     before = capture(db, action, ids)
     views_before = view_specs(db, views or ())
     yield
     summary = f"{len(ids)} links"
+    if agent and action == "agent edit":
+        summary = f"{agent} · #{ids[0]} · {before[0]['title']}"
     if action == "delete":
         if len(ids) == 1:
             row = before["items"][0]
             summary = row["title"] or row["url"] or row["youtube_id"]
-        remember(db, action, summary, before)
+        if agent:
+            summary = f"{agent} · #{ids[0]} · {summary}"
+        remember(db, "agent delete" if agent else action, summary, before)
     else:
         after = capture(db, action, ids)
         if action in RELATIONS:
@@ -237,7 +247,7 @@ def undo(db, key):
         raise ValueError("That change is no longer available.")
     action, raw = row
     data = json.loads(raw)
-    if action in ("delete", "delete group"):
+    if action in ("delete", "agent delete", "delete group"):
         # Only use schema-derived columns, never identifiers from imported data.
         for table in (
             "topics",
@@ -254,6 +264,16 @@ def undo(db, key):
             if table == "watch_later":
                 records.sort(key=lambda r: r["position"])
             for record in records:
+                # A group may have been permanently removed while this item
+                # was in the bin. Restore the item and surviving memberships.
+                if (
+                    table == "memberships"
+                    and action in ("delete", "agent delete")
+                    and not db.execute(
+                        "SELECT 1 FROM topics WHERE id=?", (record["group_id"],)
+                    ).fetchone()
+                ):
+                    continue
                 if table == "recommendation_sessions":
                     current = db.execute(
                         "SELECT * FROM recommendation_sessions WHERE id=?", (record["id"],)
@@ -317,6 +337,7 @@ def undo(db, key):
                     db.execute("INSERT INTO memberships VALUES (:item_id,:group_id)", r)
         else:
             sql = {
+                "agent edit": "title=:title,media_type=:media_type,creator=:creator,release_year=:release_year,work_key=:work_key,screen=:screen",
                 "rate": "rating=:rating",
                 "status": "status=:status",
                 "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
@@ -372,11 +393,12 @@ def routes(app, library):
             move(db, item, body)
 
     @app.get("/recycle")
-    def history():
+    def history(offset: int = 0):
         with library.connect() as db:
             return rows(
                 db,
-                "SELECT id,action,substr(summary,1,140) summary,created FROM recycle ORDER BY id DESC LIMIT 50",
+                "SELECT id,action,substr(summary,1,140) summary,created FROM recycle ORDER BY id DESC LIMIT 50 OFFSET ?",
+                (max(0, offset),),
             )
 
     @app.post("/recycle/{key}")

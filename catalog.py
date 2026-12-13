@@ -266,7 +266,8 @@ def publisher_field(field: Literal["channel", "channel_id"]):
 # A work credit can fall back to a matched director. It never supplies a YouTube uploader.
 OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
 WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
-    THEN nullif(json_extract(screen,'$.director'),'') END)"""
+    THEN nullif(json_extract(screen,'$.director'),'')
+    WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'') END)"""
 
 
 def channel_field(field: Literal["channel", "channel_id"]):
@@ -406,7 +407,13 @@ def compact(item):
         )
     }
     if item.get("screen"):
-        data["screen"] = {k: v for k, v in item["screen"].items() if k != "overview" and v}
+        data["screen"] = {
+            k: v
+            for k, v in item["screen"].items()
+            if k not in {"overview", "poster_path", "seasons", "watched_episodes"} and v
+        }
+        if watched := item["screen"].get("watched_episodes"):
+            data["screen"]["episodes_watched"] = len(watched)
     if "evidence" in item:
         data["evidence"] = item["evidence"]
     data["metadata"] = {

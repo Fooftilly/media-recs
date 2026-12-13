@@ -1,16 +1,16 @@
 """Owner-initiated lookups. Search results are drafts, never automatic edits."""
 
-import asyncio
-import json
 import re
 from html import unescape
 from typing import Literal
 
-import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from media import ScreenDetails
+import tmdb
+import tunnel_keys
+from media import COMMONS_FILE, IMDB_ID, LOCALE, TVMAZE_POSTER, ScreenDetails
+from provider_http import provider_client, read, year
 
 WIKIDATA = "https://www.wikidata.org/w/api.php"
 TVMAZE = "https://api.tvmaze.com/search/shows"
@@ -20,31 +20,40 @@ class Search(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     media_type: Literal["film", "documentary", "tv_show"]
     title: str = Field(min_length=1, max_length=250)
+    provider: Literal["TMDB", "Wikidata", "TVmaze"] | None = None
+    locale: str = Field(default="en-US", pattern=LOCALE)
 
 
-async def read(client, url, **params):
-    async with client.stream("GET", url, params=params) as response:
-        if response.status_code == 429:
-            raise HTTPException(429, "Metadata provider is busy. Try again later.")
-        response.raise_for_status()
-        body = bytearray()
-        async for chunk in response.aiter_bytes(65536):
-            body.extend(chunk)
-            if len(body) > 6_000_000:
-                raise ValueError("Oversized response")
-    data = json.loads(body)
-    if isinstance(data, dict) and "error" in data:
-        raise ValueError("Provider error")
-    return data
+def tvmaze_poster(show):
+    image = (show.get("image") or {}).get("medium") or ""
+    host = "https://static.tvmaze.com"
+    if image.startswith(host) and re.fullmatch(TVMAZE_POSTER, image[len(host) :]):
+        return image[len(host) :]
 
 
-def year(value):
-    match = re.match(r"^\+?([1-9][0-9]{3})-", value or "")
-    return int(match[1]) if match else None
+def external_id(value):
+    if isinstance(value, str) and re.fullmatch(IMDB_ID, value):
+        return value
 
 
 async def shows(client, title):
     rows = await read(client, TVMAZE, q=title)
+    return tvmaze_results(rows)
+
+
+class ShowRequest(BaseModel):
+    source_id: str = Field(pattern=r"^[1-9][0-9]{0,23}$")
+
+
+async def tvmaze_details(body: ShowRequest):
+    async with provider_client() as client:
+        show = await read(client, f"https://api.tvmaze.com/shows/{body.source_id}", embed="seasons")
+        if str(show["id"]) != body.source_id:
+            raise ValueError("Unexpected title")
+        return tvmaze_results([{"show": show}])[0]
+
+
+def tvmaze_results(rows):
     results = []
     for row in rows[:10]:
         show = row["show"]
@@ -54,6 +63,16 @@ async def shows(client, title):
             ScreenDetails(
                 provider="TVmaze",
                 source_id=str(show["id"]),
+                imdb_id=external_id((show.get("externals") or {}).get("imdb")),
+                tvmaze_poster=tvmaze_poster(show),
+                seasons=[
+                    dict(
+                        number=s["number"],
+                        count=s.get("episodeOrder") or 0,
+                        name=(s.get("name") or "")[:150],
+                    )
+                    for s in (show.get("_embedded") or {}).get("seasons", [])[:500]
+                ],
                 title=show["name"],
                 year=year(show.get("premiered")),
                 language=show.get("language") or "",
@@ -123,6 +142,10 @@ async def films(client, title):
     if not hits:
         return []
 
+    return await wikidata_records(client, hits)
+
+
+async def wikidata_records(client, hits, *, supplement=False):
     async def entities(ids, props):
         data = await read(
             client,
@@ -143,7 +166,7 @@ async def films(client, title):
     for hit in hits:
         record = records.get(hit["id"], {})
         types = {v["id"] for v in values(record, "P31")}
-        if not (
+        if not supplement and not (
             types & {"Q11424", "Q93204", "Q24862", "Q202866", "Q506240"}
             or list(values(record, "P57"))
         ):
@@ -153,6 +176,8 @@ async def films(client, title):
             ("director", "P57"),
             ("genres", "P136"),
             ("country", "P495"),
+            ("cast", "P161"),
+            ("production_companies", "P272"),
             ("language", "P364"),
         ):
             limit = 10 if field == "language" else 2
@@ -180,6 +205,15 @@ async def films(client, title):
                 codes[key] = code
             labels[key] = english_label(entity) or codes.get(key)
 
+    limits = {
+        "language": 1000,
+        "director": 400,
+        "genres": 400,
+        "country": 200,
+        "cast": 600,
+        "production_companies": 600,
+    }
+
     def names(keys):
         return ", ".join(name for key in keys if (name := labels.get(key)))
 
@@ -193,40 +227,67 @@ async def films(client, title):
                 provider="Wikidata",
                 source_id=hit["id"],
                 title=hit["label"],
+                imdb_id=next(
+                    (external_id(v) for v in claim_values(record, "P345") if external_id(v)), None
+                ),
+                commons_file=next(
+                    (
+                        v
+                        for v in claim_values(record, "P18")
+                        if isinstance(v, str) and re.fullmatch(COMMONS_FILE, v)
+                    ),
+                    None,
+                ),
                 year=year(release),
                 overview=hit["description"],
                 runtime_minutes=runtime(record),
                 language_codes=list(
                     dict.fromkeys(codes[k] for k in credits["language"] if k in codes)
                 ),
-                **{key: names(keys) for key, keys in credits.items()},
+                **{key: names(keys)[: limits[key]] for key, keys in credits.items()},
             )
         )
     return results
 
 
+def providers():
+    return {"tmdb": tunnel_keys.tmdb_configured()}
+
+
 async def lookup(body: Search):
-    try:
-        async with (
-            asyncio.timeout(15),
-            httpx.AsyncClient(
-                timeout=6,
-                follow_redirects=False,
-                trust_env=False,
-                headers={"User-Agent": "media-recs/1.0 (https://github.com/Fooftilly/media-recs)"},
-            ) as client,
-        ):
-            search = shows if body.media_type == "tv_show" else films
-            return await search(client, body.title)
-    except (
-        TimeoutError,
-        httpx.HTTPError,
-        ValueError,
-        KeyError,
-        TypeError,
-        AttributeError,
-        OverflowError,
-    ) as exc:
-        raise HTTPException(
-            502, "Could not read the metadata provider. Try again or enter details manually."
-        ) from exc
+    async with provider_client() as client:
+        if body.provider == "TMDB":
+            return await tmdb.search(client, body.media_type, body.title, body.locale)
+        tv = body.media_type == "tv_show"
+        if body.provider and body.provider != ("TVmaze" if tv else "Wikidata"):
+            raise HTTPException(422, "Choose a provider for this media type.")
+        return await (shows if tv else films)(client, body.title)
+
+
+class Supplement(BaseModel):
+    wikidata_id: str = Field(pattern=r"^Q[1-9][0-9]{0,18}$")
+
+
+async def supplement(body: Supplement):
+    async with provider_client() as client:
+        [record] = await wikidata_records(
+            client,
+            [dict(id=body.wikidata_id, label=body.wikidata_id, description="")],
+            supplement=True,
+        )
+        return record.model_dump(
+            include={
+                "year",
+                "genres",
+                "country",
+                "language",
+                "language_codes",
+                "director",
+                "cast",
+                "production_companies",
+                "imdb_id",
+                "runtime_minutes",
+                "commons_file",
+            },
+            exclude_defaults=True,
+        )
