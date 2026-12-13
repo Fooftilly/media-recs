@@ -99,6 +99,9 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
   await card.getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog.getByText('Channel ID')).toHaveCount(0)
   await expect(dialog.getByLabel('Publisher ID')).toHaveCount(0)
+  for (const label of ['Metadata title', 'Author', 'Published']) {
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveCount(0)
+  }
   await expect(dialog.getByText('Remove match')).toBeVisible()
   await expect(dialog.getByText('Runtime (seconds)')).toBeHidden()
   await dialog.getByText('Manual details').click()
@@ -332,4 +335,71 @@ test('invalidating a match clears only its automatic fields across lookup remoun
   const card = page.locator('article').filter({ hasText: 'My winter series' })
   await page.getByRole('link', { name: 'TV shows', exact: true }).click()
   await expect(card.locator('.byline')).toHaveText('TV show · My credit · 2022')
+})
+
+test('resetting an archived author restores a title-only film to its learning path', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const title = 'Lighthouse Cartography'
+  const otherEdits = {
+    title: 'Alternate film title',
+    published: '2005-02-01',
+    description: 'Keep this text',
+  }
+  const item = {
+    url: null,
+    title,
+    media_type: 'film',
+    metadata: { author: 'Original credit' },
+    corrections: { ...otherEdits, author: 'Wrong credit' },
+  }
+  const imported = await request.post('/import', {
+    headers,
+    data: {
+      mode: 'merge',
+      format: 'json',
+      text: JSON.stringify({
+        version: 'yt-recs/1',
+        count: 1,
+        groups: [],
+        rules: [],
+        items: [item],
+      }),
+    },
+  })
+  expect(imported.ok()).toBeTruthy()
+  const rule = await request.post('/rules', {
+    headers,
+    data: { kind: 'channel', value: item.corrections.author },
+  })
+  expect(rule.ok()).toBeTruthy()
+  const path = async () => (await request.get('/path?topic=cartography', { headers })).json()
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const card = page.locator('article').filter({ hasText: title })
+  await expect(card.getByText('Excluded channel')).toBeVisible()
+  expect(await path()).toEqual([])
+  await card.getByRole('button', { name: 'Edit details' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Manual details').click()
+  const author = dialog.getByLabel('Author', { exact: true })
+  await expect(author).toHaveValue(item.corrections.author)
+  await expect(dialog.getByLabel('Metadata title', { exact: true })).toHaveValue(otherEdits.title)
+  await expect(dialog.getByLabel('Published', { exact: true })).toHaveValue(otherEdits.published)
+  await dialog.getByRole('button', { name: 'Reset Author to source' }).click()
+  await expect(author).toHaveValue(item.metadata.author)
+  await dialog.getByText('Save details').click()
+  await expect(dialog).toBeHidden()
+  await expect(card.getByText('Excluded channel')).toHaveCount(0)
+  expect(await path()).toEqual([expect.objectContaining({ title })])
+  const { items } = await (await request.get('/page?query=cartography', { headers })).json()
+  expect(items.find((row) => row.title === title)).toMatchObject({
+    corrections: otherEdits,
+    creator: '',
+    media_type: 'film',
+    url: null,
+  })
 })

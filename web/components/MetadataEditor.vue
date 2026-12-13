@@ -15,25 +15,24 @@ const fixes = defineModel('fixes', { required: true })
 const video = computed(() => !!props.item.youtube_id)
 const source = computed(() => ({ ...props.item.metadata, ...props.item.defaults }))
 const fields = computed(() => {
-  const description = ['description', 'Description']
-  if (!props.item.url && isScreen(props.mediaType))
-    return [
-      ...publisherFields(props.item),
-      ['language', 'Language'],
-      ['duration_seconds', 'Runtime (seconds)'],
-      description,
-    ]
+  const linked = props.item.url || video.value
+  const manualScreen = !linked && isScreen(props.mediaType)
+  const titleLabel = video.value ? 'Video title' : linked ? 'Page title' : 'Metadata title'
   return [
-    ...(props.item.url || video.value
-      ? [['title', video.value ? 'Video title' : 'Page title']]
-      : []),
+    ['title', titleLabel],
     ...publisherFields(props.item),
     ['author', video.value ? 'Uploader' : 'Author'],
     ['language', 'Language'],
     ['published', 'Published'],
-    ['duration_seconds', 'Duration (seconds)'],
-    description,
-  ]
+    ['duration_seconds', manualScreen ? 'Runtime (seconds)' : 'Duration (seconds)'],
+    ['description', 'Description'],
+  ].filter(([key]) => {
+    // Retain corrections and unsaved edits even when a change of type hides empty fields.
+    if (props.item.metadata?.[key] != null || key in fixes.value) return true
+    if (key === 'title') return linked
+    if (key === 'author' || key === 'published') return !manualScreen
+    return true
+  })
 })
 
 // Keep edits separate so background refreshes can update untouched fields.
