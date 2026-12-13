@@ -462,6 +462,112 @@ class ScreenAgentTests(LibraryCase):
         self.owner.post(f"/recycle/{record['id']}").raise_for_status()
         self.assertIsNone(self.db.items()[0]["screen"])
 
+    def test_recycled_screen_aliases_stay_blocked_until_owner_decides(self):
+        match = dict(provider="TMDB", tmdb_type="movie", source_id="51", title="First")
+        film = dict(title="First", media_type="film", reason="Cinema")
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[PICK["url"]],
+                title="First",
+                media_type="film",
+                rating="like",
+                screen=dict(match, wikidata_id="Q51"),
+            ),
+        ).raise_for_status()
+        aliases = [
+            dict(film, url="https://m.imdb.com/title/tt1234567?ref_=abc"),
+            dict(film, url="https://example.org/movie", screen=match),
+            dict(
+                film,
+                url="https://example.org/wiki",
+                screen=dict(provider="Wikidata", source_id="Q51", title="First"),
+            ),
+            dict(
+                film,
+                url="https://example.org/imdb",
+                screen=dict(match, source_id="52", imdb_id="tt1234567"),
+            ),
+        ]
+        distinct = [
+            dict(film, url="https://example.org/unrelated"),
+            dict(
+                film,
+                url="https://example.org/series",
+                media_type="tv_show",
+                screen=dict(match, tmdb_type="tv"),
+            ),
+        ]
+
+        def preview(items):
+            return [
+                row["status"] for row in self.call("check_media_candidates", items=items)["result"]
+            ]
+
+        self.assertEqual(preview(aliases), ["known"] * len(aliases))
+        self.call("recycle_media", item_id=1, edit_version=0)
+        self.assertEqual(preview(aliases + distinct), ["blocked"] * len(aliases) + ["eligible"] * 2)
+        rows = self.call("recommend_media", items=aliases)["result"]
+        self.assertTrue(all(not r["inserted"] and r["blocked"] == "In recycle bin" for r in rows))
+        self.assertFalse(self.db.items())
+        [record] = self.owner.get("/recycle").json()
+        self.owner.post(f"/recycle/{record['id']}").raise_for_status()
+        [restored] = self.db.items()
+        self.assertEqual(restored["rating"], "like")
+        self.assertEqual(preview(aliases), ["known"] * len(aliases))
+        self.call("recycle_media", item_id=1, edit_version=restored["edit_version"])
+        [record] = self.owner.get("/recycle").json()
+        self.owner.delete(f"/recycle/{record['id']}").raise_for_status()
+        for alias in aliases:
+            self.assertEqual(preview([alias]), ["eligible"])
+        self.assertTrue(self.call("recommend_media", items=aliases[:1])["result"][0]["inserted"])
+
+    def test_recycled_direct_imdb_and_title_only_work_keep_their_identities(self):
+        self.owner.post(
+            "/items",
+            json=dict(urls=[PICK["url"]], media_type="tv_show", title="Signals", rating=None),
+        ).raise_for_status()
+        self.owner.post(
+            "/items",
+            json=dict(
+                urls=[],
+                media_type="book",
+                title="The Book",
+                creator="A Writer",
+                release_year=2000,
+                rating=None,
+            ),
+        ).raise_for_status()
+        for item_id in (1, 2):
+            self.call("recycle_media", item_id=item_id, edit_version=0)
+        book = dict(
+            url="https://example.org/book",
+            media_type="book",
+            title="THE  BOOK",
+            creator="a writer",
+            release_year=2000,
+            reason="Reading",
+        )
+        items = [
+            dict(PICK, url="https://example.org/show", screen=dict(SHOW, imdb_id="tt1234567")),
+            book,
+            dict(book, release_year=2001, url="https://example.org/other"),
+        ]
+        preview = self.call("check_media_candidates", items=items)["result"]
+        self.assertEqual([r["status"] for r in preview], ["blocked", "blocked", "eligible"])
+        saved = self.call("recommend_media", items=items)["result"]
+        self.assertEqual([r["inserted"] for r in saved], [False, False, True])
+
+    def test_recycled_youtube_link_remains_blocked_by_video_id(self):
+        video = dict(url="https://youtu.be/abcdefghijk", title="Lecture", reason="Topic")
+        self.call("recommend_videos", videos=[video])
+        self.call("recycle_media", item_id=1, edit_version=0)
+        alias = dict(video, url="https://www.youtube.com/watch?v=abcdefghijk&t=30")
+        for tool in ("check_candidates", "recommend_videos"):
+            [result] = self.call(tool, videos=[alias])["result"]
+            self.assertEqual(result["blocked"], "In recycle bin")
+        self.assertFalse(self.db.items())
+
     def test_recycle_survives_history_rotation_and_is_owner_only(self):
         self.call("recommend_media", items=[PICK])
         self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()

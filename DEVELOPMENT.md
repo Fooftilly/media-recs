@@ -373,7 +373,10 @@ The independent saved_views, watch_later and recycle tables store owner state.
 They invalidate the overview on writes. Item deletion cascades to queue entries.
 Agent edits and recycling require the item edit version and commit with
 the audit record. Keep item deletions out of undo history rotation. Only the
-owner can restore or purge them. Keep undo histories for agent edits and
+owner can restore or purge them. Each agent deletion captures one item.
+Compare its saved URL, YouTube ID, screen identities and title-only work key
+during candidate preview and save. Use the same matching rules as active items.
+Keep undo histories for agent edits and
 other owner actions separate. Page through the combined history 50 at a time.
 The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.

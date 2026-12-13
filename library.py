@@ -242,30 +242,55 @@ def screen_claims(screen: media.ScreenMatch | None, url: str | None):
     return claims
 
 
-def screen_item(db, claims, *, exclude_id=0):
-    """Look up a provider identity or an explicit cross-provider link."""
+def screen_predicates(claims):
+    """Match the same screen IDs on active items and saved recycle snapshots."""
     provider = claims.get("provider")
     wikidata = claims.get("wikidata")
     if provider or wikidata:
-        found = db.execute(
-            """SELECT id FROM items WHERE id!=? AND screen!='null' AND (
+        yield (
+            """screen!='null' AND (
                 (json_extract(screen,'$.provider')=? AND json_extract(screen,'$.tmdb_type') IS ?
                  AND json_extract(screen,'$.source_id')=?)
                 OR CASE WHEN json_extract(screen,'$.provider')='Wikidata'
                         THEN json_extract(screen,'$.source_id')
-                        ELSE json_extract(screen,'$.wikidata_id') END = ?)
-                LIMIT 1""",
-            (exclude_id, *(provider or (None, None, None)), wikidata),
+                        ELSE json_extract(screen,'$.wikidata_id') END = ?)""",
+            (*(provider or (None, None, None)), wikidata),
+        )
+    if imdb := claims.get("imdb"):
+        yield (
+            """(screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
+                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?)""",
+            (imdb, imdb),
+        )
+
+
+def screen_item(db, claims, *, exclude_id=0):
+    for predicate, values in screen_predicates(claims):
+        found = db.execute(
+            f"SELECT id FROM items WHERE id!=? AND ({predicate}) LIMIT 1",
+            (exclude_id, *values),
         ).fetchone()
         if found:
             return found
-    if imdb := claims.get("imdb"):
-        return db.execute(
-            """SELECT id FROM items WHERE id!=? AND (
-                (screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
-                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?)) LIMIT 1""",
-            (exclude_id, imdb, imdb),
-        ).fetchone()
+
+
+def recycled_candidate(db, column, key, work_key, claims):
+    # Each agent deletion captures one item. Only title-only rows have a work_key.
+    predicates = [f"{column}=?", "work_key=?"]
+    params = [key, work_key]
+    for predicate, values in screen_predicates(claims):
+        predicates.append(predicate)
+        params.extend(values)
+    return db.execute(
+        f"""WITH deleted AS (
+            SELECT json_extract(data,'$.items[0].youtube_id') AS youtube_id,
+                   json_extract(data,'$.items[0].url') AS url,
+                   json_extract(data,'$.items[0].work_key') AS work_key,
+                   json_extract(data,'$.items[0].screen') AS screen
+            FROM recycle WHERE action='agent delete'
+        ) SELECT 1 FROM deleted WHERE {" OR ".join(predicates)} LIMIT 1""",
+        params,
+    ).fetchone()
 
 
 def candidate_details(db, policy, key, kind, candidate, group):
@@ -279,14 +304,14 @@ def candidate_details(db, policy, key, kind, candidate, group):
     identities = {key, *claims.items()}
     if not existing:
         existing = screen_item(db, claims)
+    identity = media.work_key(
+        media.classify(candidate.media_type, kind),
+        candidate.title,
+        candidate.creator,
+        candidate.release_year,
+        screen,
+    )
     if not existing:
-        identity = media.work_key(
-            media.classify(candidate.media_type, kind),
-            candidate.title,
-            candidate.creator,
-            candidate.release_year,
-            screen,
-        )
         existing = db.execute("SELECT id FROM items WHERE work_key=?", (identity,)).fetchone()
     topics = [tag_name(t) for t in candidate.topics]
     block = catalog.excluded(
@@ -307,17 +332,7 @@ def candidate_details(db, policy, key, kind, candidate, group):
         if kind == "video"
         else (creator,),
     )
-    # Do not let a subsequent recommendation occupy the unique link while
-    # the owner is deciding whether to restore an agent-recycled item.
-    if (
-        not block
-        and not existing
-        and db.execute(
-            f"""SELECT 1 FROM recycle WHERE action='agent delete'
-            AND json_extract(data,'$.items[0].{column}')=? LIMIT 1""",
-            (key,),
-        ).fetchone()
-    ):
+    if not block and not existing and recycled_candidate(db, column, key, identity, claims):
         block = "In recycle bin"
     return topics, block, existing, identities
 

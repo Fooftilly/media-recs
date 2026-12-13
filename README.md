@@ -572,8 +572,11 @@ Supply only the title, creator, release_year, media_type or complete screen
 match to replace. Setting `screen` to null or changing type clears the match.
 Agents cannot clear tracked episodes. For requested deletions, use
 `recycle_media` with the same ID and version. Re-read after any conflict.
-Agents cannot recommend the same link again while the item they recycled
-is awaiting an owner decision. Restoring an item skips groups that no longer exist.
+When an agent moves an item to the recycle bin, preview and save still
+check for duplicates. This includes alternate links with the same YouTube,
+IMDb or provider ID. For items without links, the check uses the media type,
+title, creator and year. Permanent deletion removes that restriction.
+Restoring an item skips groups that no longer exist.
 Refresh the client's tool list after updating.
 
 ### Recommendation workflow
