@@ -764,7 +764,11 @@ Use Filters to combine required, alternative and excluded tags (comma-separated)
 Save the current rules as a smart group or a search shortcut. Both refresh on
 open and as the library changes. Smart groups are computed views. Editing a
 regular group changes membership directly. Use the clock on a card to queue it.
-In Save for later, drag a card before another or use Up and Down.
+**Save for later**, **In progress**, **Blocked videos** and browsing from
+**Organize** keep the current media page. Saved searches and smart groups
+use their own filters. In **Save for later**, the count and Up and Down
+buttons follow the current media type. You can also drag a card before
+another. Open **All media** to see the full queue.
 
 Open Organize for health checks, tag cleanup, channel histories and the recycle
 bin. Creator histories include attributed media. YouTube channel IDs

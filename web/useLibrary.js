@@ -216,6 +216,11 @@ export function createLibrary() {
   return ui
 }
 
+// Built-in shortcuts stay on the current page. Routes and saved views set their own scope.
+export function applyPageFilters(ui, filters) {
+  applyView(ui, { media_type: ui.filters.media_type, ...filters })
+}
+
 export function applyView(ui, spec) {
   const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
   Object.assign(ui, {

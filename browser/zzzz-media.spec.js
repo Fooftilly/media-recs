@@ -163,6 +163,12 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
   await dialog.getByText('Save details').click()
   await expect(card.locator('.stamp')).toHaveText('Film')
   await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
+  await card.getByRole('button', { name: 'Edit details' }).click()
+  await dialog.getByLabel('Creator').clear()
+  await dialog.getByText('Linked source details').click()
+  await dialog.getByLabel('Uploader', { exact: true }).fill('Trailer uploader')
+  await dialog.getByText('Save details').click()
+  await expect(card.locator('.byline')).toHaveText('Film · 2022')
 })
 
 test('resetting web publisher corrections restores the creator and clears an exclusion', async ({
@@ -381,6 +387,7 @@ test('resetting an archived author restores a title-only film to its learning pa
   await page.getByText('Open library').click()
   const card = page.locator('article').filter({ hasText: title })
   await expect(card.getByText('Excluded channel')).toBeVisible()
+  await expect(card.locator('.byline')).toHaveText('Film · Wrong credit')
   expect(await path()).toEqual([])
   await card.getByRole('button', { name: 'Edit details' }).click()
   const dialog = page.getByRole('dialog')
@@ -394,6 +401,7 @@ test('resetting an archived author restores a title-only film to its learning pa
   await dialog.getByText('Save details').click()
   await expect(dialog).toBeHidden()
   await expect(card.getByText('Excluded channel')).toHaveCount(0)
+  await expect(card.locator('.byline')).toHaveText('Film · Original credit')
   expect(await path()).toEqual([expect.objectContaining({ title })])
   const { items } = await (await request.get('/page?query=cartography', { headers })).json()
   expect(items.find((row) => row.title === title)).toMatchObject({
@@ -402,4 +410,71 @@ test('resetting an archived author restores a title-only film to its learning pa
     media_type: 'film',
     url: null,
   })
+})
+
+test('shortcuts and Organize stay on the media page while saved views use their own scope', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  async function post(path, data) {
+    const res = await request.post(path, { headers, data })
+    expect(res.ok()).toBeTruthy()
+    return res.json()
+  }
+  const tag = 'lunar-survey'
+  const creator = 'Lunar Survey Studio'
+  for (const [title, media_type] of [
+    ['Lunar East', 'film'],
+    ['Lunar book', 'book'],
+    ['Lunar West', 'film'],
+  ]) {
+    const [{ id }] = await post('/items', {
+      urls: [],
+      title,
+      media_type,
+      creator,
+      tags: [tag],
+      rating: null,
+    })
+    await post('/later/' + id, { action: 'add' })
+  }
+  await post('/views', { name: 'All lunar titles', kind: 'smart', spec: { tags_all: tag } })
+  await page.goto('/#/media/film')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
+  const later = shortcuts.getByText('Save for later')
+  const titles = page.locator('article .title')
+  await later.click()
+  await expect(page).toHaveURL(/#\/media\/film$/)
+  await expect(later.locator('b')).toHaveText('2')
+  await expect(titles).toHaveText(['Lunar East', 'Lunar West'])
+  await button('Down').first().click()
+  await expect(titles).toHaveText(['Lunar West', 'Lunar East'])
+  for (const blocked of [true, false]) {
+    await button('Blocked videos').click()
+    await expect(button('Blocked videos')).toHaveAttribute('aria-pressed', String(blocked))
+    await expect(page).toHaveURL(/#\/media\/film$/)
+  }
+  await button('Organize').click()
+  await page.getByRole('button', { name: /^Untagged ·/ }).click()
+  await expect(button('Clear view')).toBeVisible()
+  await expect(page).toHaveURL(/#\/media\/film$/)
+  for (const [section, search, value, browse] of [
+    ['Creators', 'Search channels', creator, 'Browse creator'],
+    ['Tags', 'Search tags', tag, 'Browse tag'],
+  ]) {
+    await button('Organize').click()
+    await button(section).click()
+    await page.getByPlaceholder(search).fill(value)
+    await page.getByRole('button', { name: new RegExp('^' + value) }).click()
+    await button(browse).click()
+    await expect(titles).toHaveText(['Lunar West', 'Lunar East'])
+    await expect(page).toHaveURL(/#\/media\/film$/)
+  }
+  await button('All lunar titles').click()
+  await expect(page).toHaveURL(/#\/media\/all$/)
+  await expect(titles).toHaveText(['Lunar West', 'Lunar book', 'Lunar East'])
 })

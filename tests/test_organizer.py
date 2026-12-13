@@ -252,6 +252,30 @@ class OrganizerTests(LibraryCase):
         self.assertEqual(self.revert().status_code, 400)
         self.assertEqual(self.owner.get("/page?tag=Art").json()["total"], 1)
 
+    def test_queue_count_and_neighbors_follow_the_media_page(self):
+        for kind in ("book", "film", "paper", "tv_show"):
+            self.owner.post(
+                "/items", json=dict(urls=[], media_type=kind, title=kind, rating=None)
+            ).raise_for_status()
+        for item in range(1, 7):
+            self.owner.post(f"/later/{item}", json={"action": "add"}).raise_for_status()
+        page = self.owner.get("/library?later=true&media_type=reading").json()
+        self.assertEqual(page["later"], 2)
+        first, last = page["items"]
+        self.assertFalse(first["later_previous"])
+        self.assertFalse(last["later_next"])
+        self.assertTrue(first["later_next"])
+        self.assertTrue(last["later_previous"])
+        self.owner.post(
+            "/later/3", json=dict(action="down", media_type="reading")
+        ).raise_for_status()
+        queue = self.owner.get("/library?later=true").json()
+        self.assertEqual(queue["later"], 6)
+        self.assertEqual([row["id"] for row in queue["items"]], [1, 2, 5, 4, 3, 6])
+        self.assertEqual(
+            self.owner.post("/later/3", json=dict(action="up", media_type="film")).status_code, 400
+        )
+
     def test_queue_keyboard_move_across_pages(self):
         self.owner.post(
             "/items", json={"urls": [PAGE + str(i) for i in range(9)], "rating": "neutral"}

@@ -147,7 +147,7 @@ def dashboard(db, group_id, blocked, media_type):
             count(*) FILTER(WHERE status='dismissed') dismissed FROM items""").fetchone()
     )
     return dict(
-        **organizer.overview(db),
+        **organizer.overview(db, media_type),
         scope=group_id,
         blocked_scope=blocked,
         media_scope=media_type,
@@ -184,12 +184,13 @@ def browse(library, params, *, overview):
         ]
         items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
         rows = {item["id"]: item for item in items}
+        scope, scope_args = organizer.queue_scope(params.media_type)
         for row in db.execute(
             f"""SELECT w.item_id,
-               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position<w.position AND NOT {BLOCKED_VIDEO}) AS has_previous,
-               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position>w.position AND NOT {BLOCKED_VIDEO}) AS has_next
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position<w.position AND {scope}) AS has_previous,
+               EXISTS(SELECT 1 FROM watch_later JOIN items ON items.id=item_id WHERE position>w.position AND {scope}) AS has_next
                FROM watch_later w WHERE item_id IN (SELECT value FROM json_each(?))""",
-            (json.dumps(ids),),
+            (*scope_args, *scope_args, json.dumps(ids)),
         ):
             rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))

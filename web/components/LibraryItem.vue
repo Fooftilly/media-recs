@@ -18,7 +18,7 @@ function byline(item) {
   if (isScreen(item.media_type))
     return [
       mediaLabels[item.media_type],
-      item.work_credit || item.screen?.network,
+      item.work_credit || (!item.youtube_id && item.metadata.author) || item.screen?.network,
       item.release_year || item.screen?.year,
     ]
       .filter(Boolean)
@@ -49,8 +49,8 @@ function remove(item) {
       ui.toggle(item, false)
     })
 }
-function later(action, target) {
-  ui.change('/later/' + props.item.id, 'POST', { action, target })
+function later(action) {
+  ui.change('/later/' + props.item.id, 'POST', { action, media_type: ui.filters.media_type })
 }
 function startDrag(e) {
   if (!ui.filters.later || ui.writing || !ui.pageReady) return

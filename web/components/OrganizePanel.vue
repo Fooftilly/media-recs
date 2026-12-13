@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { applyView, useLibrary } from '../useLibrary'
+import { applyPageFilters, useLibrary } from '../useLibrary'
 import { useReport } from '../useReport'
 import BlockSource from './BlockSource.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
@@ -66,7 +66,7 @@ function changeTag(drop) {
       {{ data.summary.tags }} tags · {{ data.summary.with_metadata }} with metadata
     </p>
     <div class="grid">
-      <button v-for="(title, k) in issues" :key="k" @click="applyView(ui, { health: k })">
+      <button v-for="(title, k) in issues" :key="k" @click="applyPageFilters(ui, { health: k })">
         {{ title }} · {{ data.health[k] }}
       </button>
     </div>
@@ -87,7 +87,7 @@ function changeTag(drop) {
   <template v-else-if="creator">
     <div class="actions">
       <button @click="creator = ''">Back to creators</button
-      ><button @click="applyView(ui, { creator })">Browse creator</button>
+      ><button @click="applyPageFilters(ui, { creator })">Browse creator</button>
       <BlockSource
         v-if="creator.startsWith('id:')"
         kind="channel"
@@ -109,7 +109,7 @@ function changeTag(drop) {
           v-model.trim="target"
         /><button :disabled="!target" @click="changeTag(false)">Rename or merge</button
         ><button class="danger" @click="changeTag(true)">Remove everywhere</button
-        ><button @click="applyView(ui, { tag })">Browse tag</button>
+        ><button @click="applyPageFilters(ui, { tag })">Browse tag</button>
       </div>
       <div v-for="row in data" :key="row.name" class="actions row">
         <button

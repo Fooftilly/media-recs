@@ -21,7 +21,7 @@ import {
   Bot,
   Settings2,
 } from '@lucide/vue'
-import { applyView, useLibrary, libraryTabs } from '../useLibrary'
+import { applyPageFilters, applyView, useLibrary, libraryTabs } from '../useLibrary'
 const ui = useLibrary()
 const icons = {
   all: Library,
@@ -46,10 +46,8 @@ function navigate(key, value) {
   ui[key] = value
   emit('navigate')
 }
-function toggleProgress() {
-  const spec = ui.filters.media_type ? { media_type: ui.filters.media_type } : {}
-  if (ui.filters.status !== 'in_progress') spec.status = 'in_progress'
-  applyView(ui, spec)
+function shortcut(filters) {
+  applyPageFilters(ui, filters)
   emit('navigate')
 }
 function open(view) {
@@ -82,28 +80,18 @@ function forget(view) {
       </button>
     </nav>
     <nav aria-label="Shortcuts">
-      <button :aria-pressed="ui.filters.status === 'in_progress'" @click="toggleProgress">
+      <button
+        :aria-pressed="ui.filters.status === 'in_progress'"
+        @click="shortcut(ui.filters.status === 'in_progress' ? {} : { status: 'in_progress' })"
+      >
         <Clock />In progress
       </button>
-      <button
-        :aria-pressed="!!ui.filters.later"
-        @click="
-          () => {
-            applyView(ui, { later: true })
-            emit('navigate')
-          }
-        "
-      >
+      <button :aria-pressed="!!ui.filters.later" @click="shortcut({ later: true })">
         <Clock />Save for later <b>{{ ui.info.later || 0 }}</b>
       </button>
       <button
         :aria-pressed="!!ui.filters.blocked"
-        @click="
-          () => {
-            applyView(ui, ui.filters.blocked ? {} : { blocked: true })
-            emit('navigate')
-          }
-        "
+        @click="shortcut(ui.filters.blocked ? {} : { blocked: true })"
       >
         <Ban />Blocked videos
       </button>
