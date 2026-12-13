@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.3.1
+// @version      2.4.0
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -520,40 +520,112 @@
       return null
     }
   }
+  const cardSelector =
+    'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
+  const cardStyle = element('style')
+  cardStyle.textContent = `
+    :where(.yt-recs-thumbnail){position:relative}
+    .yt-recs-card{
+      display:inline-grid;place-items:center;box-sizing:border-box;width:32px;height:32px;
+      margin:0;padding:0;border:none;border-radius:50%;cursor:pointer;
+      color:white;background:rgba(0,0,0,.65);vertical-align:middle
+    }
+    .yt-recs-thumbnail > .yt-recs-card{position:absolute;top:4px;left:4px;z-index:3}
+    .yt-recs-card svg{width:22px;height:22px;pointer-events:none}
+    .yt-recs-card span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .yt-recs-card:hover,.yt-recs-card:focus-visible{background:rgba(0,0,0,.9)}
+    .yt-recs-card:focus-visible{outline:2px solid white;box-shadow:0 0 0 4px black}
+    .yt-recs-card:disabled{cursor:progress}
+    .yt-recs-card[data-state=saved]{background:#116448}
+    .yt-recs-card[data-state=retry]{background:#922b20}
+    @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)){
+      .yt-recs-thumbnail > .yt-recs-card[data-state=save]{opacity:0;pointer-events:none}
+      :is(${cardSelector}):is(:hover,:focus-within) .yt-recs-card[data-state=save]{opacity:1;pointer-events:auto}
+    }
+  `
+  document.head.append(cardStyle)
+
+  function thumbnailFrame(card) {
+    const image =
+      card.querySelector(
+        'ytd-thumbnail,yt-thumbnail-view-model,a#thumbnail,a.yt-lockup-view-model__content-image,.media-item-thumbnail-container,ytm-thumbnail-cover',
+      ) || card.querySelector('a[href*="/watch?"] img,a[href*="/shorts/"] img')
+    // A save button must be a sibling of the thumbnail link, never inside it.
+    return image?.closest('a')?.parentElement || image
+  }
+
+  const icons = {
+    save: 'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z M9 10h6 M12 7v6',
+    saving: 'M5 12h.5 M12 12h.5 M19 12h.5',
+    saved: 'M4 12l5 5L20 6',
+    queued: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 6v6l4 2',
+    retry: 'M20 10a8 8 0 1 0 0 5 M20 4v6h-6',
+  }
+  function cardIndicator(button) {
+    const ns = 'http://www.w3.org/2000/svg'
+    const svg = document.createElementNS(ns, 'svg')
+    const path = document.createElementNS(ns, 'path')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('aria-hidden', 'true')
+    path.setAttribute('fill', 'none')
+    path.setAttribute('stroke', 'currentColor')
+    path.setAttribute('stroke-width', '2')
+    path.setAttribute('stroke-linecap', 'round')
+    path.setAttribute('stroke-linejoin', 'round')
+    svg.append(path)
+    const caption = element('span')
+    caption.setAttribute('aria-live', 'polite')
+    button.append(svg, caption)
+    return (state, text) => {
+      button.dataset.state = state
+      path.setAttribute('d', icons[state])
+      button.title = caption.textContent = text
+    }
+  }
+
   // Keep pairing state off the page and discard it with each removed card.
-  const cardPairings = new WeakMap()
+  // YouTube may replace a thumbnail while its save is pending.
+  const cardStates = new WeakMap()
   function cards() {
     if (!/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) return
     const pairing = { key: keyNow(), id: pairingId() }
-    const selector =
-      'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
-    for (const card of document.querySelectorAll(selector)) {
-      if (card.parentElement?.closest(selector)) continue
+    for (const card of document.querySelectorAll(cardSelector)) {
+      if (card.parentElement?.closest(cardSelector) || card.closest('a')) continue
       const anchor = () =>
         card.querySelector(
           'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
         )
       const id = resultId(anchor())
-      const old = card.querySelector(':scope > .yt-recs-card')
-      const previous = cardPairings.get(old)
+      const frame = thumbnailFrame(card)
+      const host = frame || card
+      const previous = cardStates.get(card)
+      const old = previous?.button
+      const mounted = card.querySelector('.yt-recs-card')
+      if (mounted && mounted !== old) mounted.remove()
+      if (id && frame && !frame.classList.contains('yt-recs-thumbnail'))
+        frame.classList.add('yt-recs-thumbnail')
       if (
         old &&
         old.dataset.id === id &&
         previous?.key === pairing.key &&
         previous.id === pairing.id
-      )
+      ) {
+        if (old.parentElement !== host) host.append(old)
         continue
+      }
       old?.remove()
-      if (!id) continue
+      if (!id) {
+        cardStates.delete(card)
+        continue
+      }
       const button = document.createElement('button')
       let rejected
-      cardPairings.set(button, pairing)
+      cardStates.set(card, { button, ...pairing })
       button.className = 'yt-recs-card'
       button.type = 'button'
       button.dataset.id = id
-      button.style.cssText =
-        'position:relative;z-index:2;background:#116448;color:white;border:0;border-radius:16px;padding:7px 12px;cursor:pointer'
-      button.textContent = label
+      const indicate = cardIndicator(button)
+      indicate('save', label)
       button.addEventListener('click', async (event) => {
         event.stopPropagation()
         event.preventDefault()
@@ -564,25 +636,27 @@
         if (!key || resultId(anchor()) !== id) return
         // First use may have paired this button while the prompt was open.
         const generation = pairingId()
-        cardPairings.set(button, { key, id: generation })
+        cardStates.set(card, { button, key, id: generation })
         const paired = () => key === keyNow() && generation === pairingId()
-        const active = () => paired() && button.isConnected && resultId(anchor()) === id
+        const active = () =>
+          paired() && cardStates.get(card)?.button === button && resultId(anchor()) === id
         rejected = undefined
         button.disabled = true
+        indicate('saving', 'Saving…')
         try {
           const title = card.querySelector('#video-title,#video-title-link,h3')?.textContent || ''
           const added = await save(key, id, Array.from(title.trim()).slice(0, 250).join(''))
-          if (active()) button.textContent = message(added)
+          if (active()) indicate(added === null ? 'queued' : 'saved', message(added))
         } catch (status) {
           if (!active()) return
           if (status === 401) rejected = key
-          button.textContent = notice(status) + ' · Retry'
+          indicate('retry', notice(status) + ' · Retry')
         } finally {
           button.disabled = false
           if (!paired()) cards()
         }
       })
-      card.append(button)
+      host.append(button)
     }
   }
 

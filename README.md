@@ -321,7 +321,12 @@ close the library tab after setup.
    the browser key into the first-use prompt and allow the manager to
    contact `127.0.0.1` if it asks. Later saves take one click.
 
-The button follows watch pages, Shorts and live videos, including supported
+On search and channel pages, hover over a video or use Tab to reveal the
+bookmark in the upper-left corner of its thumbnail. Tap the bookmark directly
+on a touchscreen. A check mark means the video is saved, a clock means it is
+queued offline, and a circular arrow lets you retry. Hover over the icon for details.
+
+The player button follows watch pages, Shorts and live videos, including supported
 video links on mobile YouTube and YouTube Music. By default, only a click sends the video
 ID and, when available, a matching title. Playlist IDs and timestamps stay
 in the browser. The new item is **Unrated** and **pending**. Existing links

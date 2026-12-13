@@ -76,6 +76,123 @@ async function click(page, label) {
   await page.mouse.click(x, y)
 }
 
+test('channel thumbnail save stays opposite Watch Later and does not open the link', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, '@lab', {}, () => ({ inserted: true }))
+  await page.evaluate((id) => {
+    const item = document.createElement('ytd-rich-item-renderer')
+    item.innerHTML = `<yt-lockup-view-model style="display:block;padding:12px;width:320px">
+      <div style="position:relative">
+        <a class="yt-lockup-view-model__content-image" href="/watch?v=${id}">
+          <yt-thumbnail-view-model style="display:block;height:180px;background:#888"></yt-thumbnail-view-model>
+        </a>
+        <button style="position:absolute;right:4px;top:4px">Watch Later</button>
+      </div>
+      <h3><a href="/watch?v=${id}">Network talk</a></h3></yt-lockup-view-model>`
+    item.addEventListener('click', () => (window.opened = true))
+    document.querySelector('ytd-video-renderer').replaceWith(item)
+  }, second)
+  const thumbnail = page.locator('yt-thumbnail-view-model')
+  const button = page.getByRole('button', { name: 'Save to media-recs' })
+  const before = await page.locator('h3').boundingBox()
+  await expect(button).toHaveCSS('opacity', '0')
+  await thumbnail.hover()
+  await expect(button).toHaveCSS('opacity', '1')
+  await expect(button).toHaveAttribute('title', 'Save to media-recs')
+  await expect(button.locator('svg')).toBeVisible()
+  await expect(page.locator('a .yt-recs-card')).toHaveCount(0)
+  const box = await thumbnail.boundingBox()
+  expect(await button.boundingBox()).toEqual({ x: box.x + 4, y: box.y + 4, width: 32, height: 32 })
+  expect(await page.locator('h3').boundingBox()).toEqual(before)
+  await button.click()
+  await expect(page.locator('.yt-recs-card')).toHaveAccessibleName('✓ Saved to media-recs')
+  expect(await page.evaluate(() => window.opened)).toBeFalsy()
+  expect(await page.evaluate(() => window.sent)).toEqual([
+    { video_id: second, title: 'Network talk', key: 'Bearer ' + original },
+  ])
+  await page.getByRole('button', { name: 'Watch Later' }).click()
+  expect(await page.evaluate(() => window.opened)).toBe(true)
+})
+
+test('search thumbnail save supports keyboard focus and recycled video cards', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
+  await page.evaluate((id) => {
+    const thumb = document.createElement('ytd-thumbnail')
+    thumb.style.cssText = 'display:block;width:240px;height:135px'
+    thumb.innerHTML = `<a id="thumbnail" href="/watch?v=${id}">Preview</a>`
+    document.querySelector('ytd-video-renderer').prepend(thumb)
+  }, first)
+  const button = page.locator('ytd-thumbnail > .yt-recs-card')
+  await expect(button).toHaveCount(1)
+  await page.locator('#thumbnail').focus()
+  await page.keyboard.press('Tab')
+  await expect(button).toBeFocused()
+  await expect(button).toHaveCSS('opacity', '1')
+  await page.keyboard.press('Enter')
+  await expect(button).toHaveAccessibleName('✓ Saved to media-recs')
+  await page.evaluate((id) => {
+    for (const link of document.querySelectorAll('a')) link.href = '/watch?v=' + id
+  }, second)
+  await expect(button).toHaveAccessibleName('Save to media-recs')
+  await page.locator('ytd-thumbnail').hover()
+  await button.click()
+  expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([
+    first,
+    second,
+  ])
+})
+
+test('replacing a thumbnail keeps an in-flight save on the same card', async ({
+  page,
+  request,
+}) => {
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  await fixture(page, request, '@lab/videos', {}, async () => {
+    await held
+    return { inserted: true }
+  })
+  await page.locator('ytd-video-renderer').evaluate((card) => {
+    const thumb = document.createElement('ytd-thumbnail')
+    thumb.style.cssText = 'display:block;width:240px;height:135px'
+    card.prepend(thumb)
+  })
+  const button = page.locator('ytd-thumbnail > .yt-recs-card')
+  await page.locator('ytd-thumbnail').hover()
+  await button.click()
+  await expect(button).toBeDisabled()
+  await page.locator('ytd-thumbnail').evaluate((thumb) => thumb.replaceWith(thumb.cloneNode(false)))
+  release()
+  await expect(button).toHaveAccessibleName('✓ Saved to media-recs')
+  await expect(page.locator('.yt-recs-card')).toHaveCount(1)
+  expect(await sent(page)).toEqual(['save'])
+})
+
+test.describe('touchscreen', () => {
+  test.use({ hasTouch: true, isMobile: true })
+  test('thumbnail save is visible and works on the first tap', async ({ page, request }) => {
+    await fixture(page, request, '@lab/videos', {}, () => ({ inserted: false }))
+    await page.evaluate((id) => {
+      const item = document.createElement('ytm-video-with-context-renderer')
+      item.style.display = 'block'
+      item.innerHTML = `<a class="media-item-thumbnail-container" style="display:block;width:280px;height:160px" href="/watch?v=${id}"></a><h3>Talk</h3>`
+      document.querySelector('ytd-video-renderer').replaceWith(item)
+    }, first)
+    const button = page.locator('ytm-video-with-context-renderer .yt-recs-card')
+    await expect(button).toHaveCSS('opacity', '1')
+    const box = await page.locator('.media-item-thumbnail-container').boundingBox()
+    expect(await button.boundingBox()).toMatchObject({ x: box.x + 4, y: box.y + 4 })
+    await button.tap()
+    await expect(button).toHaveAccessibleName('✓ Already saved')
+    expect(await sent(page)).toEqual(['save'])
+  })
+})
+
 test('card save follows a replaced anchor', async ({ page, request }) => {
   await fixture(page, request, 'results?search_query=linux', {}, () => ({ inserted: true }))
   await page.locator('#video-title').evaluate((node) => node.replaceWith(node.cloneNode(true)))
