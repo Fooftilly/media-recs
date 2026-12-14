@@ -8,7 +8,7 @@ import MetadataQueue from './components/MetadataQueue.vue'
 import ItemMetadata from './components/ItemMetadata.vue'
 import RatingControls from './components/RatingControls.vue'
 import BulkControls from './components/BulkControls.vue'
-import { createLibrary, libraryKey } from './useLibrary'
+import { applyView, createLibrary, libraryKey, pageQuery } from './useLibrary'
 import { thumbnail } from './thumbnail'
 import { request } from './api'
 
@@ -588,4 +588,80 @@ test('a failed manual page lookup offers an owner retry even with automation ena
   await card.setProps({ item: { ...item, source: 'owner', automatic_metadata: 1 } })
   expect(card.text()).toContain('A retry is scheduled')
   expect(card.text()).not.toContain('Retry failed lookups')
+})
+
+test('media navigation preserves filters but resets the result window and selection', async () => {
+  const original = location.hash
+  window.history.replaceState(null, '', '#/media/video')
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  vi.stubGlobal(
+    'BroadcastChannel',
+    class {
+      close() {}
+    },
+  )
+  let ui
+  const wrapper = mount({
+    setup() {
+      ui = createLibrary()
+      return () => null
+    },
+  })
+  function navigate(type) {
+    window.history.replaceState(null, '', '#/media/' + type)
+    window.dispatchEvent(new Event('hashchange'))
+  }
+  try {
+    applyView(ui, {
+      media_type: 'video',
+      rating: 'like',
+      group_id: 7,
+      status: 'in_progress',
+      tag: 'network',
+      query: 'routing',
+      sort: 'Title',
+      live_status: 'not_live',
+      captions: 'saved',
+      transcript_text: 'router',
+    })
+    ui.activeView = 3
+    ui.page = 4
+    ui.span = 2
+    ui.checked = [1]
+    ui.versions = { 1: 4 }
+    ui.loadedQuery = pageQuery(ui)
+    const before = new URLSearchParams(pageQuery(ui))
+    ui.goToMedia('video')
+    expect(ui.page).toBe(4)
+    expect(ui.checked).toEqual([1])
+    expect(ui.activeView).toBe(3)
+    navigate('book')
+    expect(ui.page).toBe(1)
+    expect(ui.span).toBe(1)
+    expect(ui.checked).toEqual([])
+    expect(ui.versions).toEqual({})
+    expect(ui.activeView).toBeNull()
+    expect(ui.pageReady).toBe(false)
+    before.delete('span')
+    before.set('page', '1')
+    for (const type of ['book', 'reading', 'all', 'video']) {
+      navigate(type)
+      if (type === 'all') before.delete('media_type')
+      else before.set('media_type', type)
+      expect(Object.fromEntries(new URLSearchParams(pageQuery(ui)))).toEqual(
+        Object.fromEntries(before),
+      )
+    }
+    ui.group = 'ungrouped'
+    navigate('film')
+    expect(ui.group).toBe('ungrouped')
+    applyView(ui, { media_type: 'music', rating: 'unrated' })
+    expect(ui.filter).toBe('pending')
+    expect(ui.group).toBeNull()
+    expect(ui.query).toBe('')
+    expect(ui.filters).toEqual({ media_type: 'music' })
+  } finally {
+    wrapper.unmount()
+    window.history.replaceState(null, '', original || location.pathname)
+  }
 })
