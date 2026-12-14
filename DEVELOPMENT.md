@@ -209,6 +209,11 @@ any transaction. Keep the response a draft until owner save, validate type
 and provider on writes and archive imports, and keep it separate from link
 refreshes. The FTS projection indexes both. Type changes clear stale matches.
 The owner page hash selects the media scope for both paging and rating counts.
+Media navigation preserves all other active filters, search and sort; an actual
+scope change resets the result window, selection and active saved-view identity.
+Source-specific broadcast and transcript constraints remain usable across types
+with linked sources. Show a persistent control for reviewing or clearing them.
+Explicit saved views and shortcuts still replace the filter specification.
 
 Screen extensions use the existing JSON column. The optional fields do not
 require a schema change. `ScreenMatch` is the agent input contract. Only
