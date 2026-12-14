@@ -533,7 +533,7 @@ test('each health count opens the same number of results on Films and All readin
   }
 })
 
-test('media switches retain combined filters on desktop and mobile', async ({ page, request }) => {
+test('media switches preserve active filters', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer test-owner' }
   async function post(path, data) {
     const res = await request.post(path, { headers, data })
@@ -564,24 +564,36 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
     if (url.pathname === '/library' || url.pathname === '/page')
       queries.push(Object.fromEntries(url.searchParams))
   })
+  const latest = () => ({ media_type: 'all', ...queries.at(-1) })
   await page.goto('/#/media/video')
   await page.locator('input[type=password]').fill('test-owner')
   await page.getByText('Open library').click()
-  await page.getByRole('navigation', { name: 'Shortcuts' }).getByText('In progress').click()
-  await page.getByRole('navigation', { name: 'Library' }).getByText('Liked').click()
-  await page.getByRole('navigation', { name: 'Topics' }).getByText(name).click()
-  await page.getByRole('searchbox', { name: 'Search' }).fill(query)
-  await page.locator('button.filters').click()
-  await page.getByLabel('Tag', { exact: true }).fill(tag)
-  await page.getByRole('button', { name: 'Close panel' }).click()
-  await page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }).click()
+  const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
+  const library = page.getByRole('navigation', { name: 'Library' })
+  const topics = page.getByRole('navigation', { name: 'Topics' })
+  const search = page.getByRole('searchbox', { name: 'Search' })
+  const titleSort = page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' })
+  const selection = page.getByRole('region', { name: 'Selected links' })
   const titles = page.locator('article .title')
+  const filters = page.locator('button.filters')
+  const closePanel = page.getByRole('button', { name: 'Close panel' })
+
+  await shortcuts.getByText('In progress').click()
+  await library.getByText('Liked').click()
+  await topics.getByText(name).click()
+  await search.fill(query)
+  await filters.click()
+  await page.getByLabel('Tag', { exact: true }).fill(tag)
+  await closePanel.click()
+  await titleSort.click()
   await expect(titles).toHaveText([query + ' Video'])
   await page.locator('.select-page input').check()
-  await expect(page.getByRole('region', { name: 'Selected links' })).toBeVisible()
+  await expect(selection).toBeVisible()
+  await page.getByRole('link', { name: 'Videos', exact: true }).click()
+  await expect(selection).toBeVisible()
 
   async function check(scope, expected) {
-    await expect.poll(() => queries.at(-1)).toMatchObject({
+    await expect.poll(latest).toMatchObject({
       media_type: scope,
       rating: 'like',
       group_id: String(group.id),
@@ -592,18 +604,21 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
     })
     if (expected.length) await expect(titles).toHaveText(expected)
     else await expect(page.getByText('No matching items')).toBeVisible()
-    await expect(page.getByRole('searchbox', { name: 'Search' })).toHaveValue(query)
-    await expect(
-      page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }),
-    ).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByRole('region', { name: 'Selected links' })).toHaveCount(0)
+    await expect(search).toHaveValue(query)
+    await expect(titleSort).toHaveAttribute('aria-pressed', 'true')
+    await expect(selection).toHaveCount(0)
   }
   await page.getByRole('link', { name: 'Books', exact: true }).click()
   await check('book', [query + ' Book'])
+  await expect(library.getByText('Liked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(topics.getByText(name)).toHaveAttribute('aria-pressed', 'true')
+  await expect(shortcuts.getByText('In progress')).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('link', { name: 'Films', exact: true }).click()
   await check('film', [])
   await page.goBack()
   await check('book', [query + ' Book'])
+  await page.getByRole('link', { name: 'All media', exact: true }).click()
+  await check('all', [query + ' Book', query + ' Video'])
   await page.setViewportSize({ width: 360, height: 780 })
   const picker = page.locator('.media-filter')
   for (const [label, scope, expected] of [
@@ -614,15 +629,17 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
     await picker.getByRole('button', { name: label, exact: true }).click()
     await check(scope, expected)
   }
-  await page.locator('button.filters').click()
+  await filters.click()
   await page.getByRole('group', { name: 'Transcript', exact: true }).getByText('Saved').click()
-  await page.getByRole('button', { name: 'Close panel' }).click()
+  await closePanel.click()
   await picker.locator('summary').click()
   await picker.getByRole('button', { name: 'Book', exact: true }).click()
-  await expect(
-    page.getByText('Broadcast or transcript filters are active across media pages.'),
-  ).toBeVisible()
+  const sourceNotice = page.getByText('Broadcast or transcript filters are active across media pages.')
+  await expect(sourceNotice).toBeVisible()
+  await expect.poll(latest).toMatchObject({ media_type: 'book', captions: 'saved' })
   await expect(page.getByText('No matching items')).toBeVisible()
   await page.getByRole('button', { name: 'Clear source filters' }).click()
   await check('book', [query + ' Book'])
+  await expect(sourceNotice).toHaveCount(0)
+  expect(latest()).not.toHaveProperty('captions')
 })
