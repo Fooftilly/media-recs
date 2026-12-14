@@ -184,8 +184,15 @@ export function createLibrary() {
     reload()
   }
   function openPage() {
+    const type = routeFilters().media_type
+    if ((ui.filters.media_type || '') === (type || '')) return
+    const filters = { ...ui.filters }
+    if (type) filters.media_type = type
+    else delete filters.media_type
     clearSelection()
-    applyView(ui, routeFilters())
+    ui.filters = filters
+    ui.panel = ''
+    window.scrollTo(0, 0)
   }
   ui.goToMedia = (type) => {
     const hash = '#/media/' + (type || 'all')
