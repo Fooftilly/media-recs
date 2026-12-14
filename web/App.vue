@@ -48,6 +48,13 @@ const panels = {
 const filterCount = computed(
   () => Object.keys(ui.filters).filter((k) => k !== 'media_type' && ui.filters[k]).length,
 )
+const sourceFilterKeys = ['live_status', 'captions', 'transcript_text']
+const hasSourceFilters = computed(() => sourceFilterKeys.some((key) => ui.filters[key]))
+function clearSourceFilters() {
+  const filters = { ...ui.filters }
+  for (const key of sourceFilterKeys) delete filters[key]
+  ui.filters = filters
+}
 const small = window.matchMedia('(max-width: 840px)')
 const navigation = ref(!small.matches)
 function clearView() {
@@ -148,6 +155,11 @@ function deleteGroup() {
         </div>
       </div>
       <MediaPages />
+      <div v-if="hasSourceFilters" class="actions">
+        <p>Broadcast or transcript filters are active across media pages.</p>
+        <button @click="panel = 'Filters'">Review source filters</button>
+        <button @click="clearSourceFilters">Clear source filters</button>
+      </div>
       <div v-if="ui.filters.blocked" class="actions">
         <strong>Blocked videos</strong>
         <button @click="delete ui.filters.blocked">Back to library</button>
