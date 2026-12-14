@@ -118,10 +118,21 @@ class TransferTests(LibraryCase):
         self.assertEqual(self.call("get_item", item_id=1)["transcript"], "Specific caption content")
 
     def test_caption_language_codes_are_validated_before_fetch(self):
-        self.owner.post("/items", json={"urls": [VIDEO]}).raise_for_status()
+        self.owner.post("/items", json={"urls": [VIDEO], "rating": None}).raise_for_status()
         with patch("transfer.run_bounded") as runner:
             runner.return_value.returncode = 0
-            for language in ("en", "pt-BR", "es-419", "zh-Hant-TW"):
+            for language in (
+                "en",
+                "pt-BR",
+                "es-419",
+                "zh-Hant-TW",
+                "en-x-test",
+                "en-u-ca-gregory",
+                "en-a-foo-b-bar",
+                "EN-x-A",
+                "x-private",
+                "i-klingon",
+            ):
                 with self.subTest(language=language):
                     runner.return_value.stdout = f"Captions for {language}"
                     self.owner.post(
@@ -142,6 +153,13 @@ class TransferTests(LibraryCase):
                 "123",
                 "en-!",
                 "en-1234567890123456789",
+                "en-x",
+                "en-u",
+                "en-u-x-test",
+                "en-a-foo-b",
+                "x",
+                "en-x-",
+                "en-KK",
             ):
                 with self.subTest(language=language):
                     self.assertEqual(
