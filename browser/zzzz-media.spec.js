@@ -570,6 +570,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   await page.getByText('Open library').click()
   const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
   const library = page.getByRole('navigation', { name: 'Library' })
+  const liked = library.getByRole('button', { name: /^Liked(?:\s+\d+)?$/ })
   const topics = page.getByRole('navigation', { name: 'Topics' })
   const search = page.getByRole('searchbox', { name: 'Search' })
   const titleSort = page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' })
@@ -579,7 +580,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   const closePanel = page.getByRole('button', { name: 'Close panel' })
 
   await shortcuts.getByText('In progress').click()
-  await library.getByText('Liked').click()
+  await liked.click()
   await topics.getByText(name).click()
   await search.fill(query)
   await filters.click()
@@ -610,7 +611,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   }
   await page.getByRole('link', { name: 'Books', exact: true }).click()
   await check('book', [query + ' Book'])
-  await expect(library.getByText('Liked')).toHaveAttribute('aria-pressed', 'true')
+  await expect(liked).toHaveAttribute('aria-pressed', 'true')
   await expect(topics.getByText(name)).toHaveAttribute('aria-pressed', 'true')
   await expect(shortcuts.getByText('In progress')).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('link', { name: 'Films', exact: true }).click()
