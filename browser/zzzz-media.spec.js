@@ -532,3 +532,82 @@ test('each health count opens the same number of results on Films and All readin
     }
   }
 })
+
+test('media switches retain combined filters on desktop and mobile', async ({ page, request }) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  async function post(path, data) {
+    const res = await request.post(path, { headers, data })
+    expect(res.ok()).toBeTruthy()
+    return res.json()
+  }
+  const name = 'Filter persistence group'
+  const tag = 'persistent-filter'
+  const query = 'Persistent Grid'
+  const group = await post('/groups', { name })
+  for (const [media_type, title, urls] of [
+    ['video', query + ' Video', ['https://youtu.be/Persist0001']],
+    ['book', query + ' Book', []],
+  ]) {
+    const [{ id }] = await post('/items', {
+      urls,
+      title,
+      media_type,
+      group_id: group.id,
+      rating: 'like',
+      tags: [tag],
+    })
+    await post('/bulk', { ids: [id], action: 'status', value: 'in_progress' })
+  }
+  await page.goto('/#/media/video')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.getByRole('navigation', { name: 'Shortcuts' }).getByText('In progress').click()
+  await page.getByRole('navigation', { name: 'Library' }).getByText('Liked').click()
+  await page.getByRole('navigation', { name: 'Topics' }).getByText(name).click()
+  await page.getByRole('searchbox', { name: 'Search' }).fill(query)
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByLabel('Tag', { exact: true }).fill(tag)
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  await page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }).click()
+  const titles = page.locator('article .title')
+  await expect(titles).toHaveText([query + ' Video'])
+  await page.locator('.select-page input').check()
+  await expect(page.getByRole('region', { name: 'Selected links' })).toBeVisible()
+
+  async function check(scope, expected) {
+    const params = new URLSearchParams({
+      media_type: scope,
+      rating: 'like',
+      group_id: String(group.id),
+      status: 'in_progress',
+      tag,
+      query,
+      sort: 'Title',
+    })
+    const checkRequest = await request.get('/page?' + params, { headers })
+    expect(checkRequest.ok()).toBeTruthy()
+    expect((await checkRequest.json()).items.map((item) => item.title)).toEqual(expected)
+    await expect(titles).toHaveText(expected)
+    await expect(page.getByRole('searchbox', { name: 'Search' })).toHaveValue(query)
+    await expect(
+      page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('region', { name: 'Selected links' })).toHaveCount(0)
+  }
+  await page.getByRole('link', { name: 'Books', exact: true }).click()
+  await check('book', [query + ' Book'])
+  await page.getByRole('link', { name: 'Films', exact: true }).click()
+  await check('film', [])
+  await page.goBack()
+  await check('book', [query + ' Book'])
+  await page.setViewportSize({ width: 360, height: 780 })
+  const picker = page.locator('.media-filter')
+  for (const [label, scope, expected] of [
+    ['All reading', 'reading', [query + ' Book']],
+    ['Video', 'video', [query + ' Video']],
+  ]) {
+    await picker.locator('summary').click()
+    await picker.getByRole('button', { name: label, exact: true }).click()
+    await check(scope, expected)
+  }
+})
