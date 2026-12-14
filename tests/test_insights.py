@@ -114,6 +114,50 @@ class InsightTests(LibraryCase):
         (row,) = self.owner.get("/insights").json()["rows"]
         self.assertEqual(row["label"], "Unknown channel")
 
+    def test_long_effective_channel_names_can_filter_reports(self):
+        self.call("recommend_videos", videos=[PICK])
+        corrected = "Corrected " + "A" * 240
+        self.owner.put(
+            "/items/1/details",
+            json={"title": "Example", "corrections": {"channel": corrected, "channel_id": ""}},
+        ).raise_for_status()
+        director = "Director " + "B" * 240
+        self.call(
+            "recommend_media",
+            items=[
+                {
+                    "url": "https://example.org/long-credit-film",
+                    "title": "Long Credit Film",
+                    "media_type": "film",
+                    "reason": "Topic match",
+                    "screen": {
+                        "provider": "Wikidata",
+                        "source_id": "Q182",
+                        "title": "Long Credit Film",
+                        "director": director,
+                        "year": 2020,
+                    },
+                }
+            ],
+        )
+        self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+        self.owner.patch("/items/2", json={"rating": "dislike"}).raise_for_status()
+        report = self.owner.get("/insights").json()
+        self.assertCountEqual([row["label"] for row in report["rows"]], [corrected, director])
+        for name, liked, disliked in ((corrected, 1, 0), (director, 0, 1)):
+            with self.subTest(name=name):
+                response = self.owner.get("/insights", params={"channel": name})
+                response.raise_for_status()
+                filtered = response.json()
+                self.assertEqual(
+                    filtered, self.call("get_recommendation_stats", filters={"channel": name})
+                )
+                self.assertEqual(
+                    [filtered["totals"][key] for key in ("picks", "liked", "disliked")],
+                    [1, liked, disliked],
+                )
+                self.assertEqual([row["label"] for row in filtered["rows"]], [name])
+
     def test_period_boundary_uses_one_timestamp(self):
         from insights import Report, recommendation_stats
 
