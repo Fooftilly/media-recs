@@ -558,6 +558,12 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
     })
     await post('/bulk', { ids: [id], action: 'status', value: 'in_progress' })
   }
+  const queries = []
+  page.on('request', (req) => {
+    const url = new URL(req.url())
+    if (url.pathname === '/library' || url.pathname === '/page')
+      queries.push(Object.fromEntries(url.searchParams))
+  })
   await page.goto('/#/media/video')
   await page.locator('input[type=password]').fill('test-owner')
   await page.getByText('Open library').click()
@@ -565,7 +571,7 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
   await page.getByRole('navigation', { name: 'Library' }).getByText('Liked').click()
   await page.getByRole('navigation', { name: 'Topics' }).getByText(name).click()
   await page.getByRole('searchbox', { name: 'Search' }).fill(query)
-  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.locator('button.filters').click()
   await page.getByLabel('Tag', { exact: true }).fill(tag)
   await page.getByRole('button', { name: 'Close panel' }).click()
   await page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }).click()
@@ -575,7 +581,7 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
   await expect(page.getByRole('region', { name: 'Selected links' })).toBeVisible()
 
   async function check(scope, expected) {
-    const params = new URLSearchParams({
+    await expect.poll(() => queries.at(-1)).toMatchObject({
       media_type: scope,
       rating: 'like',
       group_id: String(group.id),
@@ -584,10 +590,8 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
       query,
       sort: 'Title',
     })
-    const checkRequest = await request.get('/page?' + params, { headers })
-    expect(checkRequest.ok()).toBeTruthy()
-    expect((await checkRequest.json()).items.map((item) => item.title)).toEqual(expected)
-    await expect(titles).toHaveText(expected)
+    if (expected.length) await expect(titles).toHaveText(expected)
+    else await expect(page.getByText('No matching items')).toBeVisible()
     await expect(page.getByRole('searchbox', { name: 'Search' })).toHaveValue(query)
     await expect(
       page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' }),
@@ -610,4 +614,15 @@ test('media switches retain combined filters on desktop and mobile', async ({ pa
     await picker.getByRole('button', { name: label, exact: true }).click()
     await check(scope, expected)
   }
+  await page.locator('button.filters').click()
+  await page.getByRole('group', { name: 'Transcript', exact: true }).getByText('Saved').click()
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  await picker.locator('summary').click()
+  await picker.getByRole('button', { name: 'Book', exact: true }).click()
+  await expect(
+    page.getByText('Broadcast or transcript filters are active across media pages.'),
+  ).toBeVisible()
+  await expect(page.getByText('No matching items')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear source filters' }).click()
+  await check('book', [query + ' Book'])
 })
