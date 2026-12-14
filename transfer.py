@@ -377,7 +377,7 @@ def playlist_entries(url):
 
 
 def save_transcript(library, item_id, language):
-    if not re.fullmatch("[A-Za-z-]{2,20}", language):
+    if len(language) > 20 or not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{2,8})*", language):
         raise ValueError("Enter a language code.")
     with library.connect() as db:
         row = db.execute(
