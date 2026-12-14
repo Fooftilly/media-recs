@@ -10,7 +10,7 @@ from library import group_scope, tag_name
 
 class Report(BaseModel):
     group_id: GroupScope = None
-    channel: str | None = Field(default=None, max_length=200)
+    channel: str | None = None
     tag: str | None = Field(default=None, max_length=60)
     days: int | None = Field(default=None, ge=1, le=3650)
     breakdown: Literal["channel", "tag", "month", "media"] = "channel"

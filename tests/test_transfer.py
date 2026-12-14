@@ -117,6 +117,59 @@ class TransferTests(LibraryCase):
         self.assertNotIn("transcript", self.call("lookup", url=VIDEO)["result"][0])
         self.assertEqual(self.call("get_item", item_id=1)["transcript"], "Specific caption content")
 
+    def test_caption_language_codes_are_validated_before_fetch(self):
+        self.owner.post("/items", json={"urls": [VIDEO], "rating": None}).raise_for_status()
+        with patch("transfer.run_bounded") as runner:
+            runner.return_value.returncode = 0
+            for language in (
+                "en",
+                "pt-BR",
+                "es-419",
+                "zh-Hant-TW",
+                "en-x-test",
+                "en-u-ca-gregory",
+                "en-a-foo-b-bar",
+                "EN-x-A",
+                "x-private",
+                "i-klingon",
+            ):
+                with self.subTest(language=language):
+                    runner.return_value.stdout = f"Captions for {language}"
+                    self.owner.post(
+                        "/items/1/transcript", params={"language": language}
+                    ).raise_for_status()
+                    self.assertEqual(runner.call_args.args[0][-1], language)
+                    self.assertEqual(
+                        self.owner.get("/items/1/transcript").json()["text"],
+                        f"Captions for {language}",
+                    )
+            runner.reset_mock()
+            for language in (
+                "",
+                "-en",
+                "en-",
+                "en--US",
+                "en_419",
+                "123",
+                "en-!",
+                "en-1234567890123456789",
+                "en-x",
+                "en-u",
+                "en-u-x-test",
+                "en-a-foo-b",
+                "x",
+                "en-x-",
+                "en-KK",
+            ):
+                with self.subTest(language=language):
+                    self.assertEqual(
+                        self.owner.post(
+                            "/items/1/transcript", params={"language": language}
+                        ).status_code,
+                        400,
+                    )
+            runner.assert_not_called()
+
     def test_snapshot_and_tunnel(self):
         import manage
         from access import OWNER_PORT, REMOTE_PORT

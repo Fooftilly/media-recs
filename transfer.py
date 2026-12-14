@@ -377,7 +377,15 @@ def playlist_entries(url):
 
 
 def save_transcript(library, item_id, language):
-    if not re.fullmatch("[A-Za-z-]{2,20}", language):
+    # Check the bounded tag shape, not registry membership. Keep the provider's spelling.
+    pattern = (
+        r"(?:[a-z]{2,8}(?:-[a-z0-9]{2,8})*"
+        r"(?:-[0-9a-wy-z](?:-[a-z0-9]{2,8})+)*"
+        r"(?:-x(?:-[a-z0-9]{1,8})+)?"
+        r"|x(?:-[a-z0-9]{1,8})+"
+        r"|i-(?:ami|bnn|default|enochian|hak|klingon|lux|mingo|navajo|pwn|tao|tay|tsu))"
+    )
+    if len(language) > 20 or not re.fullmatch(pattern, language, flags=re.ASCII | re.IGNORECASE):
         raise ValueError("Enter a language code.")
     with library.connect() as db:
         row = db.execute(
