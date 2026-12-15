@@ -215,7 +215,7 @@ test('merge suggestions preserve the spelling of a 60-character Unicode tag', as
   await expect(button(source + ' · 1')).toHaveCount(0)
 })
 
-test('portable replacement warns before sending the archive and respects cancellation', async ({
+test('portable replacement validates before confirmation and respects cancellation', async ({
   page,
 }) => {
   let requests = 0
@@ -228,9 +228,13 @@ test('portable replacement warns before sending the archive and respects cancell
   await page.getByText('Open library').click()
   const button = (name) => page.getByRole('button', { name, exact: true })
   await button('Library tools').click()
-  await page
-    .getByLabel('Choose archive')
-    .setInputFiles({ name: 'saved.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await page.getByLabel('Choose archive').setInputFiles({
+    name: 'saved.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({ version: 'yt-recs/1', items: [], count: 0, groups: [], rules: [] }),
+    ),
+  })
   await button('Replace from archive').click()
   const warning = page.getByRole('alert').filter({ hasText: 'full SQLite backup' })
   await expect(warning).toBeVisible()
@@ -245,6 +249,9 @@ test('portable replacement warns before sending the archive and respects cancell
   ]) {
     expect(message).toContain(phrase)
   }
+  await button('Preview archive').click()
+  await expect(page.getByText(/JSON · compatible with yt-recs/)).toBeVisible()
+  expect(requests).toBe(0)
   const submit = async (accept) => {
     const dialog = page.waitForEvent('dialog')
     const click = button('Import file').click()
@@ -325,4 +332,27 @@ test('Save for later cancels a drag during a write and restores controls afterwa
   await toggle.click()
   await expect(cards).toHaveCount(1)
   expect(writes).toEqual(['before', 'remove'])
+})
+
+test('owner can verify a full recovery point and preview an offline restore', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.getByLabel('Toggle navigation').click()
+  await page.getByRole('button', { name: 'Library tools' }).click()
+  const panel = page.getByRole('region', { name: 'Full library backups' })
+  await panel.getByText('Create full backup').click()
+  await expect(panel.getByRole('status')).toContainText('Verified backup saved')
+  const path = await panel.locator('li code').innerText()
+  expect(path).toMatch(/manual-\d+\.sqlite3$/)
+  await panel.getByText('List full backups').click()
+  await expect(panel.getByRole('status')).toHaveCount(0)
+  await panel.getByRole('button', { name: /Preview restore/ }).click()
+  await expect(panel.getByRole('status')).toContainText('Restore preview')
+  await expect(panel.getByText(/revokes named agent/)).toBeVisible()
+  await expect(panel.getByText(/--replace/)).toHaveCount(0)
+  await panel.getByRole('checkbox').check()
+  await expect(panel.getByText(/--replace/)).toContainText(path)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

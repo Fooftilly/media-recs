@@ -1,8 +1,9 @@
 <script setup>
+import FullBackups from './FullBackups.vue'
 import YouTubeCompanion from './YouTubeCompanion.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary } from '../useLibrary'
-import { ref, toRefs } from 'vue'
+import { ref, toRefs, watch } from 'vue'
 const ui = useLibrary()
 const { topic } = toRefs(ui)
 const playlist = ref(''),
@@ -41,17 +42,31 @@ const restoreWarning = [
   'Make a full SQLite backup first. JSON and CSV exports cannot restore these records.',
   'Manual lookups in the archive will resume even if automatic requests are paused.',
 ].join(' ')
+const preview = ref(null)
+watch(importMode, () => {
+  preview.value = null
+})
 function importFile() {
   const file = upload.value.files[0]
   const mode = importMode.value
-  if (!file || (mode === 'restore' && !confirm(restoreWarning + '\n\nReplace the library?'))) return
+  if (!file) return
+  const checked = preview.value
+  if (mode === 'restore' && checked && !confirm(restoreWarning + '\n\nReplace the library?')) return
   const api = ui.api
   ui.run(async () => {
-    const result = await api('/import', 'POST', {
+    if (file.size > 200_000_000) throw Error('Use the offline restore command for large files.')
+    const body = checked?.body ?? {
       mode,
       format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json',
       text: await file.text(),
-    })
+    }
+    if (mode === 'restore' && !checked) {
+      const info = await api('/import/preview', 'POST', body)
+      preview.value = { body, info }
+      return
+    }
+    const result = await api('/import', 'POST', body)
+    preview.value = null
     ui.notice = result.added + ' added · ' + result.existing + ' existing'
     if (mode === 'restore') ui.recycleUndo = null
     importMode.value = 'merge'
@@ -74,13 +89,29 @@ function importPlaylist() {
 </script>
 <template>
   <h2>Import and export</h2>
+  <h3>Portable JSON or CSV</h3>
+  <p>
+    Includes items, feedback, status, groups, tags, rules, profile, recommendation sessions,
+    metadata, transcripts and episode progress. Replacement keeps local settings, credentials and
+    operation history. It clears saved views, queue order, recycle entries, playback positions,
+    recommendation evidence and the similarity index.
+  </p>
   <div class="actions">
     <button :disabled="exporting" @click="download('json')">Export JSON</button
     ><button :disabled="exporting" @click="download('csv')">Export CSV</button>
   </div>
   <p v-if="exportError" role="alert">{{ exportError }}</p>
+  <FullBackups />
+  <h3>Import a portable archive</h3>
   <form class="actions" @submit.prevent="importFile">
-    <input type="file" required accept=".csv,.json" ref="upload" aria-label="Choose archive" />
+    <input
+      type="file"
+      required
+      accept=".csv,.json"
+      ref="upload"
+      aria-label="Choose archive"
+      @change="preview = null"
+    />
     <ChoiceButtons
       label="Import mode"
       v-model="importMode"
@@ -90,7 +121,11 @@ function importPlaylist() {
         { id: 'restore', label: 'Replace from archive' },
       ]"
     />
-    <button>Import file</button>
+    <button>{{ importMode === 'restore' && !preview ? 'Preview archive' : 'Import file' }}</button>
+    <p v-if="preview" role="status">
+      {{ preview.info.format }} · compatible with {{ preview.info.version }} ·
+      {{ preview.info.items }} items. Validated in a temporary library. No live changes yet.
+    </p>
   </form>
   <p v-if="importMode === 'restore'" role="alert">{{ restoreWarning }}</p>
   <p v-else>Liked-video files set matching ratings to Like.</p>

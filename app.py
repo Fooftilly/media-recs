@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import access
 import companion
 import management
+import owner_backups
 import owner_routes
 import transfer
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
@@ -107,6 +108,7 @@ def owner_app(db, key):
     app = FastAPI(openapi_url=None, lifespan=lifespan)
 
     owner_routes.routes(app, db, thumbnails)
+    owner_backups.routes(app, db)
     companion.routes(app, db)
     transfer.routes(app, db)
 
