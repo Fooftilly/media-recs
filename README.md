@@ -101,6 +101,36 @@ If Git cannot reach the remote, a normal launch continues with local
 files. An explicit update stops. Setup follows the repository's dependency
 versions. It does not upgrade system packages or run `npm audit fix`.
 
+### Optional Linux desktop shortcut
+
+Run `./start.py --install-desktop` from the checkout. No sudo is needed.
+This writes the current user's `media-recs.desktop` in
+`$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`).
+Remove that file to uninstall the shortcut. Run the command again after
+moving the checkout.
+
+1. Select **media-recs** in the application menu, or run
+   `./start.py --desktop` in a terminal. It uses the saved database and
+   launch mode. To change them first, run `./start.py --local --database
+   /absolute/path/to/library.sqlite3 --remember` or use `--chatgpt` instead
+   of `--local`. Stop that session before using the shortcut.
+2. Keep the terminal open. It shows setup errors and any interactive tunnel
+   prompts. If the keyring is unavailable, enter the runtime key when
+   prompted or use `./start.py --local` without the tunnel.
+3. When the owner server is ready, the launcher calls `xdg-open`. If the
+   browser does not appear, open the displayed local address yourself.
+   Enter the 10-digit code from the terminal on **Pair this browser**.
+   It works once, expires after two minutes and allows five attempts.
+4. Check **Agents** for the existing tunnel status. Stop with Ctrl+C in
+   the terminal. After locking the tab, a lost response, or an expired
+   code, stop the launcher and reopen the shortcut for a fresh code.
+   For manual owner-key sign-in, start normally without `--desktop`.
+
+The shortcut requires a terminal, Python 3 and the normal launcher tools
+on the desktop session's PATH. It does not install a service or tray app.
+If a launch reports a missing tool, run the launcher from a terminal to
+check the environment. Only one launcher can hold the checkout lock.
+
 ### Manual setup
 
 For manual setup on Linux or macOS, use Python 3.12, Node.js 24 and npm:

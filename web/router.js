@@ -8,6 +8,7 @@ export function libraryRouter(history = createWebHashHistory()) {
     history,
     sensitive: true,
     routes: [
+      { path: '/pair', name: 'pair', component: LibraryList },
       { path: '/', name: 'home', component: LibraryList },
       {
         path: '/media/:type(' + Object.keys(mediaPages).join('|') + ')',

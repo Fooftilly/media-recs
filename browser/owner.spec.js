@@ -586,3 +586,43 @@ test.describe('safe save and recycle actions', () => {
     await expect(undo).toHaveCount(0)
   })
 })
+
+test('desktop pairing handles a rejected code, opens the library and clears access on lock', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const code = '0123456789'
+  let calls = 0
+  await page.route('**/pair', async (route) => {
+    const req = route.request()
+    expect(req.method()).toBe('POST')
+    expect(req.headers().authorization).toBe('Bearer ' + code)
+    expect(req.url()).not.toContain(code)
+    calls++
+    if (calls === 1)
+      return route.fulfill({
+        status: 401,
+        json: { detail: 'Incorrect code. Check the desktop terminal.' },
+      })
+    return route.fulfill({ json: { key: 'test-owner' } })
+  })
+  await page.goto('/#/pair')
+  const field = page.getByLabel('Pairing code')
+  await field.fill(code)
+  await field.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Incorrect code')
+  await expect(field).toHaveValue('')
+  await field.fill(code)
+  await page.getByRole('button', { name: 'Pair browser' }).click()
+  await expect(page.getByRole('banner')).toBeVisible()
+  expect(page.url()).not.toContain('test-owner')
+  expect(page.url()).not.toContain(code)
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(code)
+  await page.getByLabel('Lock library').click()
+  await expect(page.getByLabel('Owner key')).toHaveValue('')
+  expect(await page.evaluate(() => sessionStorage.getItem('owner'))).toBeNull()
+  await page.goto('/#/pair')
+  await page.getByText('Use owner key').click()
+  await expect(page.getByLabel('Owner key')).toBeVisible()
+  expect(calls).toBe(2)
+})
