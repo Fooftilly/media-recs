@@ -111,7 +111,7 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await page.getByLabel('Library title').fill('Example article')
   await page.getByLabel('Duration (seconds)').fill('90')
   await page.getByText('Save details').click()
-  await expect(item.getByText('Example article')).toBeVisible()
+  await expect(item.getByRole('link', { name: 'Example article', exact: true })).toBeVisible()
   await item.getByRole('button', { name: 'Add tags', exact: true }).click()
   await page.getByPlaceholder('Networking, tutorials').fill('TCP')
   await page.getByText('Save tags').click()

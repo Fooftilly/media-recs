@@ -60,8 +60,10 @@ function domain(url) {
       target="_blank"
       rel="noopener noreferrer"
       tabindex="-1"
-      :aria-label="item.title || item.metadata.title || item.url"
     >
+      <span v-if="item.url && !ui.checked.length" class="visually-hidden">{{
+        item.title || item.metadata.title || item.url
+      }}</span>
       <div class="art">
         <template v-if="item.youtube_id"><Play fill="currentColor" /></template>
         <template v-else

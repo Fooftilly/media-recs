@@ -369,13 +369,25 @@ npm run build
 python manage.py doctor
 python -m unittest -v
 npm test
-npx playwright install --with-deps --only-shell chromium
+npx playwright install --with-deps --only-shell chromium firefox
 npm run browser
 ```
 
 Python tests use temporary SQLite files. Vitest mounts Vue components and
 controls request timing. Playwright starts a disposable FastAPI instance on
-127.0.0.1:18793 with automatic requests off. Rebuild before browser tests.
+127.0.0.1:18793 (Chromium) and 127.0.0.1:18794 (Firefox), with separate
+temporary libraries and automatic requests off. Rebuild before browser tests.
+Chromium runs the full suite; Firefox runs the owner, media, archive/import,
+TMDB, companion and accessibility regression files. Run either project
+with `npm run browser -- --project=chromium` or `--project=firefox`.
+Both projects audit representative login, library, selection, filters,
+editor, tag suggestions, status and narrow-screen states with axe-core.
+The axe checks use WCAG 2.0–2.2 A/AA and best-practice rules, without
+rule exclusions; reduced motion avoids scanning in-progress reveal animations.
+The keyboard and target-size assertions are separate from axe.
+These automated checks do not prove WCAG conformance or screen reader behavior.
+The YouTube companion uses local fixtures with simulated userscript APIs,
+not a live YouTube or userscript-manager integration.
 Use `npx prettier --write web browser *.config.js` and `ruff format .` to
 format changes. For backup and offline recovery see the README. Do not
 restore snapshots while any owner or MCP process is running.

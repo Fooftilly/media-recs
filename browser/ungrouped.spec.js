@@ -48,10 +48,12 @@ test('Ungrouped follows memberships across scroll batches and link edits', async
   await button('Add media').click()
   await page.locator('dialog textarea').fill('https://example.org/loose-links/new')
   await button('Save links').click()
-  await expect(page.getByText('https://example.org/loose-links/new', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: 'https://example.org/loose-links/new', exact: true }),
+  ).toBeVisible()
   await expect(button('Ungrouped')).toHaveAttribute('aria-pressed', 'true')
   await button('All topics').click()
   await expect(
-    page.getByText('https://example.org/loose-links/filed', { exact: true }),
+    page.getByRole('link', { name: 'https://example.org/loose-links/filed', exact: true }),
   ).toBeVisible()
 })
