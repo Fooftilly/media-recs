@@ -2,10 +2,23 @@ import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
 const headers = { Authorization: 'Bearer test-owner' }
+// Browser cases share one server per engine. Remove only this test's inserts
+// so subsequent rating totals do not include these fixtures.
+const inserted = []
+test.afterEach(async ({ request }) => {
+  if (!inserted.length) return
+  const response = await request.post('/bulk', {
+    headers,
+    data: { action: 'delete', ids: inserted.splice(0) },
+  })
+  expect(response.ok()).toBe(true)
+})
 async function add(request, data) {
   const response = await request.post('/items', { headers, data })
   expect(response.ok()).toBe(true)
-  return (await response.json())[0].id
+  const rows = await response.json()
+  inserted.push(...rows.filter((row) => row.inserted).map((row) => row.id))
+  return rows[0].id
 }
 async function login(page, path) {
   await page.goto('/#/' + path)
