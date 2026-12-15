@@ -25,7 +25,7 @@ test('scroll both ways with bounded cards, preserved position and selection', as
   const urls = await setup(page, request, 'long-feed', 145)
   const cards = page.locator('article')
   const entries = () =>
-    cards.locator('a.title').evaluateAll((links) => links.map((link) => link.href))
+    cards.locator('a.source').evaluateAll((links) => links.map((link) => link.href))
   await cards.first().getByRole('checkbox').check()
   await page.getByLabel('Minimize actions').click()
   for (const end of [48, 72, 96, 120, 144, 145]) {
@@ -119,7 +119,7 @@ test('a concurrent insert rebuilds the target window without skipping or duplica
   await bottom(page)
   await expect(page.getByText('1–48 of 76', { exact: true })).toBeVisible()
   const actual = await page
-    .locator('article a.title')
+    .locator('article a.source')
     .evaluateAll((links) => links.map((link) => link.href))
   expect(actual).toEqual([link, ...urls.slice(0, 47)])
 })
@@ -146,6 +146,6 @@ test('reversing direction while a batch loads keeps the current cards', async ({
   await page.evaluate(() => window.scrollTo(0, 0))
   release.resolve()
   await expect(page.getByRole('button', { name: 'Load more' })).toBeEnabled()
-  await expect(page.locator('article a.title').first()).toHaveAttribute('href', urls[0])
+  await expect(page.locator('article a.source').first()).toHaveAttribute('href', urls[0])
   await expect(page.getByText('1–72 of 120', { exact: true })).toBeVisible()
 })

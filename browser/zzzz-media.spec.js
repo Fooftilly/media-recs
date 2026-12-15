@@ -21,7 +21,8 @@ test('log a book without a URL, edit, filter reading and mark it read on mobile'
   await dialog.getByText('Save work').click()
   const card = page.locator('article').filter({ hasText: 'The Great Grid' })
   await expect(card).toContainText('Book · Jo North · 2005')
-  await expect(card.locator('a[href]')).toHaveCount(0)
+  await expect(card.locator('a.source')).toHaveCount(0)
+  await expect(card.locator('a.title')).toHaveAttribute('href', /^#\/item\/\d+$/)
   await expect(
     card.getByRole('group', { name: 'Rating' }).locator('[aria-pressed="true"]'),
   ).toHaveCount(0)
@@ -98,7 +99,7 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
   await expect(card).toBeVisible()
   await page.reload()
   await expect(page.locator('h1')).toHaveText('TV shows')
-  await page.getByRole('navigation', { name: 'Shortcuts' }).getByText('In progress').click()
+  await page.getByRole('navigation', { name: 'Continue' }).getByText('In progress').click()
   await expect(card.getByRole('button', { name: 'In progress' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -463,7 +464,7 @@ test('shortcuts and Organize stay on the media page while saved views use their 
   await page.locator('input[type=password]').fill('test-owner')
   await page.getByText('Open library').click()
   const button = (name) => page.getByRole('button', { name, exact: true })
-  const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
+  const shortcuts = page.getByRole('navigation', { name: 'Continue' })
   const later = shortcuts.getByText('Save for later')
   const titles = page.locator('article .title')
   await later.click()
@@ -575,7 +576,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   await page.goto('/#/media/video')
   await page.locator('input[type=password]').fill('test-owner')
   await page.getByText('Open library').click()
-  const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
+  const shortcuts = page.getByRole('navigation', { name: 'Continue' })
   const library = page.getByRole('navigation', { name: 'Library' })
   const liked = library.getByRole('button', { name: /^Liked(?:\s+\d+)?$/ })
   const topics = page.getByRole('navigation', { name: 'Topics' })

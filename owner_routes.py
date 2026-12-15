@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from fastapi import Query, Response
+from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import access
@@ -71,6 +71,23 @@ def routes(app, db, thumbnails):
     app.post("/screen/tvmaze")(screen_metadata.tvmaze_details)
     reports.routes(app, db)
     discovery.routes(app, db)
+
+    @app.get("/items/{item_id}")
+    def item_detail(item_id: int):
+        with db.transaction(write=False) as conn:
+            rows = (
+                db.items(item_id=item_id, full=False, include_defaults=True)
+                if 0 < item_id < 2**63
+                else []
+            )
+            if not rows:
+                raise HTTPException(
+                    404, "Item not found. It may have been moved to the recycle bin."
+                )
+            rows[0]["later"] = bool(
+                conn.execute("SELECT 1 FROM watch_later WHERE item_id=?", (item_id,)).fetchone()
+            )
+            return rows[0]
 
     @app.get("/items/{item_id}/thumbnail")
     async def thumbnail(item_id: int):

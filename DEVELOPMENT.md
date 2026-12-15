@@ -208,6 +208,16 @@ owner-only `/screen/search` endpoint sends an explicit title query outside
 any transaction. Keep the response a draft until owner save, validate type
 and provider on writes and archive imports, and keep it separate from link
 refreshes. The FTS projection indexes both. Type changes clear stale matches.
+Vue Router uses hash history so bookmarks work without server rewrites.
+Keep credentials and search terms out of route parameters and history state.
+The list stays in the shared library composable while the detail route is
+mounted. Only allowlisted browse fields go into tab session storage on
+pagehide. Text filters require explicit opt-in. Never save checked IDs,
+edit versions or editor drafts. Restore the scroll offset after the matching
+window renders. Owner GET /items/{item_id} reads a single card and its queue
+membership in one snapshot, independent of active list filters. Use the
+same editors and version checks for detail and card actions.
+
 The owner page hash selects the media scope for both paging and rating counts.
 Media navigation preserves all other active filters, search and sort; an actual
 scope change resets the result window, selection and active saved-view identity.

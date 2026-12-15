@@ -167,15 +167,28 @@ web search and MCP search include the selected labels.
 ## Manage the library
 
 - The library opens in a thumbnail grid. Choose **List view** for compact
-  rows. Click a cover or title to open the source in a new tab. When
+  rows. Click a cover or title to open a bookmarkable item page, including
+  works without a URL. Use **Open source** to visit the original in a new tab.
+  **Back to library** returns to your results. Browser Back and Forward
+  also work. Opening an item clears bulk selection. When
   automatic requests are off, video cards show local artwork. Articles
   show their website name without fetching an image.
 - Use the buttons under a title to set a rating or choose **Pending**,
   **Watched** or **Dismissed**. The selected status includes its name.
-  Use **Comment**, **Tags** or **Groups** to organize the link. Expand
+  Use **Comment** or **Groups** to organize the link. Expand **More actions**
+  to add tags, recycle an item or explore available recommendation evidence
+  and similar works. Expand
   **Metadata** for corrections and transcripts.
 - Use the navigation button beside the logo to show or hide rating filters,
-  topics and management tools. On small screens navigation starts closed.
+  topics and management tools. **Continue** groups the queue and work in
+  progress. **Recommendations** contains Discovery, Taste and Sessions.
+  **Settings** includes Organize, Preferences and library tools.
+  On small screens navigation starts closed.
+- Reloading this tab restores the media page, layout, sort and structured
+  filters. Search terms and text filters stay in memory unless you enable
+  **Remember search and text filters** in Filters. This saves them for a
+  reload within this tab only. Locking the library clears this state.
+  The result window resets if a private filter was omitted.
   Choose a sort order above the results. **Infinite scroll** loads 24 links
   at a time as you approach either end. It keeps at most 72 cards loaded
   and reloads earlier results as you scroll back. Use **Back to start** to
@@ -200,7 +213,7 @@ web search and MCP search include the selected labels.
   remove only those constraints. **Reset filters** clears the search, rating,
   topic and filters while keeping the current media page.
 - Use **pending**, **in progress**, **watched** and **dismissed** independently of the
-  rating. Choose **In progress** under Shortcuts to resume books, papers, series or
+  rating. Choose **In progress** under Continue to resume books, papers, series or
   other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
   **Statistics** shows like rate among rated agent picks and the share
   of all picks rated, watched, dismissed or liked. A dash means there is
@@ -217,7 +230,7 @@ web search and MCP search include the selected labels.
   Read tools accept `"ungrouped"` as the `group_id` for links in no group.
   To add links to a group, use a numeric group ID.
 - Tick a thumbnail to start selecting. Click other thumbnails to toggle
-  selection. Titles still open links. **Select loaded** toggles the links in the
+  selection. Titles still open item pages. **Select loaded** toggles the links in the
   displayed range, including cards outside the viewport. **Select page**
   toggles the current page in manual mode. Selected links stay selected
   when they leave the range. The floating bar shows the total and how many selected links are

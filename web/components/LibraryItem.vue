@@ -12,7 +12,7 @@ import EpisodeTracker from './EpisodeTracker.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
-const props = defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const editing = ref(false)
 const { show } = ui
 function byline(item) {
@@ -51,7 +51,7 @@ function later(action) {
   ui.change('/later/' + props.item.id, 'POST', { action, media_type: ui.filters.media_type })
 }
 function startDrag(e) {
-  if (!ui.filters.later || ui.writing || !ui.pageReady) return
+  if (props.detail || !ui.filters.later || ui.writing || !ui.pageReady) return
   ui.draggedLater = props.item.id
   e.dataTransfer.setData('application/x-media-recs', props.item.id)
 }
@@ -65,22 +65,21 @@ function drop(e) {
 </script>
 <template>
   <article
-    :draggable="!!ui.filters.later && ui.pageReady && !ui.writing"
+    :draggable="!detail && !!ui.filters.later && ui.pageReady && !ui.writing"
     @dragstart="startDrag"
     @dragend="ui.draggedLater = null"
     @dragover.prevent
     @drop.prevent="drop"
     :class="{ selected: ui.checked.includes(item.id) }"
   >
-    <MediaCover :item="item" />
+    <MediaCover :item="item" :detail="detail" />
     <div class="entry">
-      <a
-        class="title"
-        :href="item.url"
-        target="_blank"
-        rel="noopener noreferrer"
-        :title="item.title || item.metadata.title || item.url"
-        >{{ item.title || item.metadata.title || item.url }}</a
+      <h1 v-if="detail">{{ item.title || item.metadata.title || item.url }}</h1>
+      <a v-else class="title" :href="'#/item/' + item.id">{{
+        item.title || item.metadata.title || item.url
+      }}</a>
+      <a v-if="item.url" class="source" :href="item.url" target="_blank" rel="noopener noreferrer"
+        >Open source</a
       >
       <p class="byline">{{ byline(item) }}</p>
       <EpisodeTracker
@@ -99,25 +98,6 @@ function drop(e) {
       <p v-if="item.source === 'agent'" class="reason">
         {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>
-      <details
-        v-if="
-          item.evidence &&
-          (item.evidence.likes.length || item.evidence.preferences.length || item.evidence.strategy)
-        "
-      >
-        <summary>Why this pick?</summary>
-        <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
-        <p v-for="row in item.evidence.likes" :key="row.id">
-          Liked when suggested · {{ row.title }}
-        </p>
-        <p v-if="item.evidence.preferences.length">
-          Taste fields · {{ item.evidence.preferences.join(', ') }}
-        </p>
-      </details>
-      <details v-if="info.similarity" @toggle="similar = $event.target.open">
-        <summary>Find similar</summary>
-        <SimilarItems v-if="similar" :item-id="item.id" />
-      </details>
       <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
       <RatingControls :item="item" />
       <div class="item-tools">
@@ -135,7 +115,7 @@ function drop(e) {
           :item="item"
           :value="item.metadata.channel_id?.trim()"
         />
-        <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
+
         <button :aria-expanded="editing" @click="editing = !editing">
           <Folder />Groups ({{ item.groups.length }})
         </button>
@@ -166,7 +146,7 @@ function drop(e) {
           </button>
         </span>
       </div>
-      <div class="actions" v-if="ui.filters.later">
+      <div class="actions" v-if="!detail && ui.filters.later">
         <button
           v-for="(label, d) in ['Up', 'Down']"
           :key="label"
@@ -196,15 +176,62 @@ function drop(e) {
         >
           <Pencil />
         </button>
-        <button
-          class="icon danger"
-          title="Move to recycle bin"
-          aria-label="Move to recycle bin"
-          @click="remove(item)"
-        >
-          <Trash2 />
-        </button>
       </div>
+      <details class="more" :open="detail">
+        <summary>More actions</summary>
+        <div class="actions">
+          <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
+          <button
+            class="danger"
+            title="Move to recycle bin"
+            aria-label="Move to recycle bin"
+            @click="remove(item)"
+          >
+            <Trash2 /> Move to recycle bin
+          </button>
+        </div>
+        <details
+          v-if="
+            item.evidence &&
+            (item.evidence.likes.length ||
+              item.evidence.preferences.length ||
+              item.evidence.strategy)
+          "
+        >
+          <summary>Why this pick?</summary>
+          <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
+          <p v-for="row in item.evidence.likes" :key="row.id">
+            Liked when suggested · {{ row.title }}
+          </p>
+          <p v-if="item.evidence.preferences.length">
+            Taste fields · {{ item.evidence.preferences.join(', ') }}
+          </p>
+        </details>
+        <details v-if="info.similarity" @toggle="similar = $event.target.open">
+          <summary>Find similar</summary>
+          <SimilarItems v-if="similar" :item-id="item.id" />
+        </details>
+      </details>
     </div>
   </article>
 </template>
+<style scoped>
+.source {
+  display: inline-block;
+  padding: 6px 0;
+  font-size: 14px;
+  color: inherit;
+}
+.more {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.more summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-weight: 600;
+}
+h1 {
+  overflow-wrap: anywhere;
+}
+</style>

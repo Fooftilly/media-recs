@@ -28,6 +28,7 @@ export default defineConfig({
           testMatch: [
             '**/accessibility.spec.js',
             '**/media-filters.spec.js',
+            '**/item-detail.spec.js',
             '**/owner.spec.js',
             '**/companion.spec.js',
             '**/z-organize.spec.js',

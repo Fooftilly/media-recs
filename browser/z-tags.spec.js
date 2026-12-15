@@ -20,6 +20,7 @@ test('reuse matching tags from single, new and bulk link editors', async ({ page
   const item = page.locator('article').filter({ hasText: 'tagging/target' })
   const field = page.getByPlaceholder('Networking, tutorials')
   const option = (name) => page.getByRole('option', { name, exact: true })
+  await item.getByText('More actions').click()
   await item.getByRole('button', { name: 'Add tags' }).click()
   await field.fill('New tag, FI')
   await expect(option('Firewalls')).toHaveCount(0)

@@ -30,12 +30,15 @@ const icons = {
   neutral: Meh,
   dislike: ThumbsDown,
 }
-const panels = [
-  ['Organize', Folders],
+const recommendations = [
   ['Discovery', Compass],
   ['Taste', Heart],
   ['Sessions', History],
+]
+const panels = [
+  ['Organize', Folders],
   ['Preferences', SlidersHorizontal],
+
   ['Library tools', Settings2],
   ['Metadata queue', HardDrive],
   ['Agents', Bot],
@@ -67,6 +70,7 @@ function forget(view) {
 <template>
   <aside id="navigation">
     <nav aria-label="Library">
+      <h2>Library</h2>
       <button
         v-for="tab in libraryTabs"
         :key="tab.id"
@@ -79,7 +83,8 @@ function forget(view) {
         <b>{{ ui.info.counts[tab.id] }}</b>
       </button>
     </nav>
-    <nav aria-label="Shortcuts">
+    <nav aria-label="Continue">
+      <h2>Continue</h2>
       <button
         :aria-pressed="ui.filters.status === 'in_progress'"
         @click="shortcut(ui.filters.status === 'in_progress' ? {} : { status: 'in_progress' })"
@@ -102,6 +107,17 @@ function forget(view) {
         <button :aria-label="'Remove shortcut ' + view.name" @click="forget(view)">×</button>
       </div>
     </nav>
+    <nav aria-label="Recommendations">
+      <h2>Recommendations</h2>
+      <button
+        v-for="[name, icon] in recommendations"
+        :key="name"
+        :aria-pressed="ui.panel === name"
+        @click="navigate('panel', ui.panel === name ? '' : name)"
+      >
+        <component :is="icon" />{{ name }}
+      </button>
+    </nav>
     <nav aria-label="Topics">
       <h2>Topics</h2>
       <button :aria-pressed="ui.group === null" @click="navigate('group', null)">
@@ -121,7 +137,7 @@ function forget(view) {
       <button @click="ui.show('topic')"><Plus />New group</button>
     </nav>
     <nav aria-label="Manage">
-      <h2>Manage</h2>
+      <h2>Settings</h2>
       <button
         v-for="[name, icon] in panels"
         :key="name"

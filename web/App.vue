@@ -26,10 +26,10 @@ import MetadataQueue from './components/MetadataQueue.vue'
 import AgentAccess from './components/AgentAccess.vue'
 import LibraryStats from './components/LibraryStats.vue'
 import BulkControls from './components/BulkControls.vue'
-import LibraryList from './components/LibraryList.vue'
 import EditorDialog from './components/EditorDialog.vue'
 import LibraryPager from './components/LibraryPager.vue'
-const ui = createLibrary()
+import { useRouter } from 'vue-router'
+const ui = createLibrary(useRouter())
 provide(libraryKey, ui)
 const { open, ownerKey, error, writing, filter, topic, panel, query, notice, info, view } =
   toRefs(ui)
@@ -98,10 +98,11 @@ function deleteGroup() {
       <button class="primary">Open library</button>
     </form>
   </main>
-  <div v-else class="shell" :class="{ expanded: navigation }">
+  <div v-else class="shell" :class="{ expanded: navigation && !ui.detail }">
     <header :inert="writing">
       <button
         class="icon"
+        v-if="!ui.detail"
         aria-label="Toggle navigation"
         aria-controls="navigation"
         :aria-expanded="navigation"
@@ -110,7 +111,7 @@ function deleteGroup() {
         <Menu />
       </button>
       <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
-      <label class="search"
+      <label v-if="!ui.detail" class="search"
         ><Search /><input
           type="search"
           placeholder="Search titles, creators and tags"
@@ -125,78 +126,80 @@ function deleteGroup() {
         <Lock />
       </button>
     </header>
-    <LibraryNav v-show="navigation" :inert="writing" @navigate="navigate" />
+    <LibraryNav v-show="navigation && !ui.detail" :inert="writing" @navigate="navigate" />
     <main :inert="writing" :class="{ selecting: ui.checked.length }">
-      <div class="heading">
-        <h1>
-          {{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
-          }}<span v-if="ui.filters.media_type && filter !== 'all'">
-            / {{ libraryTabs.find((t) => t.id === filter).name }}</span
-          ><span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
-        </h1>
-        <button
-          class="filters"
-          :aria-pressed="panel === 'Filters'"
-          @click="panel = panel === 'Filters' ? '' : 'Filters'"
-        >
-          <SlidersHorizontal />Filters <b v-if="filterCount">{{ filterCount }}</b>
-        </button>
-        <div class="view" role="group" aria-label="Layout">
+      <template v-if="!ui.detail"
+        ><div class="heading">
+          <h1>
+            {{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
+            }}<span v-if="ui.filters.media_type && filter !== 'all'">
+              / {{ libraryTabs.find((t) => t.id === filter).name }}</span
+            ><span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
+          </h1>
           <button
-            class="icon"
-            aria-label="Grid view"
-            title="Grid view"
-            :aria-pressed="view === 'grid'"
-            @click="view = 'grid'"
+            class="filters"
+            :aria-pressed="panel === 'Filters'"
+            @click="panel = panel === 'Filters' ? '' : 'Filters'"
           >
-            <LayoutGrid />
+            <SlidersHorizontal />Filters <b v-if="filterCount">{{ filterCount }}</b>
           </button>
-          <button
-            class="icon"
-            aria-label="List view"
-            title="List view"
-            :aria-pressed="view === 'list'"
-            @click="view = 'list'"
-          >
-            <List />
-          </button>
+          <div class="view" role="group" aria-label="Layout">
+            <button
+              class="icon"
+              aria-label="Grid view"
+              title="Grid view"
+              :aria-pressed="view === 'grid'"
+              @click="view = 'grid'"
+            >
+              <LayoutGrid />
+            </button>
+            <button
+              class="icon"
+              aria-label="List view"
+              title="List view"
+              :aria-pressed="view === 'list'"
+              @click="view = 'list'"
+            >
+              <List />
+            </button>
+          </div>
         </div>
-      </div>
-      <MediaPages />
-      <div v-if="hasSourceFilters" class="actions">
-        <p>Broadcast or transcript filters are active across media pages.</p>
-        <button @click="reviewSourceFilters">Review source filters</button>
-        <button @click="clearSourceFilters">Clear source filters</button>
-      </div>
-      <div v-if="ui.filters.blocked" class="actions">
-        <strong>Blocked videos</strong>
-        <button @click="delete ui.filters.blocked">Back to library</button>
-        <button @click="panel = 'Preferences'">Manage blocks</button>
-      </div>
-      <div v-if="ui.filters.later || ui.filters.creator || ui.filters.health" class="actions">
-        <strong>{{
-          ui.filters.later
-            ? 'Save for later · Drag a card before another to reorder'
-            : ui.filters.creator || ui.filters.health
-        }}</strong>
-        <button @click="clearView">Clear view</button>
-      </div>
-      <div v-if="ui.filters.session_id" class="actions">
-        <strong>Session #{{ ui.filters.session_id }}</strong>
-        <button @click="delete ui.filters.session_id">Clear session filter</button>
-      </div>
-      <div v-if="topic" class="actions">
-        <button @click="ui.show('rename', topic)">Rename group</button>
-        <button class="danger" @click="deleteGroup">Delete group</button>
-      </div>
-      <div class="actions" v-if="!panel && info.taste?.revision === 0 && info.stats.rated < 3">
-        <button @click="panel = 'Taste'">Set up your taste profile</button>
-        <p>Help your assistant choose topics, formats and length.</p>
-      </div>
-      <div v-if="panel" class="panel settings">
-        <button class="icon close" aria-label="Close panel" @click="panel = ''"><X /></button>
-        <component ref="activePanel" :is="panels[panel]" />
-      </div>
+        <MediaPages />
+        <div v-if="hasSourceFilters" class="actions">
+          <p>Broadcast or transcript filters are active across media pages.</p>
+          <button @click="reviewSourceFilters">Review source filters</button>
+          <button @click="clearSourceFilters">Clear source filters</button>
+        </div>
+        <div v-if="ui.filters.blocked" class="actions">
+          <strong>Blocked videos</strong>
+          <button @click="delete ui.filters.blocked">Back to library</button>
+          <button @click="panel = 'Preferences'">Manage blocks</button>
+        </div>
+        <div v-if="ui.filters.later || ui.filters.creator || ui.filters.health" class="actions">
+          <strong>{{
+            ui.filters.later
+              ? 'Save for later · Drag a card before another to reorder'
+              : ui.filters.creator || ui.filters.health
+          }}</strong>
+          <button @click="clearView">Clear view</button>
+        </div>
+        <div v-if="ui.filters.session_id" class="actions">
+          <strong>Session #{{ ui.filters.session_id }}</strong>
+          <button @click="delete ui.filters.session_id">Clear session filter</button>
+        </div>
+        <div v-if="topic" class="actions">
+          <button @click="ui.show('rename', topic)">Rename group</button>
+          <button class="danger" @click="deleteGroup">Delete group</button>
+        </div>
+        <div class="actions" v-if="!panel && info.taste?.revision === 0 && info.stats.rated < 3">
+          <button @click="panel = 'Taste'">Set up your taste profile</button>
+          <p>Help your assistant choose topics, formats and length.</p>
+        </div>
+        <div v-if="panel" class="panel settings">
+          <button class="icon close" aria-label="Close panel" @click="panel = ''"><X /></button>
+          <component ref="activePanel" :is="panels[panel]" />
+        </div>
+      </template>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="notice || ui.recycleUndo" class="notice-stack">
         <p v-if="notice" role="status" class="notice">
@@ -217,10 +220,10 @@ function deleteGroup() {
           </button>
         </div>
       </div>
-      <BulkControls />
-      <LibraryList v-if="ui.pageReady" />
+      <BulkControls v-if="!ui.detail" />
+      <RouterView v-if="ui.detail || ui.pageReady" :key="$route.path" />
       <p v-else-if="ui.loadingPage" role="status">Loading links…</p>
-      <LibraryPager v-if="info.stats.total && ui.browsing === 'pages'" />
+      <LibraryPager v-if="!ui.detail && info.stats.total && ui.browsing === 'pages'" />
     </main>
     <EditorDialog ref="editor" />
   </div>

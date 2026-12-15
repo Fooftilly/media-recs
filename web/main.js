@@ -4,4 +4,7 @@ import './style.css'
 import './feed.css'
 import './selection.css'
 import './metadata.css'
-createApp(App).mount('#app')
+import { libraryRouter } from './router'
+const router = libraryRouter()
+const app = createApp(App).use(router)
+router.isReady().then(() => app.mount('#app'))

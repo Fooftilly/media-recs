@@ -51,6 +51,10 @@ function reset() {
 </script>
 <template>
   <h2>Filter library</h2>
+  <label
+    ><input type="checkbox" v-model="ui.rememberSearch" />Remember search and text filters on reload
+    in this tab</label
+  >
 
   <ChoiceButtons
     label="Status"
