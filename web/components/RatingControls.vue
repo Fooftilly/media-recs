@@ -1,5 +1,14 @@
 <script setup>
-import { ThumbsUp, Meh, ThumbsDown, Clock, CircleCheck, CircleMinus, CirclePlay } from '@lucide/vue'
+import {
+  Star,
+  ThumbsUp,
+  Meh,
+  ThumbsDown,
+  Clock,
+  CircleCheck,
+  CircleMinus,
+  CirclePlay,
+} from '@lucide/vue'
 import { completedLabel } from '../media'
 import { useLibrary, ratings } from '../useLibrary'
 const ui = useLibrary()
@@ -18,6 +27,14 @@ function rate(item, id) {
       rating: item.rating === id ? null : id,
     }),
   )
+}
+function toggleFavorite(item) {
+  return ui.change('/bulk', 'POST', {
+    ids: [item.id],
+    versions: { [item.id]: item.edit_version },
+    action: 'favorite',
+    value: item.favorite ? 'clear' : 'set',
+  })
 }
 function setStatus(item, value) {
   if (value === item.status) return
@@ -44,6 +61,14 @@ function setStatus(item, value) {
         <component :is="icons[r.id]" />
       </button>
     </div>
+    <button
+      aria-label="Favorite"
+      :title="item.favorite ? 'Remove from Favorites' : 'Add to Favorites'"
+      :aria-pressed="!!item.favorite"
+      @click="toggleFavorite(item)"
+    >
+      <Star :fill="item.favorite ? 'currentColor' : 'none'" />
+    </button>
     <div class="statuses" role="group" aria-label="Status">
       <button
         v-for="s in statuses"

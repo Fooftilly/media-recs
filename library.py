@@ -378,7 +378,7 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.screen, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.feedback, items.revision, taste.data, taste.revision,
+        db.execute("""SELECT items.youtube_id, items.screen, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.favorite, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
@@ -387,7 +387,7 @@ def check_schema(db):
             "SELECT saved_views.id,saved_views.kind,saved_views.spec,saved_views.name,watch_later.item_id,watch_later.position,recycle.id,recycle.action,recycle.summary,recycle.data,recycle.created FROM saved_views, watch_later, recycle LIMIT 0"
         )
         db.execute(
-            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.preferences,evidence.strategy,embeddings.item_id,embedding_weights.item_id,embedding_weights.coordinate,embedding_weights.weight FROM discovery, evidence, embeddings, embedding_weights LIMIT 0"
+            "SELECT discovery.controls,discovery.revision,discovery.indexed,discovery.generation,evidence.item_id,evidence.likes,evidence.favorites,evidence.preferences,evidence.strategy,embeddings.item_id,embedding_weights.item_id,embedding_weights.coordinate,embedding_weights.weight FROM discovery, evidence, embeddings, embedding_weights LIMIT 0"
         )
         db.execute(
             "SELECT browser_grants.credential_id,browser_grants.scope,playback.item_id,playback.seconds,playback.revision FROM browser_grants, playback LIMIT 0"
@@ -430,6 +430,7 @@ def initialize(db):
         source TEXT NOT NULL CHECK(source IN ('owner','agent')),
         rating TEXT CHECK(rating IN ('like','neutral','dislike')),
         user_comment TEXT NOT NULL DEFAULT '',
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
         feedback TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','watched','dismissed')),
         agent TEXT,
@@ -452,6 +453,7 @@ def initialize(db):
            OR (kind='work' AND youtube_id IS NULL AND url IS NULL AND source='owner' AND length(trim(title))>0)),
         CHECK((kind='work')=(work_key IS NOT NULL))
     )""")
+    db.execute("CREATE INDEX favorites ON items(created,id) WHERE favorite=1")
     db.execute("CREATE INDEX by_media ON items(media_type,id)")
     db.execute("CREATE INDEX by_session ON items(session_id,id)")
     db.execute("""CREATE TRIGGER remove_empty_session AFTER DELETE ON items
@@ -476,7 +478,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
@@ -794,12 +796,14 @@ class Library:
             conditions.append("youtube_id=?" if kind == "video" else "url=?")
             args.append(key)
         if sample is not None:
-            conditions.append("(rating IS NOT NULL OR user_comment != '' OR feedback != '[]')")
+            conditions.append(
+                "(favorite OR rating IS NOT NULL OR user_comment != '' OR feedback != '[]')"
+            )
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,media_type,screen,creator,release_year,title,reason,source,rating,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,screen,creator,release_year,title,reason,source,rating,favorite,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
@@ -856,6 +860,7 @@ class Library:
                 row.pop("sampled_id", None)
                 row.pop("next_refresh", None)
                 row.pop("work_key", None)
+                row["favorite"] = bool(row["favorite"])
                 row["feedback"] = json.loads(row["feedback"])
                 row["screen"] = json.loads(row["screen"])
                 row["metadata"] = json.loads(row["metadata"])

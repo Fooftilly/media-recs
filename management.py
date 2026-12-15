@@ -25,7 +25,7 @@ QUEUE = "metadata_status='queued',next_refresh=-1,revision=revision+1,failure=NU
 
 class Bulk(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=5000)
-    action: Literal["rate", "tag", "group", "delete", "refresh", "status"]
+    action: Literal["rate", "favorite", "tag", "group", "delete", "refresh", "status"]
     value: str = ""
     tags: list[str] = Field(default_factory=list, max_length=25)
     group_id: int | None = None
@@ -93,6 +93,8 @@ def set_comment(library, item_id, comment, version, feedback):
 
 
 def bulk(library, body: Bulk):
+    if body.action == "favorite" and body.value not in ("set", "clear"):
+        raise ValueError("Choose set or clear for Favorites.")
     if body.action == "rate" and body.value not in ("", "like", "neutral", "dislike"):
         raise ValueError("Invalid rating.")
     if body.action == "status" and body.value not in get_args(media.ReviewStatus):
@@ -102,6 +104,11 @@ def bulk(library, body: Bulk):
             check_version(db, item, body.versions.get(item))
             if body.action == "delete":
                 db.execute("DELETE FROM items WHERE id=?", (item,))
+            elif body.action == "favorite":
+                db.execute(
+                    "UPDATE items SET favorite=? WHERE id=? AND favorite!=?",
+                    (body.value == "set", item, body.value == "set"),
+                )
             elif body.action == "rate":
                 db.execute("UPDATE items SET rating=? WHERE id=?", (body.value or None, item))
             elif body.action == "status":

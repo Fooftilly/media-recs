@@ -652,3 +652,74 @@ test('media switches preserve active filters', async ({ page, request }) => {
   await expect(notice).toHaveCount(0)
   expect(latest()).not.toHaveProperty('captions')
 })
+
+test('favorites, targeted feedback and scoped preferences stay independent', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const response = await request.post('/items', {
+    headers,
+    data: { urls: [], media_type: 'film', title: 'Favorite test film' },
+  })
+  const [{ id }] = await response.json()
+  await page.goto('/')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByRole('button', { name: 'Open library' }).click()
+  const card = page.locator('article[data-item="' + id + '"]')
+  await card.getByRole('button', { name: 'Favorite', exact: true }).click()
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click()
+  await expect(card.locator('.ratings [aria-pressed=true]')).toHaveCount(0)
+  await expect(card.getByRole('button', { name: 'Pending' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await card.locator('a.title').click()
+  await page.getByRole('button', { name: 'Add comment' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('Weak acting').click()
+  await expect(dialog.getByText('Poor writing')).toHaveCount(0)
+  await dialog.getByText('Save comment').click()
+  await expect(page.locator('article .feedback')).toHaveText('Weak acting')
+  await page.getByRole('button', { name: 'Favorite', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.getByRole('heading', { name: /Favorites/ })).toBeVisible()
+  await expect(page.getByText('No matching items')).toBeVisible()
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click()
+  await page.locator('button.filters').click()
+  await page.locator('.settings summary').filter({ hasText: 'Feedback reason' }).click()
+  await page.locator('.settings').getByText('Weak acting', { exact: true }).click()
+  await expect(card).toBeVisible()
+  await card.getByRole('checkbox').check()
+  await page
+    .getByRole('group', { name: 'Bulk action' })
+    .getByText('Favorite', { exact: true })
+    .click()
+  await page.getByRole('group', { name: 'Bulk favorite' }).getByText('Add to Favorites').click()
+  await page.getByText('Apply to 1', { exact: true }).click()
+  await expect(card.getByRole('button', { name: 'Favorite', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.getByRole('button', { name: 'Taste', exact: true }).click()
+  await page.getByText('Add override').click()
+  await page.getByLabel('Topic tag', { exact: true }).fill('Networks')
+  const scope = page.getByRole('group', { name: 'Override 1', exact: true })
+  await scope.locator('summary').click()
+  await scope.getByRole('button', { name: 'Course', exact: true }).click()
+  await scope.getByText('Advanced', { exact: true }).click()
+  await page.setViewportSize({ width: 360, height: 760 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  await page.getByText('Save profile').click()
+  await expect(page.getByText('Taste profile saved')).toBeVisible()
+  const data = await (await request.get('/library', { headers })).json()
+  expect(data.taste.profile.overrides).toMatchObject([
+    { topic: 'Networks', media_type: 'course', level: 'advanced' },
+  ])
+  await scope.getByLabel('Topic tag').fill('Unsaved edit')
+  await page.getByText('Discard changes').click()
+  await expect(scope.getByLabel('Topic tag')).toHaveValue('Networks')
+  await scope.getByText('Remove override').click()
+  await page.getByText('Save profile').click()
+  await expect(page.getByText('Taste profile saved')).toBeVisible()
+})

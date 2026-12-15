@@ -6,6 +6,15 @@ import LanguageFilter from './LanguageFilter.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
+const reasons = computed(() =>
+  [
+    ...new Set(
+      [ui.info.feedback_options, ...Object.values(ui.info.media_feedback || {})].flatMap((group) =>
+        Object.values(group || {}).flat(),
+      ),
+    ),
+  ].sort(),
+)
 const advanced = { kind: 'Content', source: 'Source', metadata_status: 'Metadata' }
 const activeAdvanced = computed(
   () =>
@@ -56,6 +65,18 @@ function reset() {
     in this tab</label
   >
 
+  <label><input type="checkbox" v-model="filters.favorite" />Favorites only</label>
+  <details class="advanced">
+    <summary>
+      Feedback reason{{ filters.feedback_reason ? ' · ' + filters.feedback_reason : '' }}
+    </summary>
+    <ChoiceButtons
+      label="Feedback reason"
+      :options="[{ id: '', label: 'All reasons' }, ...reasons]"
+      :model-value="filters.feedback_reason || ''"
+      @update:model-value="filters.feedback_reason = $event"
+    />
+  </details>
   <ChoiceButtons
     label="Status"
     show-label

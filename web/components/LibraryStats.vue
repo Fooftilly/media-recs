@@ -96,8 +96,10 @@ watch(
       </div>
     </div>
     <p>
-      {{ totals.liked }} liked · {{ totals.neutral }} neutral · {{ totals.disliked }} disliked ·
-      {{ totals.awaiting_rating }} pending and unrated<span v-if="totals.oldest_pending">
+      {{ totals.favorites }} favorites · {{ totals.liked }} liked · {{ totals.neutral }} neutral ·
+      {{ totals.disliked }} disliked · {{ totals.awaiting_rating }} pending and unrated<span
+        v-if="totals.oldest_pending"
+      >
         · oldest added {{ totals.oldest_pending.slice(0, 10) }}</span
       >.
     </p>
@@ -129,14 +131,17 @@ watch(
         </span>
       </div>
       <div class="track"><div :style="{ width: (row.like_pct || 0) + '%' }"></div></div>
-      <span>{{ percent(row.like_pct) }} · {{ row.liked }} likes from {{ row.rated }} ratings</span>
+      <span
+        >{{ percent(row.like_pct) }} · {{ row.liked }} likes from {{ row.rated }} ratings ·
+        {{ row.favorites }} favorites</span
+      >
     </div>
   </template>
   <h3>Entire library</h3>
   <p>
     {{ ui.info.stats.total }} items · {{ ui.info.stats.rated }} rated ·
-    {{ ui.info.stats.in_progress }} in progress · {{ ui.info.stats.watched }} completed ·
-    {{ ui.info.stats.dismissed }} dismissed
+    {{ ui.info.stats.favorites }} favorites · {{ ui.info.stats.in_progress }} in progress ·
+    {{ ui.info.stats.watched }} completed · {{ ui.info.stats.dismissed }} dismissed
   </p>
 </template>
 <style scoped>

@@ -38,6 +38,16 @@ const {
   submit,
   show,
 } = useEditor(ui, dialog)
+const feedbackOptions = computed(() => {
+  const specific = ui.info.media_feedback?.[selected.value?.media_type]
+  const options = {}
+  for (const [heading, values] of Object.entries(ui.info.feedback_options || {}))
+    options[heading] = [...values, ...(specific?.[heading] || [])]
+  const available = new Set(Object.values(options).flat())
+  const previous = (selected.value?.feedback || []).filter((reason) => !available.has(reason))
+  if (previous.length) options['Earlier feedback'] = previous
+  return options
+})
 const groups = computed(() => ui.info.groups)
 // Refresh the source values without adopting another tab's owner edits or version.
 const currentItem = computed(
@@ -138,7 +148,7 @@ defineExpose({ show })
           <h2 id="editor-heading">Your comment</h2>
           <p>{{ selected.title || selected.metadata.title || selected.url }}</p>
           <div
-            v-for="(options, heading) in ui.info.feedback_options"
+            v-for="(options, heading) in feedbackOptions"
             :key="heading"
             class="choices"
             role="group"

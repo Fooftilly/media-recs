@@ -213,7 +213,7 @@ Keep agent-submitted web pages out of automatic retrieval. Only an explicit
 owner refresh may request them. Title-only works have no metadata jobs.
 Mixed batches use the same transaction, policy, evidence and session logic
 as YouTube batches. Recommendation evidence and target type are independent.
-Topic counts come from liked entries and include items outside the sample.
+Topic counts come from liked or favorite entries and include items outside the sample.
 
 ## SQLite invariants
 
@@ -227,7 +227,7 @@ existing database and sidecar files before opening. Use SQLite URI mode `rw`
 for subsequent connections so they cannot recreate a missing file with
 default permissions.
 
-The media-recs-core-27.1 schema adds `in_progress` to the review status
+The schema supports `in_progress` to the review status
 constraint and `items.screen` for an optional JSON film or TV match. The
 owner-only `/screen/search` endpoint sends an explicit title query outside
 any transaction. Keep the response a draft until owner save, validate type
@@ -314,6 +314,21 @@ stable release, introduce explicit schema versions and tested migrations.
 | settings, runtime | Single rows. Settings store privacy and intervals. Runtime stores the worker claim, expiry, epoch and separate metadata and overview change counters. |
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
+
+Schema media-recs-core-28 adds the independent items.favorite flag and
+evidence.favorites. The owner bulk action sets or clears the flag with the
+normal transaction, version and undo checks. Include favorite in the edit
+and overview triggers. Keep both rating and completion independent. Store
+favorite references separately from likes at recommendation time. Omit
+hidden references on read. Count the flags separately from rating outcomes.
+Portable JSON and CSV carry the boolean and profile overrides. Only full
+SQLite snapshots include recommendation evidence.
+
+Resolve taste settings per field in taste.effective_profile using the target
+media type and normalized topic tags. Apply media, topic and combined matches
+in that order. Later equal matches win. Reject duplicate scopes. Keep the
+global profile and unselected scopes unchanged. Use the same resolver for
+candidate evidence and context. Source filters only select examples.
 
 Feedback labels belong to the owner. Save them with the comment in a single
 item edit. Omitted labels leave existing choices intact. An empty list clears

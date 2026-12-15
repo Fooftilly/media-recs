@@ -56,6 +56,7 @@ class Record(media.OwnerMedia):
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: media.ReviewStatus = "pending"
     source: Literal["owner", "agent"] = "owner"
+    favorite: bool = Field(default=False, strict=True)
     feedback: Reasons = Field(default_factory=list)
     user_comment: str = Field(default="", max_length=2000)
     reason: str = Field(default="", max_length=600)
@@ -92,6 +93,7 @@ def snapshot(library):
         }
         for row in db.execute("SELECT * FROM items ORDER BY id"):
             item = dict(row)
+            item["favorite"] = bool(item["favorite"])
             key = item.pop("id")
             item.pop("revision")
             item.pop("edit_version")

@@ -8,6 +8,7 @@ import {
   ListFilter,
   History,
   Heart,
+  Star,
   CircleDashed,
   ThumbsUp,
   ThumbsDown,
@@ -82,6 +83,12 @@ function forget(view) {
           tab.id === 'all' && ui.filters.media_type ? 'All ratings' : tab.name
         }}
         <b>{{ ui.info.counts[tab.id] }}</b>
+      </button>
+      <button
+        :aria-pressed="!!ui.filters.favorite"
+        @click="shortcut(ui.filters.favorite ? {} : { favorite: true })"
+      >
+        <Star />Favorites
       </button>
     </nav>
     <nav aria-label="Continue">

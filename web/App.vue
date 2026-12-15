@@ -188,7 +188,8 @@ function deleteGroup() {
       <template v-if="!ui.detail"
         ><div class="heading">
           <h1>
-            <span v-if="ui.filters.continue_view">Continue / </span
+            <span v-if="ui.filters.favorite">Favorites / </span
+            ><span v-if="ui.filters.continue_view">Continue / </span
             >{{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
             }}<span v-if="ui.filters.media_type && filter !== 'all'">
               / {{ libraryTabs.find((t) => t.id === filter).name }}</span
