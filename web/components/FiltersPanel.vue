@@ -42,7 +42,7 @@ function save(kind) {
 }
 function reset() {
   Object.assign(ui, {
-    filters: { media_type: ui.filters.media_type },
+    filters: { media_type: ui.filters.media_type, continue_view: ui.filters.continue_view },
     query: '',
     filter: 'all',
     group: null,

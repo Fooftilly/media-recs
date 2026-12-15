@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { mediaLabels, isScreen } from '../media'
+import { mediaLabels, isScreen, duration } from '../media'
 import {
   FileText,
   Play,
@@ -40,12 +40,6 @@ function selectOrOpen(event) {
   event.preventDefault()
   ui.toggle(props.item, !ui.checked.includes(props.item.id))
 }
-function duration(seconds) {
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  return [...(h ? [h, String(m).padStart(2, '0')] : [m]), String(s).padStart(2, '0')].join(':')
-}
 function domain(url) {
   return new URL(url).hostname.replace(/^www\./, '')
 }
@@ -71,7 +65,9 @@ function domain(url) {
         >
       </div>
       <img
-        v-if="ui.info.settings.automatic && (poster || item.youtube_id)"
+        v-if="
+          !ui.filters.continue_view && ui.info.settings.automatic && (poster || item.youtube_id)
+        "
         :key="poster || item.youtube_id"
         :class="{ poster: !!poster }"
         class="thumbnail"

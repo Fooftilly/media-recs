@@ -93,6 +93,7 @@ function bulk() {
 <template>
   <div class="toolbar" v-if="info.total || info.stats.total || checked.length">
     <ChoiceButtons
+      v-if="!ui.filters.continue_view"
       label="Sort"
       v-model="sort"
       :options="[
