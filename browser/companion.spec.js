@@ -34,7 +34,7 @@ test('install from Library tools, pair, save, retry, navigate and revoke', async
   await section.getByLabel('Browser name').fill('Testing')
   await section.getByText('Create browser key').click()
   const token = await section.getByLabel('Browser key', { exact: true }).inputValue()
-  expect(token).toMatch(/^yt-recs\.18793\./)
+  expect(token).toMatch(new RegExp('^yt-recs\\.' + new URL(baseURL).port + '\\.'))
   await section.getByText('Hide key').click()
   const response = await request.get(await link.getAttribute('href'))
   expect(response.ok()).toBeTruthy()

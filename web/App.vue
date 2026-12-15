@@ -79,17 +79,19 @@ function deleteGroup() {
 }
 </script>
 <template>
-  <form v-if="!open" class="login" @submit.prevent="ui.refresh()">
-    <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
-    <h1>Open your library</h1>
-    <p>Enter the owner key shown in your terminal when you started media-recs.</p>
-    <label
-      >Owner key
-      <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />
-    </label>
-    <p role="alert" v-if="error">{{ error }}</p>
-    <button class="primary">Open library</button>
-  </form>
+  <main v-if="!open" class="login">
+    <form @submit.prevent="ui.refresh()">
+      <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
+      <h1>Open your library</h1>
+      <p>Enter the owner key shown in your terminal when you started media-recs.</p>
+      <label
+        >Owner key
+        <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />
+      </label>
+      <p role="alert" v-if="error">{{ error }}</p>
+      <button class="primary">Open library</button>
+    </form>
+  </main>
   <div v-else class="shell" :class="{ expanded: navigation }">
     <header :inert="writing">
       <button
