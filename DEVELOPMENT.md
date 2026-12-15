@@ -48,6 +48,21 @@ again by digest inside the tool transaction. Local shared-key and stdio
 access are separate trusted entry points. Revocation blocks subsequent
 calls. An operation already inside its transaction can finish.
 
+Desktop launch uses the same checkout lock, database selection, setup,
+owner shutdown and tunnel supervisor as a terminal launch. Keep installation
+independent of dependencies and never install system-wide. Terminal mode
+keeps explicit prompts and Ctrl+C available. The existing Agents panel
+provides tunnel status, so a separate tray process would duplicate supervision.
+
+Only the desktop owner process enables POST /pair. After a successful
+loopback bind, issue a short-lived, single-use terminal challenge and open
+the public pairing page with no URL credentials. Check the direct loopback
+peer, exact Host and Origin before spending an attempt. Consume the code
+under a lock. Do not use forwarded headers. The authenticated tab uses the
+normal owner lifecycle. Never pass the code or owner key to the opener,
+launcher preferences, tunnel, MCP or companion. Test with disposable
+libraries, isolated desktop directories and simulated browser openers.
+
 Only the owner may replace the grants of an existing browser key. Compare
 the previous grants under the write lock and reject stale edits. The
 permissions action returns only the authenticated browser name and grants.

@@ -29,7 +29,37 @@ import BulkControls from './components/BulkControls.vue'
 import EditorDialog from './components/EditorDialog.vue'
 import LibraryPager from './components/LibraryPager.vue'
 import { useRouter } from 'vue-router'
-const ui = createLibrary(useRouter())
+import { request } from './api'
+const router = useRouter()
+const ui = createLibrary(router)
+const code = ref('')
+const pairing = ref(false)
+function manualSignIn() {
+  code.value = ''
+  ui.error = ''
+  router.replace('/')
+}
+async function pair() {
+  if (pairing.value) return
+  pairing.value = true
+  ui.error = ''
+  try {
+    const { key } = await request(code.value, '/pair', 'POST', undefined, {
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!key) throw Error('Pairing failed. Restart the desktop launcher.')
+    ui.ownerKey = key
+    await router.replace('/')
+    await ui.refresh()
+  } catch (e) {
+    ui.error = e.status
+      ? e.message
+      : 'Pairing failed. Restart the desktop launcher or run ./start.py --local.'
+  } finally {
+    code.value = ''
+    pairing.value = false
+  }
+}
 provide(libraryKey, ui)
 const { open, ownerKey, error, writing, filter, topic, panel, query, notice, info, view } =
   toRefs(ui)
@@ -86,10 +116,33 @@ function deleteGroup() {
 </script>
 <template>
   <main v-if="!open" class="login">
-    <form @submit.prevent="ui.refresh()">
+    <form v-if="$route.name === 'pair'" @submit.prevent="pair">
+      <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
+      <h1>Pair this browser</h1>
+      <p>Enter the 10-digit code from the desktop terminal within two minutes. It works once.</p>
+      <label
+        >Pairing code<input
+          v-model.trim="code"
+          type="password"
+          inputmode="numeric"
+          pattern="[0-9]{10}"
+          maxlength="10"
+          autocomplete="off"
+          required
+          autofocus
+          :disabled="pairing"
+      /></label>
+      <p role="alert" v-if="error">{{ error }}</p>
+      <button class="primary" :disabled="pairing">Pair browser</button>
+      <button type="button" :disabled="pairing" @click="manualSignIn">Use owner key</button>
+    </form>
+    <form v-else @submit.prevent="ui.refresh()">
       <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
       <h1>Open your library</h1>
-      <p>Enter the owner key shown in your terminal when you started media-recs.</p>
+      <p>
+        Enter the owner key shown in your terminal. For a new desktop pairing code, stop media-recs
+        with Ctrl+C and reopen the shortcut.
+      </p>
       <label
         >Owner key
         <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />

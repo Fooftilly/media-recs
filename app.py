@@ -34,11 +34,13 @@ ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 
 
-def protect(app, key, port, public_ui=False, library=None):
+def protect(app, key, port, public_ui=False, library=None, pairing=None):
     if (not key and public_ui) or (key and not key.isascii()):
         raise ValueError("A non-empty ASCII key is required.")
 
     async def authorize(request: Request, call_next):
+        if public_ui and pairing and request.method == "POST" and request.url.path == "/pair":
+            return pairing.exchange(request, key)
         origin = request.headers.get("origin")
         browser_save = (
             public_ui
@@ -90,7 +92,7 @@ def protect(app, key, port, public_ui=False, library=None):
     return app
 
 
-def owner_app(db, key):
+def owner_app(db, key, *, pairing=None):
     thumbnails = Thumbnails(db)
 
     @asynccontextmanager
@@ -144,7 +146,7 @@ def owner_app(db, key):
     async def unavailable(request, exc):
         return JSONResponse({"detail": "Database unavailable. Refresh before retrying."}, 503)
 
-    return protect(app, key, OWNER_PORT, public_ui=True, library=db)
+    return protect(app, key, OWNER_PORT, public_ui=True, library=db, pairing=pairing)
 
 
 def agent_app(db, key=None):
@@ -163,6 +165,20 @@ if __name__ == "__main__":
         key = os.getenv("YT_RECS_AGENT_KEY") or secrets.token_urlsafe(32)
         print("MCP bearer key:", key, flush=True)
         uvicorn.run(agent_app(Library(), key), host="127.0.0.1", port=MCP_PORT)
+    elif sys.argv[1:] == ["desktop"]:
+        from pairing import DesktopServer, Pairing
+
+        if not sys.stdout.isatty():
+            sys.exit("Start desktop pairing from an interactive terminal.")
+        if not (DIST / "index.html").is_file():
+            sys.exit("Run ./start.py --prepare first.")
+        challenge = Pairing()
+        server = DesktopServer(
+            owner_app(Library(), secrets.token_urlsafe(32), pairing=challenge), challenge
+        )
+        server.run()
+        if not server.started:
+            sys.exit("Could not start desktop pairing.")
     elif len(sys.argv) == 1:
         if not (DIST / "index.html").is_file():
             sys.exit("Build the UI first with npm ci --ignore-scripts && npm run build")
@@ -170,4 +186,4 @@ if __name__ == "__main__":
         print(f"Open http://127.0.0.1:{OWNER_PORT}\nOwner key:", key, flush=True)
         uvicorn.run(owner_app(Library(), key), host="127.0.0.1", port=OWNER_PORT)
     else:
-        sys.exit("Usage: python app.py [mcp|remote]")
+        sys.exit("Usage: python app.py [mcp|remote|desktop]")

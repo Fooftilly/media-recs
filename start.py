@@ -179,10 +179,13 @@ def prepare_ui(lock):
 
 
 @contextmanager
-def owner_service(lock):
+def owner_service(lock, desktop=False):
     # The owner joins its worker, which reaps lookups in their own sessions.
     # Keep the lock until that shutdown finishes, as in standalone mode.
-    with subprocess.Popen([PYTHON, "app.py"], pass_fds=(lock,), start_new_session=True) as owner:
+    command = [PYTHON, "app.py"]
+    if desktop:
+        command.append("desktop")
+    with subprocess.Popen(command, pass_fds=(lock,), start_new_session=True) as owner:
         try:
             yield owner
         finally:
@@ -193,7 +196,7 @@ def owner_service(lock):
                 owner.wait()
 
 
-def chatgpt(lock, prepare, change=False):
+def chatgpt(lock, prepare, change=False, *, desktop=False):
     import chatgpt_setup
 
     cmd, env = chatgpt_setup.configure(lock, run, prepare, change)
@@ -245,7 +248,7 @@ def chatgpt(lock, prepare, change=False):
                 time.sleep(min(0.4, remaining))
 
         report("Starting")
-        with owner_service(lock) as owner:
+        with owner_service(lock, desktop) as owner:
             delay = 1
             announced = False
             while True:
@@ -303,6 +306,14 @@ def interrupted(signum, _frame):
 
 def argument_parser():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument(
+        "--install-desktop",
+        action="store_true",
+        help="install the Linux application shortcut for this user",
+    )
+    parser.add_argument(
+        "--desktop", action="store_true", help="start in a terminal and pair the local browser"
+    )
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--update", action="store_true", help="fast-forward a clean main first")
     source.add_argument(
@@ -395,6 +406,15 @@ def main():
     # Preserve both the menu selection and resolved database for self-update.
     sys.argv[1:] = launch_options(sys.argv[1:])
     args = parser.parse_args()
+    if (args.install_desktop or args.desktop) and len(sys.argv) != 2:
+        parser.error("Use --install-desktop or --desktop on its own.")
+    if args.install_desktop:
+        from desktop import install
+
+        print(f"Installed {install(ROOT)}")
+        return
+    if args.desktop and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        parser.error("Desktop pairing requires a terminal. Use --local for manual sign-in.")
     if args.configure_tmdb or args.forget_tmdb_key:
         if len(sys.argv) != 2:
             parser.error("Use the TMDB option on its own.")
@@ -467,18 +487,43 @@ def main():
     require_existing(database)
     remember()
     if args.chatgpt:
-        chatgpt(lock, args.prepare, args.configure_chatgpt)
+        chatgpt(lock, args.prepare, args.configure_chatgpt, desktop=args.desktop)
+    elif args.desktop:
+        with owner_service(lock, desktop=True) as owner:
+            if owner.wait():
+                sys.exit(
+                    "The owner app stopped. Check the messages above or run ./start.py --local."
+                )
     elif not args.prepare:
         os.execv(PYTHON, [PYTHON, "app.py"])
 
 
-if __name__ == "__main__":
-    sys.stdout.reconfigure(line_buffering=True)
+def entry_point():
     try:
         main()
     except subprocess.CalledProcessError as exc:
         sys.exit(f"Startup stopped. {exc.cmd[0]} exited with status {exc.returncode}.")
     except subprocess.TimeoutExpired as exc:
         sys.exit(f"Startup stopped. {exc.cmd[0]} timed out.")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         sys.exit(f"Startup stopped. {exc}")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)
+    try:
+        entry_point()
+    except SystemExit as exc:
+        if (
+            sys.argv[1:] != ["--desktop"]
+            or not sys.stdin.isatty()
+            or isinstance(exc.code, int)
+            and exc.code >= 128
+        ):
+            raise
+        print(exc, file=sys.stderr)
+        with suppress(EOFError, KeyboardInterrupt):
+            input(
+                "Startup stopped. Press Enter to close. Run ./start.py --local for manual sign-in. "
+            )
+        sys.exit(1)
