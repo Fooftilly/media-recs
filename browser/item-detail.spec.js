@@ -132,8 +132,27 @@ test('reload restores an accepted page without restoring a bulk selection', asyn
   const first = page.locator('article').first()
   const href = await first.locator('.title').getAttribute('href')
   await first.getByRole('checkbox').check()
-  await page.reload()
+  // Reload again while the first restore is waiting for its library response.
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route(
+    '**/library?*',
+    async (route) => {
+      started.resolve()
+      await release.promise
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  try {
+    await page.reload()
+    await started.promise
+    await page.reload()
+  } finally {
+    release.resolve()
+  }
   await expect(position).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('media-recs-browse'))).toBeNull()
   await expect(first.locator('.title')).toHaveAttribute('href', href)
   await expect(first.getByRole('checkbox')).not.toBeChecked()
   await expect(

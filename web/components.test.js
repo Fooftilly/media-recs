@@ -632,11 +632,13 @@ test('media navigation preserves filters but resets the result window and select
     ui.versions = { 1: 4 }
     ui.loadedQuery = pageQuery(ui)
     const before = new URLSearchParams(pageQuery(ui))
+    // Re-selecting the current scope is intentionally a no-op.
     await ui.goToMedia('video')
     expect(ui.page).toBe(4)
     expect(ui.checked).toEqual([1])
     expect(ui.activeView).toBe(3)
-    await navigate('book')
+    await ui.goToMedia('book')
+    expect(ui.filters.media_type).toBe('book')
     expect(ui.page).toBe(1)
     expect(ui.span).toBe(1)
     expect(ui.checked).toEqual([])
@@ -653,6 +655,10 @@ test('media navigation preserves filters but resets the result window and select
         Object.fromEntries(before),
       )
     }
+    ui.rememberSearch = true
+    sessionStorage.setItem('media-recs-browse', JSON.stringify({ query: ui.query }))
+    ui.rememberSearch = false
+    expect(sessionStorage.getItem('media-recs-browse')).toBeNull()
     ui.group = 'ungrouped'
     await navigate('film')
     expect(ui.group).toBe('ungrouped')
@@ -661,6 +667,17 @@ test('media navigation preserves filters but resets the result window and select
     expect(ui.group).toBeNull()
     expect(ui.query).toBe('')
     expect(ui.filters).toEqual({ media_type: 'music' })
+    await flushPromises()
+    for (const spec of [{ media_type: 'book' }, {}]) {
+      await router.push('/item/7')
+      applyView(ui, spec)
+      ui.activeView = 9
+      expect(ui.filters).toEqual(spec)
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/media/' + (spec.media_type || 'all'))
+      expect(ui.filters).toEqual(spec)
+      expect(ui.activeView).toBe(9)
+    }
   } finally {
     wrapper.unmount()
   }

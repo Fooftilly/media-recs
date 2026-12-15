@@ -37,15 +37,18 @@ const sharedFields = [
 // Only a reload in this tab may consume the last pagehide snapshot.
 export function resumeBrowse(ui, route) {
   const raw = sessionStorage.getItem(key)
-  sessionStorage.removeItem(key)
-  if (!raw || !ui.ownerKey || performance.getEntriesByType?.('navigation')[0]?.type !== 'reload')
+  function discard() {
+    sessionStorage.removeItem(key)
     return 0
+  }
+  if (!raw || !ui.ownerKey || performance.getEntriesByType?.('navigation')[0]?.type !== 'reload')
+    return discard()
   let state
   try {
     state = JSON.parse(raw)
   } catch {
     // An interrupted or invalid snapshot must never prevent sign-in.
-    return 0
+    return discard()
   }
   if (
     !state?.filters ||
@@ -57,8 +60,8 @@ export function resumeBrowse(ui, route) {
     typeof state.query !== 'string' ||
     !['all', 'pending', 'like', 'neutral', 'dislike'].includes(state.filter)
   )
-    return 0
-  if (state.path !== route.path || state.browsing !== ui.browsing) return 0
+    return discard()
+  if (state.path !== route.path || state.browsing !== ui.browsing) return discard()
   const {
     filters,
     query,
@@ -85,6 +88,9 @@ export function resumeBrowse(ui, route) {
     rememberSearch,
     activeView,
   })
+  // A second reload can interrupt the initial read before pagehide can save.
+  // Consume the snapshot only after acceptance or a change of owner.
+  watch([() => ui.open && ui.pageReady, () => ui.ownerKey], discard, { once: true, flush: 'sync' })
   return state.top
 }
 
@@ -129,6 +135,14 @@ export function bindNavigation(ui, router, top) {
         sessionStorage.removeItem(key)
       }
     },
+  )
+  // A page restored from the browser cache can still have its pagehide snapshot.
+  watch(
+    () => ui.rememberSearch,
+    (keep) => {
+      if (!keep) sessionStorage.removeItem(key)
+    },
+    { flush: 'sync' },
   )
   const unbind = router.beforeEach((to, from) => {
     if (from.name !== 'item' && to.name === 'item') {

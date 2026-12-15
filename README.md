@@ -188,7 +188,7 @@ web search and MCP search include the selected labels.
   filters. Search terms and text filters stay in memory unless you enable
   **Remember search and text filters** in Filters. This saves them for a
   reload within this tab only. Locking the library clears this state.
-  The result window resets if a private filter was omitted.
+  The result window resets if a search term or text filter was omitted.
   Choose a sort order above the results. **Infinite scroll** loads 24 links
   at a time as you approach either end. It keeps at most 72 cards loaded
   and reloads earlier results as you scroll back. Use **Back to start** to

@@ -239,7 +239,6 @@ export function applyPageFilters(ui, filters) {
 }
 
 export function applyView(ui, spec) {
-  if (ui.detail) ui.returnToLibrary(true)
   const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
   Object.assign(ui, {
     query,
@@ -251,5 +250,6 @@ export function applyView(ui, spec) {
     page: 1,
     span: 1,
   })
+  if (ui.detail) ui.returnToLibrary(true)
   window.scrollTo(0, 0)
 }
