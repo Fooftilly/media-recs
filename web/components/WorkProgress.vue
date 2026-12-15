@@ -21,6 +21,7 @@ const stale = computed(() => draft.value && draft.value.version !== props.item.e
 function edit() {
   draft.value = {
     version: props.item.edit_version,
+    newEntry: !saved.value,
     unit: saved.value?.unit ?? units.value[0],
     position: saved.value?.position ?? '',
     total: saved.value?.total ?? '',
@@ -52,7 +53,9 @@ watch(
 )
 function save(reset) {
   if (!draft.value || ui.writing || stale.value || conflict.value) return
-  const { version, unit, position, total, edition } = draft.value
+  const editor = draft.value
+  const submitted = { ...editor }
+  const { version, unit, position, total, edition } = submitted
   const { id, media_type } = props.item
   return ui.run(async () => {
     try {
@@ -66,9 +69,15 @@ function save(reset) {
         message: reset ? 'Progress reset' : 'Progress saved',
         label: 'reading and course progress',
       }
-      draft.value = null
+      // The owner may have edited or reopened the form while this request was pending.
+      if (
+        draft.value === editor &&
+        Object.entries(submitted).every(([key, value]) => editor[key] === value)
+      ) {
+        draft.value = null
+      }
     } catch (error) {
-      if (error.status === 409) conflict.value = true
+      if (error.status === 409 && draft.value === editor && !stale.value) conflict.value = true
       throw error
     }
   })
@@ -111,13 +120,13 @@ function save(reset) {
           />
         </label>
       </div>
-      <label v-if="!saved"
+      <label v-if="draft.newEntry"
         >{{ course ? 'Course version' : 'Edition' }} (optional)
         <input type="text" maxlength="120" v-model.trim="draft.edition" />
       </label>
       <small
         >Choose {{ completedLabel(item.media_type) }} separately when finished.
-        <template v-if="saved"
+        <template v-if="!draft.newEntry"
           >Reset before changing the {{ course ? 'course version' : 'edition' }}. Reset keeps the
           current status.</template
         ></small
