@@ -42,6 +42,16 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | web/api.js, web/useRequests.js | Authenticated fetch, stale response checks, cancellation, retry and polling |
 | web/useLibrary.js, web/useEditor.js | Shared browsing state, selection, cross-tab events and isolated editor drafts |
 
+Continue uses the library window and its existing media, filter, history
+and selection lifecycle. Keep `continue_view` in the structured tab snapshot.
+The owner and audited MCP `list_saved` share `browse.item_window`. Apply
+visibility and filters before counting or paging. Order by stored queue
+position or date added, with item ID as the final tie-breaker. Read progress
+for the returned IDs only. Never call the companion resume action for a
+read because it can create a playback row. The owner can clamp stale pages.
+MCP returns an empty page past the end to prevent repeating the last batch.
+Return compact identities and progress to MCP without owner dashboard data.
+
 Only the owner app mounts management and transfer routes. Never share the
 owner key with an agent. A named credential authenticates MCP and is checked
 again by digest inside the tool transaction. Local shared-key and stdio

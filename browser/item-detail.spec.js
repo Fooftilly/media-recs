@@ -161,3 +161,53 @@ test('reload restores an accepted page without restoring a bulk selection', asyn
       .getByRole('button', { name: /Neutral/ }),
   ).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('Continue follows the queue across media, detail and empty views', async ({
+  page,
+  request,
+}) => {
+  const book = await add(request, { urls: [], media_type: 'book', title: 'Resume65 routing guide' })
+  const show = await add(request, {
+    urls: [],
+    media_type: 'tv_show',
+    title: 'Resume65 series',
+    screen: {
+      provider: 'TVmaze',
+      source_id: '392122',
+      title: 'Resume65 series',
+      runtime_minutes: 42,
+      watched_episodes: [[1, 1]],
+    },
+  })
+  const older = await add(request, { urls: [], media_type: 'book', title: 'Resume65 older book' })
+  const progress = await request.post('/bulk', {
+    headers,
+    data: { ids: [book], action: 'status', value: 'in_progress' },
+  })
+  expect(progress.ok()).toBe(true)
+  const queued = await request.post('/later/' + show, { headers, data: { action: 'add' } })
+  expect(queued.ok()).toBe(true)
+  await login(page, 'media/all')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('searchbox').fill('Resume65 ')
+  const cards = page.locator('article')
+  await expect(cards.locator('a.title')).toHaveText(['Resume65 series', 'Resume65 routing guide'])
+  await expect(cards.first()).toContainText('42:00 per episode')
+  await expect(cards.first()).toContainText('Episodes watched: 1')
+  await expect(cards.first()).toContainText('Up next')
+  await cards.last().locator('a.title').click()
+  await page.getByRole('button', { name: 'Back to library' }).click()
+  await expect(cards).toHaveCount(2)
+  await page.getByRole('link', { name: 'Books', exact: true }).click()
+  await expect(cards.locator('a.title')).toHaveText(['Resume65 routing guide'])
+  const views = page.getByRole('group', { name: 'Continue view' })
+  await views.getByText('Full queue').click()
+  await expect(page.getByText('No matching saved items')).toBeVisible()
+  await views.getByText('Revisit').click()
+  await expect(page.locator('article[data-item="' + older + '"]')).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expect(views).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  const response = await request.get('/page?later=true&query=Resume65', { headers })
+  expect((await response.json()).items.map((i) => i.id)).toEqual([show])
+})

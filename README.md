@@ -210,8 +210,7 @@ web search and MCP search include the selected labels.
   and similar works. Expand
   **Metadata** for corrections and transcripts.
 - Use the navigation button beside the logo to show or hide rating filters,
-  topics and management tools. **Continue** groups the queue and work in
-  progress. **Recommendations** contains Discovery, Taste and Sessions.
+  topics and management tools. **Continue** shows your queue and work in progress. **Recommendations** contains Discovery, Taste and Sessions.
   **Settings** includes Organize, Preferences and library tools.
   On small screens navigation starts closed.
 - Reloading this tab restores the media page, layout, sort and structured
@@ -668,7 +667,52 @@ title, creator and year. Permanent deletion removes that restriction.
 Restoring an item skips groups that no longer exist.
 Refresh the client's tool list after updating.
 
-### Recommendation workflow
+### Choose from your saved library
+
+Open **Continue** in the sidebar. Select a media page or **All media**.
+Narrow the results by topic, status, tag or duration in **Filters**.
+Choose **Back to library** to leave Continue with the same filters.
+
+| Continue view | MCP `list_saved` view | Order |
+| --- | --- | --- |
+| Up next | `next` | Pending and in-progress items in queue order, then other work in progress, newest added first |
+| Full queue | `queue` (default) | All queued items in your order, including completed and dismissed items |
+| Revisit | `revisit` | All pending items, oldest added first |
+| All saved | `library` | All visible items, newest added first |
+
+Use **Save for later** in the sidebar to reorder the queue. Browsing leaves
+priority, progress and ratings unchanged. Continue shows saved playback
+positions and episode counts where available. Duration means the full length
+of a work or the estimated length of one TV episode. A time limit excludes
+items of unknown length. Continue uses local artwork and saved metadata.
+
+Try **“Choose a pending networking video from my queue up to 20 minutes
+long. Return its ID and explain why. Don’t save anything.”** Use `list_saved`
+with these arguments.
+
+```json
+{
+  "view": "queue",
+  "filters": {"media_type": "video", "tag": "networking", "max_minutes": 20, "status": "pending"},
+  "limit": 10
+}
+```
+
+For a book you started, use `view="next"` with `media_type="book"` and
+`status="in_progress"` in `filters`. Use `query` for a literal substring.
+The channel filter matches part of the creator name as in the owner UI.
+Pass `next_page` as `page` with the same filters and limit (1–50). Restart
+at page 1 if the library changes. A null `queue_position` means the item is
+outside the queue. Positions can have gaps. See `playback_seconds`,
+`duration_seconds` and `screen.episodes_watched` for saved progress and timing.
+Use `get_item` for the full episode list. Refresh the assistant's tool list
+after updating. As with other MCP reads, the app records the operation.
+
+For saved choices, quote existing item IDs, titles, links when available and
+reasons. Respect exclusions. Skip completed, dismissed and disliked items
+unless requested. Report an empty match without adding or changing anything.
+
+### New recommendation workflow
 
 Try asking **“Use media-recs to find three new videos on networking. Explain
 each choice and save the picks.”** The MCP server sends instructions for

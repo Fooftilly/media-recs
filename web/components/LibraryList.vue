@@ -34,7 +34,15 @@ watch(
 )
 </script>
 <template>
-  <section v-if="!info.total" class="empty">
+  <section v-if="!info.total && ui.filters.continue_view" class="empty">
+    <LibraryBig />
+    <h2>No matching saved items</h2>
+    <p>
+      Try another view or filter. Save an item for later or mark it In progress to see it in Up
+      next.
+    </p>
+  </section>
+  <section v-else-if="!info.total" class="empty">
     <SearchX v-if="info.stats.total" /><LibraryBig v-else />
     <h2>{{ info.stats.total ? 'No matching items' : 'Start with a few favorites' }}</h2>
     <p>

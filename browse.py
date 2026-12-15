@@ -7,7 +7,15 @@ from pydantic import Field, model_validator
 
 import access
 import organizer
-from catalog import AUTOMATIC_METADATA, BLOCKED_VIDEO, Filters, channel_field, criteria, rules
+from catalog import (
+    AUTOMATIC_METADATA,
+    BLOCKED_VIDEO,
+    DURATION,
+    Filters,
+    channel_field,
+    criteria,
+    rules,
+)
 from library import WATCH_PREFIX, group_scope, tag_name
 from taste import REASONS, profile_state
 
@@ -23,6 +31,9 @@ ORDER = {
 }
 
 
+SavedView = Literal["next", "queue", "revisit", "library"]
+
+
 class Browse(Filters):
     page: int = Field(default=1, ge=1)
     size: int = Field(default=25, ge=1, le=100)
@@ -30,6 +41,7 @@ class Browse(Filters):
     sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
     source: Literal["agent", "owner"] | None = None
     metadata_status: Literal["ready", "failed", "queued", "unavailable", "manual"] | None = None
+    continue_view: SavedView | None = None
     later: bool = False
     blocked: bool = False
     health: Literal["untagged", "missing", "duplicates", "unavailable"] | None = None
@@ -39,6 +51,8 @@ class Browse(Filters):
 
     @model_validator(mode="after")
     def bounded_window(self):
+        if self.continue_view and (self.blocked or self.later):
+            raise ValueError("Choose Continue or a separate library shortcut.")
         if self.size * self.span > 100:
             raise ValueError("Request at most 100 items at a time.")
         return self
@@ -65,8 +79,13 @@ def conditions(params, *, exact_channel=False):
         if value := getattr(params, key):
             tests.append(key + "=?")
             args.append(value)
-    if params.later:
-        tests.append("id IN (SELECT item_id FROM watch_later)")
+    queued = "id IN (SELECT item_id FROM watch_later)"
+    if params.later or params.continue_view == "queue":
+        tests.append(queued)
+    elif params.continue_view == "next":
+        tests.append(f"(status='in_progress' OR (status='pending' AND {queued}))")
+    elif params.continue_view == "revisit":
+        tests.append("status='pending'")
     if params.health:
         tests.append(HEALTH[params.health])
     if params.creator:
@@ -164,26 +183,46 @@ def dashboard(db, group_id, blocked, media_type):
     )
 
 
-def browse(library, params, *, overview):
+def item_window(library, db, params, *, owner):
+    """Read one ordered snapshot. Only the UI moves back from a deleted last page."""
     clause, args = conditions(params)
-    with library.transaction(write=False) as db:
-        total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
+    total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
+    page = params.page
+    if owner:
         pages = (total + params.size - 1) // params.size
-        page = min(params.page, max(1, pages - params.span + 1))
-        order = (
-            "(SELECT position FROM watch_later WHERE item_id=items.id),id"
-            if params.later
-            else ORDER[params.sort]
+        page = min(page, max(1, pages - params.span + 1))
+    position = "(SELECT position FROM watch_later WHERE item_id=items.id)"
+    order = ORDER[params.sort]
+    if params.later or params.continue_view == "queue":
+        order = f"{position},id"
+    elif params.continue_view == "next":
+        order = f"{position} ASC NULLS LAST,created DESC,id DESC"
+    elif params.continue_view == "revisit":
+        order = ORDER["Oldest"]
+    ids = [
+        r[0]
+        for r in db.execute(
+            f"SELECT id FROM items{clause} ORDER BY {order} LIMIT ? OFFSET ?",
+            [*args, params.size * params.span, (page - 1) * params.size],
         )
-        ids = [
-            r[0]
-            for r in db.execute(
-                f"SELECT id FROM items{clause} ORDER BY {order} LIMIT ? OFFSET ?",
-                [*args, params.size * params.span, (page - 1) * params.size],
+    ]
+    items = library.items(ids=ids, full=False, include_defaults=owner) if ids else []
+    rows = {item["id"]: item for item in items}
+    if ids and params.continue_view:
+        for item, rank, seconds, duration in db.execute(
+            f"""SELECT id,{position},(SELECT seconds FROM playback WHERE item_id=items.id),
+                {DURATION} FROM items WHERE id IN (SELECT value FROM json_each(?))""",
+            (json.dumps(ids),),
+        ):
+            rows[item].update(
+                queue_position=rank, playback_seconds=seconds, duration_seconds=duration
             )
-        ]
-        items = library.items(ids=ids, full=False, include_defaults=True) if ids else []
-        rows = {item["id"]: item for item in items}
+    return rows, ids, page, total
+
+
+def browse(library, params, *, overview):
+    with library.transaction(write=False) as db:
+        rows, ids, page, total = item_window(library, db, params, owner=True)
         scope, scope_args = organizer.queue_scope(params.media_type)
         for row in db.execute(
             f"""SELECT w.item_id,

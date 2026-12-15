@@ -3,6 +3,7 @@ import {
   Library,
   Ban,
   Compass,
+  ListVideo,
   Clock,
   ListFilter,
   History,
@@ -85,6 +86,12 @@ function forget(view) {
     </nav>
     <nav aria-label="Continue">
       <h2>Continue</h2>
+      <button
+        :aria-pressed="!!ui.filters.continue_view"
+        @click="shortcut({ continue_view: 'next' })"
+      >
+        <ListVideo />Continue
+      </button>
       <button
         :aria-pressed="ui.filters.status === 'in_progress'"
         @click="shortcut(ui.filters.status === 'in_progress' ? {} : { status: 'in_progress' })"

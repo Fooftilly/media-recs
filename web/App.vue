@@ -27,6 +27,7 @@ import AgentAccess from './components/AgentAccess.vue'
 import LibraryStats from './components/LibraryStats.vue'
 import BulkControls from './components/BulkControls.vue'
 import EditorDialog from './components/EditorDialog.vue'
+import ContinuePage from './components/ContinuePage.vue'
 import LibraryPager from './components/LibraryPager.vue'
 import { useRouter } from 'vue-router'
 import { request } from './api'
@@ -76,7 +77,10 @@ const panels = {
   Statistics: LibraryStats,
 }
 const filterCount = computed(
-  () => Object.keys(ui.filters).filter((k) => k !== 'media_type' && ui.filters[k]).length,
+  () =>
+    Object.keys(ui.filters).filter(
+      (k) => k !== 'media_type' && k !== 'continue_view' && ui.filters[k],
+    ).length,
 )
 const sourceFilterKeys = ['live_status', 'captions', 'transcript_text']
 const hasSourceFilters = computed(() => sourceFilterKeys.some((key) => ui.filters[key]))
@@ -184,7 +188,8 @@ function deleteGroup() {
       <template v-if="!ui.detail"
         ><div class="heading">
           <h1>
-            {{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
+            <span v-if="ui.filters.continue_view">Continue / </span
+            >{{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
             }}<span v-if="ui.filters.media_type && filter !== 'all'">
               / {{ libraryTabs.find((t) => t.id === filter).name }}</span
             ><span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
@@ -218,6 +223,7 @@ function deleteGroup() {
           </div>
         </div>
         <MediaPages />
+        <ContinuePage v-if="ui.filters.continue_view" />
         <div v-if="hasSourceFilters" class="actions">
           <p>Broadcast or transcript filters are active across media pages.</p>
           <button @click="reviewSourceFilters">Review source filters</button>

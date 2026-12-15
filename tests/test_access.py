@@ -47,6 +47,7 @@ class AccessTests(LibraryCase):
                 "edit_media",
                 "recycle_media",
                 "list_items",
+                "list_saved",
                 "get_library_summary",
                 "get_library_health",
                 "get_taste_analysis",

@@ -32,6 +32,7 @@ const sharedFields = [
   'session_id',
   'blocked',
   'later',
+  'continue_view',
 ]
 
 // Only a reload in this tab may consume the last pagehide snapshot.

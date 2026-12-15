@@ -1,5 +1,5 @@
 <script setup>
-import { mediaLabels, isScreen } from '../media'
+import { mediaLabels, isScreen, duration } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
@@ -82,6 +82,25 @@ function drop(e) {
         >Open source</a
       >
       <p class="byline">{{ byline(item) }}</p>
+      <p v-if="!detail && ui.filters.continue_view" class="resume">
+        <strong
+          v-if="
+            ui.filters.continue_view === 'next' && ui.page === 1 && info.items[0]?.id === item.id
+          "
+          >Up next ·
+        </strong>
+        {{ item.queue_position != null ? 'Queued' : 'Saved' }} · {{ item.created.slice(0, 10) }}
+        <template v-if="item.playback_seconds > 0">
+          · Resume at {{ duration(item.playback_seconds) }}</template
+        >
+        <template v-if="item.duration_seconds > 0">
+          · {{ duration(item.duration_seconds) }}
+          {{ item.media_type === 'tv_show' ? 'per episode' : 'total' }}</template
+        >
+        <template v-if="item.screen?.watched_episodes?.length">
+          · Episodes watched: {{ item.screen.watched_episodes.length }}</template
+        >
+      </p>
       <EpisodeTracker
         v-if="item.media_type === 'tv_show' && item.screen"
         :item="item"
