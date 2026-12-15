@@ -68,7 +68,10 @@ function importFile() {
     const result = await api('/import', 'POST', body)
     preview.value = null
     ui.notice = result.added + ' added · ' + result.existing + ' existing'
-    if (mode === 'restore') ui.recycleUndo = null
+    if (mode === 'restore') {
+      ui.recycleUndo = null
+      ui.episodeUndo = null
+    }
     importMode.value = 'merge'
     ui.clearSelection()
     ui.group = null

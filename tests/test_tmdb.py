@@ -79,6 +79,21 @@ class ProviderTests(LibraryCase):
         self.assertFalse(self.db.items())
         self.lookup.assert_called_with(tunnel_keys.TMDB)
 
+    def test_episode_catalog_identity_and_dates(self):
+        query = dict(**TV, season=1)
+        episode = dict(episode_number=1, season_number=1, show_id=10, air_date="2020-05-10?")
+        for mismatch in (dict(show_id=20), dict(season_number=2)):
+            self.send.return_value = httpx.Response(
+                200, json=dict(season_number=1, episodes=[episode, dict(episode, **mismatch)])
+            )
+            self.assertEqual(self.owner.post("/screen/episodes", json=query).status_code, 502)
+        rows, _ = self.respond("episodes", query, dict(season_number=1, episodes=[episode]))
+        self.assertEqual(rows[0]["air_date"], "")
+        rows, _ = self.respond(
+            "episodes", query, dict(season_number=1, episodes=[episode] + [{}] * 999 + [episode])
+        )
+        self.assertEqual(rows, [])
+
     def test_documentary_uses_movie_namespace_and_wikidata_supplement(self):
         film = dict(
             id=10,

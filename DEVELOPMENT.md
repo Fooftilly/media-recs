@@ -268,6 +268,14 @@ require a schema change. `ScreenMatch` is the agent input contract. Only
 separate namespaces. Preserve watched pairs on same-ID refresh. Reject agent
 changes that would discard progress. List responses summarize progress.
 
+`web/episodeProgress.js` plans additions from saved counts or explicitly loaded
+season data. Never fill holes in a loaded season from counts. Require confirmation
+for numbers without air dates from the provider. The owner-only bulk route takes
+the previewed pairs, provider, series ID and edit version. Validate and add them
+in one transaction. Episode undo compares the series identity, status and watched
+pairs and restores only status and progress. Keep unrelated metadata and feedback.
+Only a pending show advances to in progress. Completion stays manual.
+
 `tmdb.py` uses a new bounded client per request. The TMDB read token uses
 separate Secret Service attributes and only goes in the authorization header
 to api.themoviedb.org. Never reuse the client for artwork or another service.

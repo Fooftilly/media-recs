@@ -158,6 +158,9 @@ def capture(db, action, ids):
     fields = {
         "rate": "rating",
         "favorite": "favorite",
+        "episodes": """media_type,status,json_extract(screen,'$.provider') provider,
+            json_extract(screen,'$.tmdb_type') namespace,json_extract(screen,'$.source_id') source_id,
+            coalesce(json_extract(screen,'$.watched_episodes'),'[]') watched""",
         "status": "status",
         "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
     }[action]
@@ -227,7 +230,9 @@ def record_edit(db, action, ids, *, views=None, agent=None):
             ids = list({r["item_id"] for r in before + after})
         views_after = view_specs(db, views or ())
         if before != after or views_before != views_after:
-            remember(
+            if action == "episodes":
+                summary = f"Episode progress · item #{ids[0]}"
+            undo_id = remember(
                 db,
                 action,
                 summary,
@@ -239,6 +244,8 @@ def record_edit(db, action, ids, *, views=None, agent=None):
                     views_after=views_after,
                 ),
             )
+            if action == "episodes":
+                receipt["undo_id"] = undo_id
 
 
 def undo(db, key):
@@ -343,6 +350,7 @@ def undo(db, key):
             sql = {
                 "rate": "rating=:rating",
                 "favorite": "favorite=:favorite",
+                "episodes": "status=:status,screen=json_set(screen,'$.watched_episodes',json(:watched))",
                 "status": "status=:status",
                 "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
             }[action]

@@ -141,14 +141,25 @@ class SeasonRequest(Title):
 async def episodes(body: SeasonRequest):
     async with provider_client() as client:
         data = await fetch(client, f"/tv/{body.source_id}/season/{body.season}", body.locale)
-        if data["season_number"] != body.season:
+        if type(data["season_number"]) is not int or data["season_number"] != body.season:
             raise ValueError("Unexpected season")
+        # A repeated number beyond the display limit still makes the first listing ambiguous.
+        overflow = {row.get("episode_number") for row in data["episodes"][1000:]}
+        for row in data["episodes"][:1000]:
+            if ("season_number" in row and row["season_number"] != body.season) or (
+                "show_id" in row and str(row["show_id"]) != body.source_id
+            ):
+                raise ValueError("Unexpected episode identity")
         return [
             dict(
                 number=e["episode_number"],
                 name=(e.get("name") or "")[:200],
-                air_date=(e.get("air_date") or "")[:10],
+                air_date=e.get("air_date")
+                if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", e.get("air_date") or "")
+                else "",
             )
             for e in data["episodes"][:1000]
-            if type(e.get("episode_number")) is int and 1 <= e["episode_number"] <= 99999
+            if type(e.get("episode_number")) is int
+            and 1 <= e["episode_number"] <= 99999
+            and e["episode_number"] not in overflow
         ]

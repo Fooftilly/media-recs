@@ -192,27 +192,61 @@ class Episode(BaseModel):
     watched: bool
 
 
+class EpisodeBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edit_version: int = Field(strict=True, ge=0)
+    provider: Literal["TMDB", "TVmaze"]
+    source_id: str = Field(pattern=r"^[1-9][0-9]{0,23}$")
+    episodes: list[tuple[media.SeasonNumber, media.EpisodeNumber]] = Field(
+        min_length=1, max_length=20000
+    )
+
+
+def episode_match(db, item_id, version):
+    check_version(db, item_id, version)
+    row = db.execute("SELECT screen,media_type FROM items WHERE id=?", (item_id,)).fetchone()
+    if row["media_type"] != "tv_show" or not (saved := json.loads(row["screen"])):
+        raise ValueError("Choose a TV match first.")
+    return media.ScreenDetails.model_validate(saved)
+
+
+def save_progress(db, item_id, screen, watched, advance):
+    if len(watched) > 20000:
+        raise ValueError("Episode tracking limit reached.")
+    screen.watched_episodes = sorted(watched)
+    db.execute(
+        """UPDATE items SET screen=?, status=CASE WHEN status='pending' AND ?
+        THEN 'in_progress' ELSE status END WHERE id=?""",
+        (screen.model_dump_json(), advance, item_id),
+    )
+
+
 def mark_episode(library, item_id, change):
     with library.transaction() as db:
-        check_version(db, item_id, change.edit_version)
-        row = db.execute("SELECT screen,media_type FROM items WHERE id=?", (item_id,)).fetchone()
-        if row["media_type"] != "tv_show" or not (saved := json.loads(row["screen"])):
-            raise ValueError("Choose a TV match first.")
-        screen = media.ScreenDetails.model_validate(saved)
+        screen = episode_match(db, item_id, change.edit_version)
         watched = set(screen.watched_episodes)
         key = (change.season, change.episode)
         if change.watched:
             watched.add(key)
         else:
             watched.discard(key)
-        if len(watched) > 20000:
-            raise ValueError("Episode tracking limit reached.")
-        screen.watched_episodes = sorted(watched)
-        db.execute(
-            """UPDATE items SET screen=?, status=CASE WHEN status='pending' AND ?
-            THEN 'in_progress' ELSE status END WHERE id=?""",
-            (screen.model_dump_json(), change.watched, item_id),
-        )
+        save_progress(db, item_id, screen, watched, change.watched)
+
+
+def mark_episodes(library, item_id, change):
+    # Only add the exact pairs confirmed in the preview. A count is not an airing schedule.
+    with library.transaction() as db:
+        screen = episode_match(db, item_id, change.edit_version)
+        if (screen.provider, screen.source_id) != (change.provider, change.source_id):
+            raise StaleEdit("The series match changed. Refresh before marking episodes.")
+        additions = set(change.episodes)
+        if len(additions) != len(change.episodes) or not additions.isdisjoint(
+            screen.watched_episodes
+        ):
+            raise ValueError("Preview distinct, unwatched episodes first.")
+        with record_edit(db, "episodes", [item_id]) as receipt:
+            save_progress(db, item_id, screen, additions.union(screen.watched_episodes), True)
+        return dict(added=len(additions), undo_id=receipt["undo_id"])
 
 
 class AgentChanges(media.MediaFields):
