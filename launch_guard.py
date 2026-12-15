@@ -21,13 +21,13 @@ class DatabaseSelection(NamedTuple):
 
 
 @contextmanager
-def directory_lock(directory):
+def directory_lock(directory, *, blocking=True):
     """Serialize writers across checkouts, even when files are replaced."""
     import fcntl
 
     lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         yield
     finally:
         os.close(lock)
@@ -149,7 +149,7 @@ def preferences(args):
     return selection, keep, remember
 
 
-def before_update(path, keep, incoming):
+def backup_directory(path, *, manual=False):
     # This entry point runs inside the checkout's installed Python environment.
     from library import _check_private_file
 
@@ -162,10 +162,15 @@ def before_update(path, keep, incoming):
         if not suffix or f.exists() or f.is_symlink():
             _check_private_file(f)
     prefix = hashlib.sha256(str(path).encode()).hexdigest()[:20]
-    folder = directory / (".yt-recs-backups-" + prefix)
+    folder = directory / ((".yt-recs-manual-" if manual else ".yt-recs-backups-") + prefix)
     folder.mkdir(mode=0o700, exist_ok=True)
     if folder.is_symlink() or folder.stat().st_uid != os.geteuid() or folder.stat().st_mode & 0o077:
         raise PermissionError("Use a private backup directory.")
+    return path, folder
+
+
+def before_update(path, keep, incoming):
+    path, folder = backup_directory(path)
     # The checkout lock does not cover other checkouts using this library.
     # Order the copies as well as publication so a slow older copy cannot
     # finish last and evict a more recent snapshot.

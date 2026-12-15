@@ -5,7 +5,9 @@ import io
 import json
 import re
 import sys
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,6 +19,7 @@ from catalog import Rule, transcript_or_none, validate_corrections
 from library import (
     WATCH_PREFIX,
     Group,
+    Library,
     add_membership,
     bind_imdb,
     ensure_group,
@@ -202,7 +205,10 @@ def validate_fields(data):
 
 
 def apply_archive(library, body):
-    return apply_records(library, parse(body.text, body.format, body.mode), body.mode)
+    try:
+        return apply_records(library, parse(body.text, body.format, body.mode), body.mode)
+    except (KeyError, TypeError, AttributeError, csv.Error, OverflowError, IndexError) as exc:
+        raise ValueError("Invalid file structure. No changes saved.") from exc
 
 
 def restore_file(library, path):
@@ -410,12 +416,18 @@ def routes(app, library):
         data = snapshot(library)
         return Response(csv_archive(data), media_type="text/csv") if fmt == "csv" else data
 
+    @app.post("/import/preview")
+    def preview(body: Transfer):
+        if body.mode != "restore":
+            raise ValueError("Select a portable restore archive.")
+        with tempfile.TemporaryDirectory() as folder:
+            temporary = Library(Path(folder) / "preview.sqlite3")
+            result = apply_archive(temporary, body)
+            return dict(format=body.format.upper(), version=VERSION, items=result["added"])
+
     @app.post("/import")
     def load(body: Transfer):
-        try:
-            return apply_archive(library, body)
-        except (KeyError, TypeError, AttributeError, csv.Error, OverflowError, IndexError) as exc:
-            raise ValueError("Invalid file structure. No changes saved.") from exc
+        return apply_archive(library, body)
 
     @app.post("/playlist")
     def playlist(body: Playlist):

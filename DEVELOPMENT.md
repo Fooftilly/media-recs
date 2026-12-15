@@ -260,6 +260,16 @@ separate from the checkout lock and from the preferences directory lock.
 Reserve `.yt-recs-stage.sqlite3` and its SQLite sidecars in the private
 backup directory. Clean them under that lock on exit and before each copy
 so an interrupted backup cannot accumulate files or dirty the checkout.
+Manual owner backups use a separate private directory and a nonblocking
+directory lock. POST /backups publishes only checked snapshots. GET /backups
+lists manual copies and POST /backups/{name}/preview accepts only a listed
+name. No HTTP route replaces SQLite. The CLI and preview share the same
+temporary cleanup and validation in manage.staged_restore. Keep actual
+restore offline and require --replace. POST /import/preview runs portable
+replacement against a disposable library using the existing import limits.
+The UI submits the same contents after confirmation. The import transaction
+validates those contents again before commit.
+
 Initialize the history index on new and existing current-format libraries.
 Keep the schema check read-only.
 Schema definitions live in `library.initialize` and `catalog.install`. Use SQLite

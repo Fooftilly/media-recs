@@ -293,7 +293,23 @@ or `sample_preferences`. Portable restores assign fresh session IDs.
 
 ### Import, export and recovery
 
-**Library tools** exports JSON or CSV. Keep exports private. Both include
+In **Library tools**, choose **Create full backup** for a private SQLite
+snapshot. The owner app checks the schema, integrity and foreign keys before
+showing the date and destination. **List full backups** shows manual copies for
+this database. The UI allows five copies up to 1 GiB each with a 60-second
+copy and verification budget. It never prunes manual backups. Move verified
+copies to private storage on another disk. Pre-update snapshots are separate.
+For larger libraries or slow disks, use the offline commands below.
+
+Full copies include saved searches, smart groups, queue order, playback
+positions, history, recycle entries, recommendation evidence, the similarity
+index, settings and credential records. They exclude external media, launcher
+preferences and external secrets. Keep backups private. **Preview restore**
+checks a selected copy in temporary storage and shows record counts. It
+cannot replace an open library. Review the target and copy the displayed
+commands before stopping the app.
+
+**Library tools** also exports portable JSON or CSV. Keep exports private. Both include
 links, feedback, taste profile, recommendation sessions, tags, rules, groups, corrections, transcripts and cached
 metadata. Neither includes credentials, operation logs or machine settings.
 CSV uses a library header record and a JSON data column for lossless
@@ -311,7 +327,12 @@ do not change the archive.
   videos. New videos start unrated. Select a group before importing to
   group new entries. Existing links are skipped.
 - **Replace from archive** replaces items, groups, rules and the taste profile in a single
-  transaction after confirmation. It resumes manually queued lookups even
+  transaction after confirmation. Choose **Preview archive** to validate
+  the selected file in a temporary library. Review its format and item count.
+  Choose **Import file** to confirm replacement using the validated contents.
+  This clears the queue, playback positions, saved views, recycle entries,
+  recommendation evidence and similarity index. It keeps local settings,
+  credentials and operation history. It resumes manually queued lookups even
   if automatic requests are paused. Ordinary imports do not resume them.
   Back up first. Internal item and group
   IDs may change. The web form accepts up to 50 million text characters.
@@ -329,12 +350,16 @@ stdio clients before restoring a trusted backup made with this version.
 
 ```sh
 python manage.py backup ~/media-recs-backup.sqlite3
+python manage.py preview-restore ~/media-recs-backup.sqlite3
 python manage.py restore ~/media-recs-backup.sqlite3 --replace
 ```
 
-SQLite restore saves a timestamped copy of the current database first. It removes
+Run these commands in the checkout with the virtual environment active.
+Set `YT_RECS_DB` to the intended destination if it differs from the remembered
+library. Use a private regular backup file owned by you (mode 0600) in a
+directory you own. SQLite restore verifies a timestamped copy of the current database first. It removes
 named credentials from a temporary copy and validates that copy before
-replacing the live database. Issue new keys after restoring. Keep backups outside the checkout.
+replacing the live database. Issue new named agent and browser keys after restoring. Keep backups outside the checkout.
 
 ## Save a video directly from YouTube
 
