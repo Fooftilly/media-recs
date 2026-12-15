@@ -28,6 +28,34 @@ MediaFilter = MediaType | Literal["reading"]
 READING = ("book", "paper", "article", "online_text")
 
 
+class WorkProgress(BaseModel):
+    """A manual checkpoint on one saved reading item or course."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    unit: Literal["page", "lesson", "module", "percent"]
+    position: int = Field(strict=True, ge=0, le=1_000_000)
+    total: int | None = Field(default=None, strict=True, ge=1, le=1_000_000)
+    edition: str = Field(default="", max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if self.unit == "percent":
+            if self.total is not None or self.position > 100:
+                raise ValueError("Enter a percentage from 0 to 100 without a separate total.")
+        elif self.total is not None and self.position > self.total:
+            raise ValueError("Progress cannot exceed the total.")
+        return self
+
+    def check_type(self, media_type):
+        if media_type in READING and self.unit in ("page", "percent"):
+            return
+        if media_type == "course" and self.unit in ("lesson", "module", "percent"):
+            return
+        raise ValueError(
+            "Choose pages or percent for reading, lessons, modules or percent for courses."
+        )
+
+
 class MediaFields(BaseModel):
     media_type: MediaType | None = None
     creator: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""

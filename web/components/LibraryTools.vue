@@ -70,7 +70,7 @@ function importFile() {
     ui.notice = result.added + ' added · ' + result.existing + ' existing'
     if (mode === 'restore') {
       ui.recycleUndo = null
-      ui.episodeUndo = null
+      ui.progressUndo = null
     }
     importMode.value = 'merge'
     ui.clearSelection()
@@ -95,9 +95,9 @@ function importPlaylist() {
   <h3>Portable JSON or CSV</h3>
   <p>
     Includes items, feedback, status, groups, tags, rules, profile, recommendation sessions,
-    metadata, transcripts and episode progress. Replacement keeps local settings, credentials and
-    operation history. It clears saved views, queue order, recycle entries, playback positions,
-    recommendation evidence and the similarity index.
+    metadata, transcripts, episode progress and reading or course progress. Replacement keeps local
+    settings, credentials and operation history. It clears saved views, queue order, recycle
+    entries, playback positions, recommendation evidence and the similarity index.
   </p>
   <div class="actions">
     <button :disabled="exporting" @click="download('json')">Export JSON</button

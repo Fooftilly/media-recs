@@ -211,3 +211,85 @@ test('Continue follows the queue across media, detail and empty views', async ({
   const response = await request.get('/page?later=true&query=Resume65', { headers })
   expect((await response.json()).items.map((i) => i.id)).toEqual([show])
 })
+
+test('page progress survives Continue, keyboard corrections, reset and undo on mobile', async ({
+  page,
+  request,
+}) => {
+  const title = 'Portable reading guide'
+  const id = await add(request, { urls: [], title, media_type: 'book', rating: 'like' })
+  await page.setViewportSize({ width: 360, height: 780 })
+  await login(page, 'item/' + id)
+  const tracker = page.locator('.work-progress')
+  const button = (name) => tracker.getByRole('button', { name, exact: true })
+  await button('Record progress').press('Enter')
+  await tracker.getByLabel('Current page').fill('31')
+  await tracker.getByLabel('Total pages').fill('30')
+  await tracker.getByLabel('Edition').fill('Second edition')
+  await button('Save progress').click()
+  await expect(tracker.locator('input:invalid')).toHaveCount(1)
+  await expect(tracker.getByLabel('Current page')).toHaveValue('31')
+  await tracker.getByLabel('Total pages').fill('120')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  await button('Save progress').press('Enter')
+  await expect(tracker).toContainText('Page 31 of 120 · Second edition')
+  await expect(page.getByRole('button', { name: 'In progress', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await page.getByRole('button', { name: 'Back to library' }).click()
+  await page.getByRole('button', { name: 'Toggle navigation' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  const card = page.locator('article[data-item="' + id + '"]')
+  await expect(card).toContainText('Page 31 of 120 · Second edition')
+  await card.getByText('Update progress').click()
+  await card.getByLabel('Current page').fill('28')
+  await card.getByText('Save progress').click()
+  await expect(card).toContainText('Page 28 of 120')
+  await card.getByText('Update progress').click()
+  await card.getByText('Reset progress').click()
+  await expect(card.getByText('Record progress')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo reading and course progress' }).click()
+  await expect(card).toContainText('Page 28 of 120')
+  await expect(card.getByRole('button', { name: 'Like', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+})
+
+test('course progress keeps stale drafts separate and never converts counts silently', async ({
+  page,
+  request,
+}) => {
+  const id = await add(request, { urls: [], title: 'Routing 68', media_type: 'course' })
+  await login(page, 'item/' + id)
+  const tracker = page.locator('.work-progress')
+  await tracker.getByText('Record progress').click()
+  await tracker.getByLabel('Completed lessons').fill('6')
+  await tracker.getByRole('button', { name: 'Module' }).click()
+  await expect(tracker.getByLabel('Completed modules')).toHaveValue('')
+  await tracker.getByLabel('Completed modules').fill('3')
+  const other = await request.put('/items/' + id + '/progress', {
+    headers,
+    data: {
+      edit_version: 0,
+      media_type: 'course',
+      progress: { unit: 'lesson', position: 9, edition: 'Fall' },
+    },
+  })
+  expect(other.ok()).toBe(true)
+  await tracker.getByText('Save progress').click()
+  await expect(tracker.getByLabel('Completed modules')).toHaveValue('3')
+  await tracker.getByText('Refresh item').click()
+  await expect(tracker).toContainText('9 lessons completed · Fall')
+  await tracker.getByText('Load saved progress').click()
+  await expect(tracker.getByLabel('Completed lessons')).toHaveValue('9')
+  await tracker.getByRole('button', { name: 'Percent' }).click()
+  await tracker.getByLabel('Percent complete').fill('100')
+  await tracker.getByText('Save progress').click()
+  await expect(tracker).toContainText('100% · Fall')
+  await expect(page.getByRole('button', { name: 'Completed', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  )
+})

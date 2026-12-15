@@ -378,7 +378,7 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
-        db.execute("""SELECT items.youtube_id, items.screen, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.favorite, items.feedback, items.revision, taste.data, taste.revision,
+        db.execute("""SELECT items.youtube_id, items.screen, items.progress, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.favorite, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
@@ -424,6 +424,7 @@ def initialize(db):
         creator TEXT NOT NULL DEFAULT '',
         release_year INTEGER,
         screen TEXT NOT NULL DEFAULT 'null',
+        progress TEXT NOT NULL DEFAULT 'null',
         work_key TEXT UNIQUE,
         title TEXT NOT NULL,
         reason TEXT NOT NULL,
@@ -478,7 +479,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,progress,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     catalog.install(db)
@@ -803,7 +804,7 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,media_type,screen,creator,release_year,title,reason,source,rating,favorite,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,screen,progress,creator,release_year,title,reason,source,rating,favorite,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
@@ -863,6 +864,7 @@ class Library:
                 row["favorite"] = bool(row["favorite"])
                 row["feedback"] = json.loads(row["feedback"])
                 row["screen"] = json.loads(row["screen"])
+                row["progress"] = json.loads(row["progress"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
                 meta = row["metadata"]
