@@ -124,7 +124,7 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   await expect(page.locator('.panel code')).toBeVisible()
   await page.getByText('Revoke', { exact: true }).click()
   await expect(page.locator('.panel code')).toHaveCount(0)
-  await item.getByRole('button', { name: 'Delete', exact: true }).click()
+  await item.getByRole('button', { name: 'Move to recycle bin', exact: true }).click()
   await expect(item).toHaveCount(0)
 })
 
@@ -200,7 +200,10 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
-  await page.locator('article').getByRole('button', { name: 'Delete', exact: true }).click()
+  await page
+    .locator('article')
+    .getByRole('button', { name: 'Move to recycle bin', exact: true })
+    .click()
   await expect(page.getByText('1 / 1 · 10 results')).toBeVisible()
   await expect(page.getByLabel('Select page')).toBeEnabled()
   const next = page.waitForRequest('**/library?*')
@@ -238,7 +241,7 @@ test('re-login at the same origin requires a fresh selection even with matching 
   await login(page)
   const select = page.getByLabel('Select item ' + id, { exact: true })
   await select.check()
-  await choice(page, 'Bulk action', 'Delete').click()
+  await choice(page, 'Bulk action', 'Move to recycle bin').click()
   await page.getByText('Metadata queue', { exact: true }).click()
   await page.getByLabel('Refresh after days').fill('99')
   restarted = true
@@ -443,4 +446,139 @@ test('edit taste in two tabs and save structured feedback on mobile', async ({ p
   await dialog.getByText('Technical depth').click()
   await dialog.getByText('Cancel').click()
   await expect(row.getByText('Technical depth · Too long')).toBeVisible()
+})
+
+test.describe('safe save and recycle actions', () => {
+  test.use({ hasTouch: true })
+  test('manual saves default to unrated, and tag clicks browse rather than remove', async ({
+    page,
+    request,
+  }) => {
+    const headers = { Authorization: 'Bearer test-owner' }
+    const url = 'https://example.org/safe-save/default'
+    const tag = 'safe-save-topic'
+    await login(page)
+    const add = page.locator('header').getByRole('button', { name: 'Add media' })
+    const dialog = page.getByRole('dialog')
+    const unrated = dialog.getByRole('button', { name: 'Unrated', exact: true })
+    const like = dialog.getByRole('button', { name: 'Like', exact: true })
+    async function save(urls, rate = false) {
+      await add.click()
+      await expect(unrated).toHaveAttribute('aria-pressed', 'true')
+      await dialog.getByPlaceholder('https://…').fill(urls.join('\n'))
+      await dialog.getByPlaceholder('Networking, tutorials').fill(tag)
+      if (rate) {
+        await like.click()
+        await expect(like).toHaveAttribute('aria-pressed', 'true')
+      }
+      const saved = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/items' && response.request().method() === 'POST',
+      )
+      await dialog.getByText('Save links').click()
+      const response = await saved
+      expect(response.ok()).toBeTruthy()
+      expect(response.request().postDataJSON().rating).toBe(rate ? 'like' : null)
+      await expect(dialog).not.toBeVisible()
+    }
+    const card = page
+      .locator('article')
+      .filter({ has: page.locator('a.title[href="' + url + '"]') })
+    await save([url])
+    await expect(card).toBeVisible()
+    await expect(card.locator('.ratings [aria-pressed="true"]')).toHaveCount(0)
+    await save([url], true)
+    await expect(card.locator('.like')).toHaveAttribute('aria-pressed', 'true')
+    await save([url, url + '/second', url + '/third'])
+    await expect(page.locator('.notice')).toContainText('2 added')
+    const data = await (await request.get('/page', { headers, params: { tag, size: 25 } })).json()
+    expect(data.items.map((item) => item.rating).sort()).toEqual(['like', null, null])
+    expect(data.items.every((item) => item.status === 'pending')).toBeTruthy()
+
+    await page.setViewportSize({ width: 390, height: 845 })
+    const browse = card.getByRole('button', { name: 'Browse tag ' + tag })
+    await browse.focus()
+    await browse.press('Enter')
+    await expect(page.locator('article')).toHaveCount(3)
+    await expect(card.getByRole('button', { name: 'Remove tag ' + tag })).toBeVisible()
+    page.once('dialog', (d) => d.accept())
+    await card.getByRole('button', { name: 'Remove tag ' + tag }).tap()
+    await expect(card).toHaveCount(0)
+    await expect(page.locator('article')).toHaveCount(2)
+  })
+
+  test('single and bulk recycle actions undo their own records', async ({ page, request }) => {
+    const headers = { Authorization: 'Bearer test-owner' }
+    const prefix = 'https://example.org/recycle-action/'
+    const result = await request.post('/items', {
+      headers,
+      data: {
+        urls: [prefix + 'a', prefix + 'b', prefix + 'c'],
+        rating: 'like',
+        tags: ['undo-test'],
+      },
+    })
+    expect(result.ok()).toBeTruthy()
+    const [a, b, c] = await result.json()
+    await login(page)
+    const search = page.getByRole('searchbox', { name: 'Search' })
+    await search.fill(prefix)
+    const cards = page.locator('article')
+    await expect(cards).toHaveCount(3)
+    const card = (id) =>
+      cards.filter({ has: page.getByLabel('Select item ' + id, { exact: true }) })
+    const undo = page.getByRole('button', { name: 'Undo move to recycle bin' })
+    page.once('dialog', (d) => d.accept())
+    const recycle = card(a.id).getByRole('button', { name: 'Move to recycle bin' })
+    await recycle.focus()
+    await expect(recycle).toBeFocused()
+    await recycle.press('Enter')
+    await expect(card(a.id)).toHaveCount(0)
+    await expect(undo).toBeVisible()
+
+    // An unrelated successful edit must not hide the pending recycle receipt.
+    await page.setViewportSize({ width: 390, height: 845 })
+    await card(c.id).getByRole('button', { name: 'Add tags' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByPlaceholder('Networking, tutorials').fill('undo-other-edit')
+    await dialog.getByRole('button', { name: 'Save tags' }).click()
+    await expect(dialog).not.toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Tags saved' })).toBeVisible()
+    const notices = page.locator('.notice')
+    await expect(notices).toHaveCount(2)
+    await expect(undo).toBeVisible()
+    const [generic, recycleNotice] = await notices.evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()),
+    )
+    expect(generic.bottom).toBeLessThan(recycleNotice.top)
+    expect(recycleNotice.right).toBeLessThanOrEqual(390)
+    const later = await request.delete('/items/' + b.id, { headers })
+    expect(later.ok()).toBeTruthy()
+    await undo.focus()
+    await expect(undo).toBeFocused()
+    await undo.press('Enter')
+    await expect(card(a.id).locator('.like')).toHaveAttribute('aria-pressed', 'true')
+    await expect(card(b.id)).toHaveCount(0)
+    await expect(card(a.id).getByRole('button', { name: 'Browse tag undo-test' })).toBeVisible()
+    await expect(undo).toHaveCount(0)
+
+    await card(a.id)
+      .getByLabel('Select item ' + a.id)
+      .check()
+    await card(c.id)
+      .getByLabel('Select item ' + c.id)
+      .check()
+    await choice(page, 'Bulk action', 'Move to recycle bin').click()
+    page.once('dialog', (d) => d.accept())
+    await page.getByRole('button', { name: 'Apply to 2' }).tap()
+    await expect(cards).toHaveCount(0)
+    await expect(undo).toBeVisible()
+    await undo.tap()
+    await expect(cards).toHaveCount(2)
+    await expect(card(a.id)).toBeVisible()
+    await expect(card(c.id)).toBeVisible()
+    await expect(card(b.id)).toHaveCount(0)
+    await expect(page.getByRole('region', { name: 'Selected links' })).toHaveCount(0)
+    await expect(undo).toHaveCount(0)
+  })
 })

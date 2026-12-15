@@ -214,6 +214,13 @@ scope change resets the result window, selection and active saved-view identity.
 Source-specific broadcast and transcript constraints remain usable across types
 with linked sources. Show a persistent control for reviewing or clearing them.
 Explicit saved views and shortcuts still replace the filter specification.
+Card tag browsing uses the same scoped shortcut as Organize; the separate
+remove action changes the tag membership. New owner saves default to
+unrated, which never overwrites an existing rating. Single and bulk recycling
+use the shared owner bulk operation. Return the exact committed recycle ID
+from the same transaction, and undo that record only; never infer it from
+the latest recycle entry. Clear the immediate undo state on session reset
+and archive replacement.
 
 Screen extensions use the existing JSON column. The optional fields do not
 require a schema change. `ScreenMatch` is the agent input contract. Only

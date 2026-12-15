@@ -40,7 +40,7 @@ Rating = Literal["like", "neutral", "dislike"]
 
 class ImportLinks(OwnerMedia):
     urls: list[str] = Field(max_length=200)
-    rating: Rating | None
+    rating: Rating | None = None
     group_id: int | None = None
     title: str = Field(default="", max_length=250)
     tags: list[str] = Field(default_factory=list, max_length=25)
@@ -185,7 +185,7 @@ def routes(app, db, thumbnails):
 
     def single(item_id, action, value="", version=None):
         versions = {} if version is None else {item_id: version}
-        management.bulk(
+        return management.bulk(
             db, management.Bulk(ids=[item_id], action=action, value=value, versions=versions)
         )
 
@@ -215,7 +215,7 @@ def routes(app, db, thumbnails):
 
     @app.delete("/items/{item_id}")
     def remove(item_id: int, edit_version: int | None = None):
-        single(item_id, "delete", version=edit_version)
+        return single(item_id, "delete", version=edit_version)
 
     @app.post("/groups")
     def create(body: Group):

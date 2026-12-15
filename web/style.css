@@ -436,12 +436,22 @@ dialog .choices {
   gap: 12px;
   margin: 16px 0;
 }
-.notice {
+.notice-stack {
   position: fixed;
   bottom: max(12px, env(safe-area-inset-bottom));
   left: 16px;
   max-width: calc(100vw - 32px);
   z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.notice {
+  max-width: 100%;
+  margin: 0;
+  pointer-events: auto;
   border-radius: 12px;
   padding-left: 16px;
   font-size: 14px;
@@ -449,7 +459,7 @@ dialog .choices {
   color: white;
   box-shadow: 0 5px 20px #11131a24;
 }
-.selecting .notice {
+.selecting .notice-stack {
   top: calc(var(--top) + 8px);
   bottom: auto;
 }
