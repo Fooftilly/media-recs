@@ -1,15 +1,27 @@
 <script setup>
-import { useLibrary, options } from '../useLibrary'
-import { toRefs, ref } from 'vue'
+import { useLibrary, options, statusOptions } from '../useLibrary'
+import { toRefs, ref, computed } from 'vue'
+import { creditLabel } from '../media'
+import LanguageFilter from './LanguageFilter.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
-const names = {
-  kind: 'Content',
-  status: 'Status',
-  source: 'Source',
-  metadata_status: 'Metadata',
+const advanced = { kind: 'Content', source: 'Source', metadata_status: 'Metadata' }
+const activeAdvanced = computed(
+  () =>
+    [...Object.keys(advanced), 'live_status', 'captions', 'transcript_text'].filter(
+      (key) => filters.value[key],
+    ).length,
+)
+// On opening the panel reveal active constraints. Leave subsequent toggles to the owner.
+const showAdvanced =
+  !filters.value.media_type || filters.value.media_type === 'video' || !!activeAdvanced.value
+const advancedSection = ref(null)
+function showSourceFilters() {
+  advancedSection.value.open = true
+  advancedSection.value.querySelector('summary').focus()
 }
+defineExpose({ showSourceFilters })
 function setCaptions(value) {
   ui.filters.captions = value
   if (value === 'missing') ui.filters.transcript_text = ''
@@ -41,14 +53,17 @@ function reset() {
   <h2>Filter library</h2>
 
   <ChoiceButtons
-    v-for="(values, key) in options"
-    :key="key"
-    :label="names[key]"
+    label="Status"
     show-label
-    :model-value="filters[key] || ''"
-    @update:model-value="filters[key] = $event"
-    :options="[{ id: '', label: 'All' }, ...values]"
+    :model-value="filters.status || ''"
+    @update:model-value="filters.status = $event"
+    :options="[{ id: '', label: 'All' }, ...statusOptions(filters.media_type)]"
   />
+  <div class="grid">
+    <label>{{ creditLabel(filters.media_type) }}<input v-model.trim="filters.channel" /></label>
+    <label>Tag<input v-model.trim="filters.tag" /></label>
+    <LanguageFilter v-model="filters.language" />
+  </div>
   <ChoiceButtons
     label="Date"
     show-label
@@ -57,8 +72,6 @@ function reset() {
     @update:model-value="filters.date_field = $event"
   />
   <div class="grid">
-    <label>Channel<input v-model.trim="filters.channel" /></label>
-    <label>Tag<input v-model.trim="filters.tag" /></label>
     <label>All tags<input v-model="filters.tags_all" placeholder="Comma separated" /></label>
     <label>Any tag<input v-model="filters.tags_any" placeholder="Comma separated" /></label>
     <label>Exclude tags<input v-model="filters.tags_none" placeholder="Comma separated" /></label>
@@ -73,27 +86,6 @@ function reset() {
         v-model="filters.until"
     /></label>
   </div>
-  <ChoiceButtons
-    label="Broadcast"
-    show-label
-    :model-value="filters.live_status || ''"
-    :options="[
-      { id: '', label: 'All' },
-      { id: 'not_live', label: 'Regular videos' },
-      { id: 'is_live', label: 'Live' },
-      { id: 'is_upcoming', label: 'Upcoming' },
-      { id: 'was_live', label: 'Replays' },
-      { id: 'post_live', label: 'Processing' },
-    ]"
-    @update:model-value="filters.live_status = $event"
-  />
-  <ChoiceButtons
-    label="Transcript"
-    show-label
-    :model-value="filters.captions || ''"
-    :options="[{ id: '', label: 'All' }, 'saved', 'missing']"
-    @update:model-value="setCaptions"
-  />
   <div class="grid">
     <label
       >Min minutes<input type="number" min="1" max="1440" v-model="filters.min_minutes"
@@ -101,20 +93,53 @@ function reset() {
     <label
       >Max minutes<input type="number" min="1" max="1440" v-model="filters.max_minutes"
     /></label>
-    <label
-      >Language code<input v-model.trim="filters.language" maxlength="64" placeholder="en or en-GB"
-    /></label>
-    <label
-      >Saved transcript contains<input
-        v-model.trim="filters.transcript_text"
-        maxlength="200"
-        :disabled="filters.captions === 'missing'"
-    /></label>
   </div>
-  <p>
-    Duration filters use the saved duration for any media, with or without a link. Broadcast and
-    transcript filters require a YouTube link. Search reads saved captions only.
-  </p>
+  <details ref="advancedSection" :open="showAdvanced" class="advanced">
+    <summary>
+      Advanced filters<span v-if="activeAdvanced"> · {{ activeAdvanced }} active</span>
+    </summary>
+    <ChoiceButtons
+      v-for="(label, key) in advanced"
+      :key="key"
+      :label="label"
+      show-label
+      :model-value="filters[key] || ''"
+      @update:model-value="filters[key] = $event"
+      :options="[{ id: '', label: 'All' }, ...options[key]]"
+    />
+    <ChoiceButtons
+      label="Broadcast"
+      show-label
+      :model-value="filters.live_status || ''"
+      :options="[
+        { id: '', label: 'All' },
+        { id: 'not_live', label: 'Regular videos' },
+        { id: 'is_live', label: 'Live' },
+        { id: 'is_upcoming', label: 'Upcoming' },
+        { id: 'was_live', label: 'Replays' },
+        { id: 'post_live', label: 'Processing' },
+      ]"
+      @update:model-value="filters.live_status = $event"
+    />
+    <ChoiceButtons
+      label="Transcript"
+      show-label
+      :model-value="filters.captions || ''"
+      :options="[{ id: '', label: 'All' }, 'saved', 'missing']"
+      @update:model-value="setCaptions"
+    />
+    <div class="grid">
+      <label
+        >Saved transcript contains<input
+          v-model.trim="filters.transcript_text"
+          maxlength="200"
+          :disabled="filters.captions === 'missing'"
+      /></label>
+    </div>
+    <p>
+      Broadcast and transcript filters require a YouTube link. Search reads saved captions only.
+    </p>
+  </details>
   <div
     class="choices scroll-choices"
     v-if="ui.info.tags.length"
@@ -146,3 +171,16 @@ function reset() {
     manual memberships unchanged.
   </p>
 </template>
+
+<style scoped>
+.advanced {
+  margin-block: 16px;
+}
+summary {
+  font-weight: 600;
+  padding: 8px 0;
+}
+.advanced .choices {
+  margin: 12px 0;
+}
+</style>

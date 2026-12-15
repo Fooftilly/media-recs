@@ -61,19 +61,29 @@ const navigate = (page, id) =>
     window.dispatchEvent(new Event('yt-navigate-finish'))
   }, id)
 async function click(page, label) {
-  const point = () =>
-    page.evaluate((label) => {
-      const node = [...window.panelRoot.querySelectorAll('button')].find(
-        (b) => b.textContent === label,
-      )
-      if (!node || node.disabled || !node.offsetWidth) return null
-      node.scrollIntoView({ block: 'nearest' })
-      const r = node.getBoundingClientRect()
-      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-    }, label)
-  await expect.poll(point).toBeTruthy()
-  const { x, y } = await point()
-  await page.mouse.click(x, y)
+  let point
+  await expect
+    .poll(async () => {
+      point = await page.evaluate(async (label) => {
+        const node = [...window.panelRoot.querySelectorAll('button')].find(
+          (b) => b.textContent === label,
+        )
+        if (!node || node.disabled || !node.offsetWidth) return null
+        node.scrollIntoView({ block: 'nearest' })
+        // A longer status can resize the panel. Let its ResizeObserver reposition
+        // the controls before taking coordinates inside the closed shadow root.
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const r = node.getBoundingClientRect()
+        const x = r.x + r.width / 2,
+          y = r.y + r.height / 2
+        return !node.disabled && node.contains(window.panelRoot.elementFromPoint(x, y))
+          ? { x, y }
+          : null
+      }, label)
+      return point
+    })
+    .toBeTruthy()
+  await page.mouse.click(point.x, point.y)
 }
 
 test('channel thumbnail save stays opposite Watch Later and does not open the link', async ({

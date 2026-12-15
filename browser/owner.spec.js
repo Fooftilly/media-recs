@@ -298,7 +298,7 @@ test('video cards keep ratings, status and layout independent on desktop and mob
   await page.setViewportSize({ width: 360, height: 760 })
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await choice(page, 'Content', 'Video').click()
-  await choice(page.locator('.settings'), 'Status', 'Watched').click()
+  await choice(page.locator('.settings'), 'Status', 'Completed').click()
   await choice(page, 'Saved tags', 'Steelmaking').click()
   await expect(card).toHaveCount(1)
   await expect(page.locator('select')).toHaveCount(0)

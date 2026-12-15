@@ -453,6 +453,7 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
 test('bulk status and group buttons require a valid choice and clear it when the operation changes', async () => {
   const ui = reactive({
     info: { groups: [{ id: 7, name: 'Engineering' }], total: 1, items: [{ id: 1 }] },
+    filters: { media_type: 'video' },
     checked: [1],
     versions: { 1: 3 },
     sort: 'Newest',
@@ -549,6 +550,7 @@ test('a partial page selection keeps original edit versions and requires an expl
         { id: 2, edit_version: 1 },
       ],
     },
+    filters: {},
     checked: [1, 9],
     versions: { 1: 4, 9: 7 },
     sort: 'Newest',
@@ -664,4 +666,35 @@ test('media navigation preserves filters but resets the result window and select
     wrapper.unmount()
     window.history.replaceState(null, '', original || location.pathname)
   }
+})
+
+test('book sorting and bulk completion keep the shared API values', async () => {
+  const ui = reactive({
+    info: { groups: [], total: 1, items: [{ id: 1 }] },
+    filters: { media_type: 'book' },
+    checked: [1],
+    versions: { 1: 3 },
+    sort: 'Newest',
+    pageReady: true,
+    run: (fn) => fn(),
+    api: vi.fn(),
+    clearSelection: vi.fn(),
+  })
+  const wrapper = render(BulkControls, ui)
+  const choose = (group, label) =>
+    wrapper
+      .findAll('[aria-label="' + group + '"] button')
+      .find((button) => button.text() === label)
+      .trigger('click')
+  await choose('Sort', 'Author')
+  expect(ui.sort).toBe('Channel')
+  await choose('Bulk action', 'Status')
+  await choose('Bulk status', 'Read')
+  await wrapper.get('form').trigger('submit')
+  expect(ui.api).toHaveBeenCalledWith(
+    '/bulk',
+    'POST',
+    expect.objectContaining({ action: 'status', value: 'watched' }),
+  )
+  wrapper.unmount()
 })

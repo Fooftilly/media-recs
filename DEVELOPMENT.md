@@ -214,6 +214,11 @@ scope change resets the result window, selection and active saved-view identity.
 Source-specific broadcast and transcript constraints remain usable across types
 with linked sources. Show a persistent control for reviewing or clearing them.
 Explicit saved views and shortcuts still replace the filter specification.
+Media-specific labels in the owner UI use the same `channel` filter,
+`Channel` sort and `watched` status across scopes. Keep credit resolution in
+`catalog.channel_field`. Language suggestions use browser display names
+and commit a code on selection. Free text remains available for provider
+values. This does not change caption retrieval or server matching.
 Card tag browsing uses the same scoped shortcut as Organize; the separate
 remove action changes the tag membership. New owner saves default to
 unrated, which never overwrites an existing rating. Single and bulk recycling

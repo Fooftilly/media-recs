@@ -15,7 +15,7 @@ export const mediaLabels = Object.assign(
 )
 
 export function completedLabel(type) {
-  if (type in mediaGroups['Books & reading']) return 'Read'
+  if (type === 'reading' || type in mediaGroups['Books & reading']) return 'Read'
   if (type in mediaGroups.Audio) return 'Listened'
   if (type in mediaGroups.Screen) return 'Watched'
   return 'Completed'
@@ -56,3 +56,13 @@ export const mediaPages = {
   reading: 'All reading',
 }
 export const isScreen = (type) => ['film', 'documentary', 'tv_show'].includes(type)
+
+export function creditLabel(type) {
+  if (!type) return 'Creator or channel'
+  if (type === 'video') return 'Channel'
+  if (type === 'reading' || type in mediaGroups['Books & reading']) return 'Author'
+  if (type === 'music') return 'Artist'
+  if (type === 'film' || type === 'documentary') return 'Director'
+  if (type === 'course') return 'Instructor'
+  return 'Creator'
+}

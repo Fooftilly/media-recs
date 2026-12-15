@@ -55,6 +55,16 @@ test('accessibility of login, library, filters and editor on desktop', async ({
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await expect(page.getByLabel('Tag', { exact: true })).toBeVisible()
   await audit(page, 'filters expanded')
+  const language = page.getByRole('combobox', { name: 'Language code' })
+  await language.fill('English')
+  await language.press('ArrowDown')
+  await expect(page.getByRole('option', { name: 'English · en', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await audit(page, 'language suggestions expanded')
+  await language.clear()
+  await expect(page.locator('article')).toHaveCount(1)
   await page.getByRole('button', { name: 'Close panel' }).click()
   await page.getByRole('button', { name: 'Add media', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Add media' })).toBeVisible()
