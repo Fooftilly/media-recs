@@ -107,3 +107,87 @@ test('localized TMDB lookup, credits, artwork, episode titles and progress on mo
     await setAutomatic(automatic)
   }
 })
+
+test('preview, mark and undo episode ranges across seasons on mobile', async ({
+  page,
+  request,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  const title = 'Season progress fixture'
+  const screen = {
+    title,
+    provider: 'TMDB',
+    tmdb_type: 'tv',
+    source_id: '987100',
+    seasons: [
+      { number: 1, count: 3 },
+      { number: 2, count: 4 },
+    ],
+    watched_episodes: [
+      [0, 1],
+      [1, 1],
+      [2, 4],
+    ],
+  }
+  const response = await request.post('/items', {
+    headers,
+    data: { urls: [], media_type: 'tv_show', title, screen },
+  })
+  const [{ id }] = await response.json()
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.route('**/screen/episodes', (route) =>
+    route.fulfill({
+      json: [
+        { number: 1, name: 'Arrival', air_date: '2020-03-01' },
+        { number: 3, name: 'Not released', air_date: '2999-07-07' },
+        { number: 4, name: 'Return', air_date: '2020-03-03' },
+      ],
+    }),
+  )
+  await page.goto('/#/item/' + id)
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByText('Open library').click()
+  const tracker = page.locator('.episodes')
+  await tracker.locator('summary').press('Enter')
+  await expect(tracker).toContainText('Next unwatched · S1 E2')
+  await tracker.getByText('Go to season 1').click()
+  await tracker.getByText('Preview season').press('Enter')
+  await expect(tracker.getByText('S1 E2–3')).toBeVisible()
+  await expect(tracker.getByText('Mark 2 watched')).toBeDisabled()
+  await tracker.getByRole('checkbox', { name: /I confirm/ }).check()
+  await tracker.getByText('Mark 2 watched').press('Enter')
+  await expect(tracker).toContainText('Next unwatched · S2 E1')
+  await page.getByRole('button', { name: 'Undo episode progress' }).press('Enter')
+  await expect(tracker.locator('summary')).toHaveText('Episodes · 3 watched')
+  await tracker.locator('select').selectOption('2')
+  await tracker.getByText('Load episode titles from TMDB').click()
+  await expect(tracker.getByText(/Episode 1 Arrival/)).toBeVisible()
+  await tracker.getByLabel('Episode number').fill('3')
+  await tracker.getByLabel(/Include earlier seasons/).check()
+  await tracker.getByText('Preview through episode 3').click()
+  await expect(tracker.getByText('S1 E2–3')).toBeVisible()
+  await expect(tracker.getByText('S2 E1', { exact: true })).toBeVisible()
+  await tracker.getByRole('checkbox', { name: /I confirm/ }).check()
+  await tracker.getByText('Mark 3 watched').click()
+  await expect(tracker.locator('summary')).toHaveText('Episodes · 6 watched')
+  const updated = await (await request.get('/items/' + id, { headers })).json()
+  expect(updated.screen.watched_episodes).toEqual([
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 1],
+    [2, 4],
+  ])
+  expect(updated.status).toBe('in_progress')
+  await tracker.locator('select').selectOption('0')
+  const number = tracker.getByLabel('Episode number')
+  await number.fill('2')
+  await number.press('Enter')
+  await expect(tracker.locator('summary')).toHaveText('Episodes · 7 watched')
+  await expect(tracker.getByRole('button', { name: /Episode 2/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+})

@@ -114,6 +114,10 @@ def routes(app, db, thumbnails):
     def episodes(item_id: int, body: management.Episode):
         management.mark_episode(db, item_id, body)
 
+    @app.put("/items/{item_id}/episodes/bulk")
+    def bulk_episodes(item_id: int, body: management.EpisodeBatch):
+        return management.mark_episodes(db, item_id, body)
+
     @app.put("/groups/{group_id}")
     def rename(group_id: int, body: GroupRename):
         rename_group(db, group_id, body)

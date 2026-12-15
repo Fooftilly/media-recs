@@ -855,7 +855,19 @@ the query only to the selected provider. Switching providers is explicit.
   Refresh an existing match in **Edit details** to get missing information.
 - On a matched TV show, expand **Episodes**. Toggle watched episodes or enter
   season and episode numbers when counts are unavailable. Season zero is for
-  specials. Loading episode titles sends the series ID, season and locale to TMDB.
+  specials. **Next unwatched** skips specials. When only counts are available,
+  the next number is an estimate and may not have aired.
+- Use **Preview season** or enter a number and choose **Preview through episode**.
+  The latter can include earlier regular seasons when their listings or counts
+  are available. Check the exact ranges before saving. Already watched episodes
+  stay marked, even beyond the chosen range.
+- **Load episode titles from TMDB** sends the series ID, season and locale to TMDB.
+  Bulk actions use only unique episode numbers with air dates before today (UTC)
+  from loaded seasons. Missing numbers, dates and future episodes are skipped.
+  For seasons without loaded titles, confirm that all numbers in the preview
+  have aired and you watched them. Use individual controls for exceptions.
+- Use **Undo** in the notice or the recycle bin (last 50 owner changes).
+  Undo stops if the match, progress or status conflicts with a later edit.
   The first watched episode moves a pending show to **In progress**. Choose
   **Watched** yourself when finished. Refreshing the same match preserves progress.
   The owner must confirm before removing a match with progress. JSON and CSV
