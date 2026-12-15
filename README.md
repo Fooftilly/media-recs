@@ -642,6 +642,35 @@ cloudflared tunnel --config "$HOME/media-recs-tunnel.yml" run
 
 See [Cloudflare tunnel configuration](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/).
 
+### Check the running MCP server
+
+Call `get_capabilities` with `{}` before sending structured metadata, editing
+an item or moving it to the recycle bin. This read works over HTTP and stdio.
+It records the usual audit entry. It does not fetch metadata, read a secret,
+test a provider connection or rebuild the similarity index.
+
+- `build` identifies the MCP application code loaded at startup. It matches
+  the version in the MCP initialization response. To compare a checkout,
+  run `.venv/bin/python -c "import capabilities; print(capabilities.BUILD)"`
+  from its root. Restart the running server after an update.
+- `api_version` is the application contract revision, currently 1.
+  `schema_version` identifies the SQLite format the process expects.
+  Neither value is the negotiated MCP protocol version.
+- Compare `operations`, `media_types` and `fields` with the client's cached
+  tools. If the tool is missing or the lists differ, refresh the client's
+  tools and reconnect. Check `tools/list` for required fields and constraints.
+  The report lists accepted field names and the owner-only actions. It does
+  not grant additional permissions.
+- `providers` describes owner screen lookups. TMDB configuration is
+  `configured` for one saved entry, even when locked, `not_configured` for
+  none, `ambiguous` for several, and `unavailable` if the local check fails.
+  TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
+  Agents can submit verified screen metadata without a local provider key.
+- `automatic_metadata` reflects the owner's automatic requests setting.
+  `similarity` is `disabled` without an index, `empty` after a build without
+  vectors, `stale` when outdated vectors remain, or `ready` for a current
+  index with vectors. A particular item may still have no matches.
+
 ### Check candidates without saving
 
 Use `list_tags` to reuse existing labels. Supply an optional literal

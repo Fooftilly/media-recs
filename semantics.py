@@ -65,12 +65,27 @@ def ensure_update_triggers(db):
             db.execute(sql)
 
 
+def index_state(indexed, has_vectors):
+    if indexed is None:
+        return "stale" if has_vectors else "disabled"
+    return "ready" if has_vectors else "empty"
+
+
+def readiness(db):
+    # Capabilities need neither a corpus scan nor private counts or timestamps.
+    return index_state(
+        *db.execute(
+            "SELECT indexed, EXISTS(SELECT 1 FROM embeddings) FROM discovery WHERE id=1"
+        ).fetchone()
+    )
+
+
 def status(db):
     result = dict(
         db.execute("""SELECT indexed,(SELECT count(*) FROM embeddings) vectors,
                          (SELECT count(*) FROM items) total FROM discovery""").fetchone()
     )
-    result["stale"] = result["indexed"] is None and result["vectors"] > 0
+    result["stale"] = index_state(result["indexed"], result["vectors"]) == "stale"
     return result
 
 
