@@ -97,7 +97,7 @@ def bulk(library, body: Bulk):
         raise ValueError("Invalid rating.")
     if body.action == "status" and body.value not in get_args(media.ReviewStatus):
         raise ValueError("Invalid status.")
-    with library.transaction() as db, record_edit(db, body.action, body.ids):
+    with library.transaction() as db, record_edit(db, body.action, body.ids) as receipt:
         for item in set(body.ids):
             check_version(db, item, body.versions.get(item))
             if body.action == "delete":
@@ -114,6 +114,7 @@ def bulk(library, body: Bulk):
                 add_membership(db, item, body.group_id)
             else:
                 db.execute(f"UPDATE items SET {QUEUE} WHERE id=? AND kind!='work'", (item,))
+    return receipt or None
 
 
 def edit(library, item_id: int, body: Edit):

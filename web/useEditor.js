@@ -15,7 +15,7 @@ export function useEditor(ui, dialog) {
     year: '',
     name: '',
     raw: '',
-    rating: 'like',
+    rating: null,
     target: null,
     language: 'en',
     fixes: {},
@@ -77,7 +77,7 @@ export function useEditor(ui, dialog) {
       form.fixes = { ...item.corrections }
     }
     if (mode === 'rename') form.name = item.name
-    form.rating = 'like'
+    form.rating = null
     form.target = ui.topic?.id ?? null
     nextTick(() => {
       if (!dialog.value) return

@@ -194,6 +194,19 @@ function deleteGroup() {
         {{ notice
         }}<button class="icon" aria-label="Dismiss notice" @click="notice = ''"><X /></button>
       </p>
+      <div v-else-if="ui.recycleUndo" class="notice" role="status">
+        {{ ui.recycleUndo.count }} {{ ui.recycleUndo.count === 1 ? 'item' : 'items' }} moved to the
+        recycle bin
+        <button
+          aria-label="Undo move to recycle bin"
+          @click="ui.changeRecycle(ui.recycleUndo.id, 'POST')"
+        >
+          Undo
+        </button>
+        <button class="icon" aria-label="Dismiss recycle notice" @click="ui.recycleUndo = null">
+          <X />
+        </button>
+      </div>
       <BulkControls />
       <LibraryList v-if="ui.pageReady" />
       <p v-else-if="ui.loadingPage" role="status">Loading links…</p>

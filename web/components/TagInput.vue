@@ -1,11 +1,12 @@
 <script setup>
-import { computed, nextTick, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
 defineOptions({ inheritAttrs: false })
 const props = defineProps({ exclude: { type: Array, default: () => [] }, caption: String })
 const text = defineModel({ type: String, required: true })
 const ui = useLibrary()
 const id = useId()
+const root = ref(null)
 const input = ref(null),
   cursor = ref(0),
   open = ref(false),
@@ -38,6 +39,36 @@ function search() {
   cursor.value = input.value.selectionStart
   open.value = true
 }
+// A pointer press outside the suggestions can blur the input before the
+// click. Keep the dialog geometry stable until the press has finished.
+let outsidePointer = null
+let releaseTimer
+function pointerDown(event) {
+  clearTimeout(releaseTimer)
+  outsidePointer = open.value && !root.value?.contains(event.target) ? event.pointerId : null
+}
+function finishPointer(event) {
+  if (event.pointerId !== outsidePointer) return
+  // The click follows pointerup. Do not remove in-flow suggestions mid-click.
+  releaseTimer = setTimeout(() => {
+    outsidePointer = null
+    if (document.activeElement !== input.value) open.value = false
+  }, 0)
+}
+function blur() {
+  if (outsidePointer === null) open.value = false
+}
+onMounted(() => {
+  document.addEventListener('pointerdown', pointerDown, true)
+  document.addEventListener('pointerup', finishPointer, true)
+  document.addEventListener('pointercancel', finishPointer, true)
+})
+onBeforeUnmount(() => {
+  clearTimeout(releaseTimer)
+  document.removeEventListener('pointerdown', pointerDown, true)
+  document.removeEventListener('pointerup', finishPointer, true)
+  document.removeEventListener('pointercancel', finishPointer, true)
+})
 function select(tag) {
   const values = [...parts.value]
   const at = index.value
@@ -78,7 +109,7 @@ function onKey(e) {
 }
 </script>
 <template>
-  <div class="tag-input">
+  <div ref="root" class="tag-input">
     <label v-if="caption" :for="id">{{ caption }}</label>
     <input
       ref="input"
@@ -94,7 +125,7 @@ function onKey(e) {
       @input="search"
       @click="search"
       @focus="search"
-      @blur="open = false"
+      @blur="blur"
       @keydown="onKey"
       @keyup.left="search"
       @keyup.right="search"

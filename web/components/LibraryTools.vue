@@ -53,6 +53,7 @@ function importFile() {
       text: await file.text(),
     })
     ui.notice = result.added + ' added · ' + result.existing + ' existing'
+    if (mode === 'restore') ui.recycleUndo = null
     importMode.value = 'merge'
     ui.clearSelection()
     ui.group = null

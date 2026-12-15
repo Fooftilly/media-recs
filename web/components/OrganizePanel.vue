@@ -52,7 +52,7 @@ function remove(entry) {
         : 'Permanently remove this undo record?',
     )
   )
-    ui.change('/recycle/' + entry.id, 'DELETE')
+    ui.changeRecycle(entry.id, 'DELETE')
 }
 function changeTag(drop) {
   if (!confirm((drop ? 'Remove' : 'Rename or merge') + ' “' + tag.value + '” across the library?'))
@@ -91,7 +91,7 @@ function changeTag(drop) {
     </p>
     <div v-for="entry in data" :key="entry.id" class="actions row">
       <span>{{ entry.action }} · {{ entry.summary }} · {{ entry.created }} UTC</span>
-      <button @click="ui.change('/recycle/' + entry.id, 'POST')">Undo</button>
+      <button @click="ui.changeRecycle(entry.id, 'POST')">Undo</button>
       <button class="danger" @click="remove(entry)">
         {{ ['delete', 'agent delete'].includes(entry.action) ? 'Delete permanently' : 'Forget' }}
       </button>

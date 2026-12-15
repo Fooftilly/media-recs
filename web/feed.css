@@ -189,9 +189,27 @@ article {
   gap: 6px;
   margin: 6px 0;
 }
-.tags button {
-  padding-inline: 10px;
+.tag-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  background: var(--surface);
   border-radius: 8px;
+}
+.tags .tag-chip button {
+  border-radius: 8px;
+  background: transparent;
+}
+.tags .tag-chip button:hover {
+  background: #e4e5e7;
+}
+.tags .tag-chip button:first-child {
+  padding-inline: 10px;
+  min-width: 0;
+}
+.tags .tag-chip button:last-child {
+  flex: none;
+  padding-inline: 8px;
 }
 .tags svg.lucide {
   width: 13px;

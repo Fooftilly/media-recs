@@ -64,6 +64,39 @@ class OrganizerTests(LibraryCase):
         self.revert().raise_for_status()
         self.assertEqual(self.owner.get("/page?tag=art").json()["total"], 2)
 
+    def test_delete_receipt_targets_exact_committed_change(self):
+        self.owner.post(
+            "/items", json={"urls": [PAGE + "/a", PAGE + "/b"], "rating": "neutral"}
+        ).raise_for_status()
+        before = self.db.items(item_id=1)[0]
+        single = self.owner.delete("/items/1").raise_for_status().json()["undo_id"]
+        bulk = (
+            self.owner.post("/bulk", json={"ids": [3, 4], "action": "delete"})
+            .raise_for_status()
+            .json()["undo_id"]
+        )
+        self.assertNotEqual(single, bulk)
+        self.assertEqual(self.owner.get("/recycle").json()[0]["id"], bulk)
+        self.owner.post(f"/recycle/{single}").raise_for_status()
+        restored = self.db.items(item_id=1)[0]
+        for field in ("rating", "groups", "tags", "source", "reason", "status"):
+            self.assertEqual(restored[field], before[field])
+        self.assertEqual({r["id"] for r in self.db.items()}, {1, 2})
+        self.owner.post(f"/recycle/{bulk}").raise_for_status()
+        self.assertEqual({r["id"] for r in self.db.items()}, {1, 2, 3, 4})
+        self.assertEqual(self.owner.post(f"/recycle/{single}").status_code, 400)
+
+    def test_batch_undo_conflict_rolls_back_and_retains_receipt(self):
+        change = (
+            self.owner.post("/bulk", json={"ids": [1, 2], "action": "delete"})
+            .raise_for_status()
+            .json()["undo_id"]
+        )
+        self.owner.post("/items", json={"urls": [PAGE]}).raise_for_status()
+        self.assertEqual(self.owner.post(f"/recycle/{change}").status_code, 409)
+        self.assertEqual([r["id"] for r in self.db.items()], [3])
+        self.assertIn(change, [r["id"] for r in self.owner.get("/recycle").json()])
+
     def test_stale_undo_and_view(self):
         for value in ("like", "neutral"):
             self.owner.patch("/items/1", json={"rating": value}).raise_for_status()

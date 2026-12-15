@@ -118,9 +118,9 @@ defineExpose({ show })
         <template v-if="mode === 'links'">
           <ChoiceButtons
             v-model="rating"
-            label="Rating for all links"
+            label="Rating"
             show-label
-            :options="[...ratings, { id: null, label: 'Unrated' }]"
+            :options="[{ id: null, label: 'Unrated' }, ...ratings]"
           />
           <ChoiceButtons
             class="scroll-choices"
@@ -132,7 +132,7 @@ defineExpose({ show })
               ...groups.map((g) => ({ id: g.id, label: g.name })),
             ]"
           />
-          <p>Choose Unrated to keep existing ratings. Film and TV searches are optional.</p>
+          <p>Save without rating, or choose explicit feedback. Unrated keeps existing ratings.</p>
         </template>
         <template v-else-if="mode === 'comment'">
           <h2 id="editor-heading">Your comment</h2>

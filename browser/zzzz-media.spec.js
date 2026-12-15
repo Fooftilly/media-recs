@@ -14,10 +14,17 @@ test('log a book without a URL, edit, filter reading and mark it read on mobile'
   await dialog.getByRole('button', { name: 'Book', exact: true }).click()
   await dialog.getByLabel('Creator').fill('Jo North')
   await dialog.getByLabel('Year').fill('2005')
+  await expect(dialog.getByRole('button', { name: 'Unrated', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await dialog.getByText('Save work').click()
   const card = page.locator('article').filter({ hasText: 'The Great Grid' })
   await expect(card).toContainText('Book · Jo North · 2005')
   await expect(card.locator('a[href]')).toHaveCount(0)
+  await expect(
+    card.getByRole('group', { name: 'Rating' }).locator('[aria-pressed="true"]'),
+  ).toHaveCount(0)
   const read = card.getByRole('button', { name: 'Read', exact: true })
   await read.click()
   await expect(read).toHaveAttribute('aria-pressed', 'true')

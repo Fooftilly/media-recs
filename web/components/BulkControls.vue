@@ -59,15 +59,17 @@ function togglePage(on) {
 function bulk() {
   if (!ui.pageReady || !valid.value || !ui.checked.length) return
   const action = operation.value
-  if (
-    action === 'delete' &&
-    !confirm(
-      'Move to the recycle bin all ' +
-        ui.checked.length +
-        ' selected links, including selections outside this view?',
+  if (action === 'delete') {
+    if (
+      confirm(
+        'Move to the recycle bin all ' +
+          ui.checked.length +
+          ' selected items, including selections outside this view?',
+      )
     )
-  )
+      ui.recycleItems(ui.checked, ui.versions)
     return
+  }
   const body = {
     ids: ui.checked,
     versions: ui.versions,
@@ -138,7 +140,14 @@ function bulk() {
       <ChoiceButtons
         label="Bulk action"
         v-model="operation"
-        :options="['rate', 'status', 'tag', 'group', 'refresh', 'delete']"
+        :options="[
+          'rate',
+          'status',
+          'tag',
+          'group',
+          'refresh',
+          { id: 'delete', label: 'Move to recycle bin' },
+        ]"
       />
       <ChoiceButtons
         v-if="operation === 'rate'"
@@ -168,7 +177,9 @@ function bulk() {
         />
         <p v-if="!groups.length">Create a group first.</p>
       </template>
-      <p v-if="operation === 'delete'" class="blocked">Delete selected links and their feedback?</p>
+      <p v-if="operation === 'delete'" class="blocked">
+        Move selected items and their feedback to the recycle bin?
+      </p>
       <p v-if="operation === 'refresh'">Request fresh metadata from the sources.</p>
       <button
         :disabled="!ui.pageReady || !valid"

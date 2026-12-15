@@ -124,11 +124,12 @@ Locking the library, changing keys or receiving an authentication failure
 clears selections, unsaved drafts and cached links in that tab. Select
 links again after signing in. Keep this key private.
 
-- **Add media** accepts up to 200 URLs, one per line. Choose one rating
-  for the batch. Use separate batches for likes and dislikes. Add a title
-  to a single link to help the assistant understand it without a lookup.
-  YouTube watch, short, live and embed URLs share a video ID. An existing
-  URL gets your new rating. One invalid link cancels the whole import.
+- **Add media** accepts up to 200 URLs, one per line. Saves are Unrated
+  by default. Choose a rating explicitly to log feedback for the batch.
+  Use separate batches for likes and dislikes. Add a title to a single
+  link to help the assistant understand it without a lookup.
+  YouTube watch, short, live and embed URLs share a video ID. Unrated keeps
+  the rating of an existing item. One invalid link cancels the whole import.
 - **Unrated** includes new agent picks. Click a rating to apply it.
   Click the selected rating again to clear it. Neutral is explicit feedback.
 - Select **Add comment** on a video or article to explain what worked and what did
@@ -136,11 +137,14 @@ links again after signing in. Keep this key private.
   **Edit comment** replaces your note. Save an empty comment to remove
   it. Only you can write comments. Connected agents can read them.
 - Add comma-separated tags during import or use **Add tags** on a video
-  or article. Tags ignore case and repeated spaces. Select **×** to
-  remove a tag from that link. Search includes comments and tags.
+  or article. Tags ignore case and repeated spaces. Select a tag to browse
+  that tag on the current media page. Select **×** to remove it from the
+  item. Search includes comments and tags.
 - Use **New group** to create a topic and **Groups** on a link to manage
-  its topics. Deleting a group keeps its links. Deleting a link removes
-  its rating, comment, tags and all memberships. Both actions require confirmation.
+  its topics. Deleting a group keeps its links. **Move to recycle bin**
+  preserves the item and its feedback for recovery. Both actions require
+  confirmation. Use **Undo** immediately after moving items to the bin,
+  or recover them later in **Organize** → **Recycle bin**.
 - Select **Ungrouped** under **Topics** for videos and web links with no group.
   Adding a link to any group removes it from this view. Removing its last
   membership brings it back. Tags do not affect group membership.

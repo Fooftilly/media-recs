@@ -49,6 +49,7 @@ function initialState() {
     loadedQuery: null,
     error: '',
     notice: '',
+    recycleUndo: null,
     info: { items: [], groups: [], total: 0 },
     settings: {},
     panel: '',
@@ -145,7 +146,36 @@ export function createLibrary() {
     ui.checked = []
     ui.versions = {}
   }
-  Object.assign(ui, { run, refresh, change, lock, toggle, clearSelection })
+  function recycleItems(ids, versions) {
+    const selected = [...ids]
+    return run(async () => {
+      const result = await ui.api('/bulk', 'POST', {
+        ids: selected,
+        versions: { ...versions },
+        action: 'delete',
+      })
+      for (const id of selected) delete ui.versions[id]
+      ui.checked = Object.keys(ui.versions).map(Number)
+      ui.recycleUndo = { id: result.undo_id, count: selected.length }
+    })
+  }
+  function changeRecycle(id, method) {
+    return run(async () => {
+      await ui.api('/recycle/' + id, method)
+      if (ui.recycleUndo?.id === id) ui.recycleUndo = null
+      ui.notice = method === 'POST' ? 'Change restored' : 'Changes saved'
+    })
+  }
+  Object.assign(ui, {
+    run,
+    refresh,
+    change,
+    lock,
+    toggle,
+    clearSelection,
+    recycleItems,
+    changeRecycle,
+  })
   watch(
     [() => ui.filters, () => ui.group],
     () => {

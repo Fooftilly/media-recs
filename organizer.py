@@ -111,7 +111,7 @@ def rows(db, sql, args=()):
 
 
 def remember(db, action, summary, data):
-    db.execute(
+    record = db.execute(
         "INSERT INTO recycle(action,summary,data) VALUES(?,?,?)",
         (action, summary, json.dumps(data)),
     )
@@ -123,6 +123,7 @@ def remember(db, action, summary, data):
             WHERE action NOT IN ('delete','agent delete') AND (action='agent edit')=? ORDER BY id DESC LIMIT -1 OFFSET 50)""",
             (action == "agent edit",),
         )
+    return record.lastrowid
 
 
 def drop_group(db, group):
@@ -206,7 +207,8 @@ def record_edit(db, action, ids, *, views=None, agent=None):
     ids = list(set(ids))
     before = capture(db, action, ids)
     views_before = view_specs(db, views or ())
-    yield
+    receipt = {}
+    yield receipt
     summary = f"{len(ids)} links"
     if action == "delete":
         if len(ids) == 1:
@@ -214,7 +216,7 @@ def record_edit(db, action, ids, *, views=None, agent=None):
             summary = row["title"] or row["url"] or row["youtube_id"]
         if agent:
             summary = f"{agent} · #{ids[0]} · {summary}"
-        remember(db, "agent delete" if agent else action, summary, before)
+        receipt["undo_id"] = remember(db, "agent delete" if agent else action, summary, before)
     else:
         after = capture(db, action, ids)
         if action in RELATIONS:

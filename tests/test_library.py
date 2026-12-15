@@ -16,6 +16,35 @@ class LibraryTests(LibraryCase):
         self.assertEqual((row["title"], row["rating"]), ("Example", "dislike"))
         self.assertEqual(self.call("sample_preferences")["result"], [row])
 
+    def test_default_owner_save_preserves_feedback_and_provenance(self):
+        self.call("recommend_videos", videos=[PICK])
+        self.owner.patch("/items/1", json={"rating": "like"}).raise_for_status()
+        self.owner.put("/items/1/comment", json={"user_comment": "Keep this"}).raise_for_status()
+        self.owner.post("/groups", json={"name": "Training"}).raise_for_status()
+        self.owner.post("/groups/1/1").raise_for_status()
+        self.owner.post("/items/1/tags", json={"tags": ["saved tag"]}).raise_for_status()
+        self.owner.post(
+            "/bulk", json={"ids": [1], "action": "status", "value": "watched"}
+        ).raise_for_status()
+        before = self.db.items(item_id=1)[0]
+        result = self.owner.post("/items", json={"urls": [WATCH, PAGE, PAGE + "/second"]})
+        result.raise_for_status()
+        self.assertEqual([r["inserted"] for r in result.json()], [False, True, True])
+        self.assertEqual(self.db.items(item_id=1)[0], before)
+        for entry in result.json()[1:]:
+            row = self.db.items(item_id=entry["id"])[0]
+            self.assertIsNone(row["rating"])
+            self.assertEqual(row["status"], "pending")
+        work = self.owner.post(
+            "/items", json={"urls": [], "title": "Saved book", "media_type": "book"}
+        )
+        work.raise_for_status()
+        self.assertIsNone(self.db.items(item_id=work.json()[0]["id"])[0]["rating"])
+        self.owner.post("/items", json={"urls": [PAGE], "rating": "like"}).raise_for_status()
+        self.assertEqual(self.db.items(url=PAGE)[0]["rating"], "like")
+        self.owner.post("/items", json={"urls": [PAGE], "rating": None}).raise_for_status()
+        self.assertEqual(self.db.items(url=PAGE)[0]["rating"], "like")
+
     def test_groups(self):
         group = self.call("create_group", name="Music")
         self.assertEqual(self.call("create_group", name="music"), group)

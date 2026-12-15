@@ -1,6 +1,6 @@
 <script setup>
 import { mediaLabels, isScreen } from '../media'
-import { useLibrary } from '../useLibrary'
+import { applyPageFilters, useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
 import SimilarItems from './SimilarItems.vue'
@@ -44,11 +44,8 @@ function membership(item, group, event) {
   ui.run(() => ui.api('/groups/' + group.id + '/' + item.id, checked ? 'POST' : 'DELETE'))
 }
 function remove(item) {
-  if (confirm('Delete this item, rating, comment and tags?\n' + (item.url || item.title)))
-    ui.run(async () => {
-      await ui.api('/items/' + item.id + '?edit_version=' + item.edit_version, 'DELETE')
-      ui.toggle(item, false)
-    })
+  if (confirm('Move this item to the recycle bin?\n' + (item.url || item.title)))
+    ui.recycleItems([item.id], { [item.id]: item.edit_version })
 }
 function later(action) {
   ui.change('/later/' + props.item.id, 'POST', { action, media_type: ui.filters.media_type })
@@ -156,15 +153,18 @@ function drop(e) {
       <p v-if="item.feedback?.length" class="feedback">{{ item.feedback.join(' · ') }}</p>
       <p class="feedback" v-if="item.user_comment">{{ item.user_comment }}</p>
       <div class="tags" v-if="item.tags.length">
-        <button
-          v-for="tag in item.tags"
-          :key="tag"
-          @click="removeTag(item, tag)"
-          :aria-label="'Remove tag ' + tag"
-          title="Remove tag"
-        >
-          {{ tag }}<X />
-        </button>
+        <span class="tag-chip" v-for="tag in item.tags" :key="tag">
+          <button @click="applyPageFilters(ui, { tag })" :aria-label="'Browse tag ' + tag">
+            {{ tag }}
+          </button>
+          <button
+            @click="removeTag(item, tag)"
+            :aria-label="'Remove tag ' + tag"
+            title="Remove tag"
+          >
+            <X />
+          </button>
+        </span>
       </div>
       <div class="actions" v-if="ui.filters.later">
         <button
@@ -196,7 +196,12 @@ function drop(e) {
         >
           <Pencil />
         </button>
-        <button class="icon danger" title="Delete" aria-label="Delete" @click="remove(item)">
+        <button
+          class="icon danger"
+          title="Move to recycle bin"
+          aria-label="Move to recycle bin"
+          @click="remove(item)"
+        >
           <Trash2 />
         </button>
       </div>
