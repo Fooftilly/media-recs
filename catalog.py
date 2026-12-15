@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from media import READING, MediaFilter, ReviewStatus, ScreenMatch
+from taste import CHOICES
 
 # Agent pages require an explicit owner request. Title-only works skip the link queue.
 AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
@@ -21,6 +22,8 @@ GroupScope = int | Literal["ungrouped"] | None
 class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    feedback_reason: str | None = Field(default=None, max_length=60)
+    favorite: bool | None = None
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
     kind: Literal["video", "page", "work"] | None = None
     media_type: MediaFilter | None = None
@@ -55,6 +58,8 @@ class Filters(BaseModel):
 
     @model_validator(mode="after")
     def valid_range(self):
+        if self.feedback_reason is not None and self.feedback_reason not in CHOICES:
+            raise ValueError("Choose a known feedback reason.")
         if self.min_minutes and self.max_minutes and self.min_minutes > self.max_minutes:
             raise ValueError("Minimum duration cannot exceed maximum duration.")
         return self
@@ -104,7 +109,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,favorite,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -182,6 +187,12 @@ def criteria(filters, query):
     elif filters.media_type:
         tests.append("media_type=?")
         args.append(filters.media_type)
+    if filters.feedback_reason:
+        tests.append("? IN (SELECT value FROM json_each(feedback))")
+        args.append(filters.feedback_reason)
+    if filters.favorite is not None:
+        tests.append("favorite=?")
+        args.append(filters.favorite)
     for key in ("kind", "status", "rating", "session_id"):
         value = getattr(filters, key)
         if value == "unrated":
@@ -420,6 +431,7 @@ def compact(item):
             "release_year",
             "title",
             "rating",
+            "favorite",
             "status",
             "tags",
             "groups",

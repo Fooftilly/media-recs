@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import catalog
 import semantics
-from taste import REASONS, profile_state
+from media import classify
+from taste import NEGATIVE, REASONS, effective_profile
 
 
 class Controls(BaseModel):
@@ -27,7 +28,7 @@ def install(db):
     db.execute("INSERT INTO discovery(id) VALUES(1)")
     db.execute("""CREATE TABLE evidence(
         item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE,
-        likes TEXT, preferences TEXT, strategy TEXT)""")
+        likes TEXT, favorites TEXT, preferences TEXT, strategy TEXT)""")
     db.execute("""CREATE TRIGGER discovery_change AFTER UPDATE OF controls,indexed ON discovery
         BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
     semantics.install(db)
@@ -95,24 +96,41 @@ class Batch:
         if v.inspired_by:
             ids = set(v.inspired_by)
             if self.db.execute(
-                "SELECT count(*) FROM items WHERE rating='like' AND id IN (SELECT value FROM json_each(?))",
+                f"""SELECT count(*) FROM items WHERE (rating='like' OR (favorite AND rating IS NOT 'dislike'))
+                AND status!='dismissed' AND NOT {catalog.BLOCKED_VIDEO} AND id IN (SELECT value FROM json_each(?))""",
                 (json.dumps(sorted(ids)),),
             ).fetchone()[0] != len(ids):
-                return "Reference only liked library items"
+                return "Reference only visible, non-dismissed likes or favorites without a dislike"
         if v.preferences_used:
-            profile = profile_state(self.db)["profile"]
-            if any(not profile.get(k) or profile[k] == "any" for k in v.preferences_used):
+            profile = effective_profile(self.db, classify(v.media_type, kind), tags)
+            if any(
+                k == "overrides" or not profile.get(k) or profile[k] == "any"
+                for k in v.preferences_used
+            ):
                 return "Reference only populated taste fields"
         self.channels.update(channels)
         self.topics.update(topics)
 
 
 def record(db, item, v, strategy):
+    favorites = (
+        {
+            r[0]
+            for r in db.execute(
+                "SELECT id FROM items WHERE favorite=1 AND id IN (SELECT value FROM json_each(?))",
+                (json.dumps(v.inspired_by),),
+            )
+        }
+        if v.inspired_by
+        else set()
+    )
+    refs = list(dict.fromkeys(v.inspired_by))
     db.execute(
-        "INSERT INTO evidence VALUES(?,?,?,?)",
+        "INSERT INTO evidence VALUES(?,?,?,?,?)",
         (
             item,
-            json.dumps(list(dict.fromkeys(v.inspired_by))),
+            json.dumps([i for i in refs if i not in favorites]),
+            json.dumps([i for i in refs if i in favorites]),
             json.dumps(list(dict.fromkeys(v.preferences_used))),
             strategy,
         ),
@@ -125,14 +143,17 @@ def explain(db, by_id):
         "SELECT item_id,preferences,strategy FROM evidence WHERE item_id IN (SELECT value FROM json_each(?))",
         args,
     ):
-        by_id[item]["evidence"] = dict(preferences=json.loads(prefs), likes=[], strategy=strategy)
-    for item, ref, title in db.execute(
-        """SELECT item_id,items.id,coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections),'$.title'),url,youtube_id)
-        FROM evidence JOIN json_each(likes) refs JOIN items ON items.id=refs.value
-        WHERE item_id IN (SELECT value FROM json_each(?)) ORDER BY item_id,refs.key""",
-        args,
-    ):
-        by_id[item]["evidence"]["likes"].append(dict(id=ref, title=title))
+        by_id[item]["evidence"] = dict(
+            preferences=json.loads(prefs), likes=[], favorites=[], strategy=strategy
+        )
+    for field in ("likes", "favorites"):
+        for item, ref, title in db.execute(
+            f"""SELECT item_id,items.id,coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections),'$.title'),url,youtube_id)
+        FROM evidence JOIN json_each({field}) refs JOIN items ON items.id=refs.value
+        WHERE item_id IN (SELECT value FROM json_each(?)) AND NOT {catalog.BLOCKED_VIDEO} ORDER BY item_id,refs.key""",
+            args,
+        ):
+            by_id[item]["evidence"][field].append(dict(id=ref, title=title))
 
 
 def content_format(media_type, title, live_status):
@@ -165,9 +186,7 @@ NEGATIVE_REASONS = {
 def dislike_signal(dimension, feedback):
     reasons = set(json.loads(feedback))
     # A targeted complaint is evidence for that dimension only.
-    if reasons.intersection(REASONS["What missed"]) or reasons.intersection(
-        REASONS["Other context"]
-    ):
+    if reasons.intersection(NEGATIVE) or reasons.intersection(REASONS["Other context"]):
         if reasons.isdisjoint(NEGATIVE_REASONS[dimension]):
             return "other_reason"
     return "dislike"
@@ -188,7 +207,7 @@ def analysis(db):
     db.create_function("length_bucket", 1, length_bucket, deterministic=True)
     db.create_function("dislike_signal", 2, dislike_signal, deterministic=True)
     db.create_function("normalize_phrase", 1, catalog.normalize_phrase, deterministic=True)
-    reviewed = f"(rating IS NOT NULL OR feedback!='[]') AND NOT {catalog.BLOCKED_VIDEO}"
+    reviewed = f"(favorite OR rating IS NOT NULL OR feedback!='[]') AND NOT {catalog.BLOCKED_VIDEO}"
     total = db.execute(f"SELECT count(*) FROM items WHERE {reviewed}").fetchone()[0]
     feedback = dict(
         db.execute(f"""SELECT value,count(*) AS n FROM items,json_each(feedback)
@@ -200,7 +219,7 @@ def analysis(db):
     patterns = defaultdict(list)
     for row in db.execute(f"""
         WITH reviewed AS MATERIALIZED (
-            SELECT id,rating,feedback,media_type,{catalog.channel_field("channel")} AS channel,
+            SELECT id,rating,favorite,feedback,media_type,{catalog.channel_field("channel")} AS channel,
                 {catalog.CHANNEL_IDENTITY} AS identity,
                 content_format(media_type,coalesce(nullif(title,''),json_extract(corrections,'$.title'),
                     json_extract(metadata,'$.title'),''),
@@ -210,20 +229,20 @@ def analysis(db):
         ), names AS (
             -- SQLite selects the channel from the unique row with the greatest id.
             SELECT identity,channel,max(id) FROM reviewed WHERE channel IS NOT NULL GROUP BY identity
-        ), observations(dimension,feature,rating,feedback) AS (
-            SELECT 'creators',identity,rating,feedback FROM reviewed WHERE identity!='name:'
-            UNION ALL SELECT 'media',media_type,rating,feedback FROM reviewed
-            UNION ALL SELECT 'formats',fmt,rating,feedback FROM reviewed
-            UNION ALL SELECT 'lengths',duration,rating,feedback FROM reviewed WHERE duration IS NOT NULL
-            UNION ALL SELECT 'topics',tag_key,rating,feedback FROM reviewed JOIN item_tags ON item_id=id
-            UNION ALL SELECT 'combinations',tag_key||' · '||fmt,rating,feedback
+        ), observations(dimension,feature,rating,favorite,feedback) AS (
+            SELECT 'creators',identity,rating,favorite,feedback FROM reviewed WHERE identity!='name:'
+            UNION ALL SELECT 'media',media_type,rating,favorite,feedback FROM reviewed
+            UNION ALL SELECT 'formats',fmt,rating,favorite,feedback FROM reviewed
+            UNION ALL SELECT 'lengths',duration,rating,favorite,feedback FROM reviewed WHERE duration IS NOT NULL
+            UNION ALL SELECT 'topics',tag_key,rating,favorite,feedback FROM reviewed JOIN item_tags ON item_id=id
+            UNION ALL SELECT 'combinations',tag_key||' · '||fmt,rating,favorite,feedback
                 FROM reviewed JOIN item_tags ON item_id=id
         ), signals AS (
-            SELECT dimension,feature,CASE WHEN rating='dislike' AND feedback!='[]'
-                THEN dislike_signal(dimension,feedback) ELSE rating END AS signal
-            FROM observations WHERE rating IS NOT NULL
+            SELECT dimension,feature,favorite,CASE WHEN rating='dislike' AND feedback!='[]'
+                THEN dislike_signal(dimension,feedback) ELSE coalesce(rating,'unrated') END AS signal
+            FROM observations WHERE rating IS NOT NULL OR favorite
         ), counts AS (
-            SELECT dimension,feature,sum(signal='like') AS likes,sum(signal='dislike') AS dislikes,
+            SELECT dimension,feature,sum(favorite) favorites,sum(signal='like') AS likes,sum(signal='dislike') AS dislikes,
                 sum(signal='neutral') AS neutral,sum(signal='other_reason') AS other_reason
             FROM signals GROUP BY dimension,feature
         ), labels AS (
@@ -233,9 +252,9 @@ def analysis(db):
             FROM counts LEFT JOIN names ON dimension='creators' AND identity=feature
         ), ranked AS (
             SELECT *,row_number() OVER (PARTITION BY dimension
-                ORDER BY abs(likes-dislikes) DESC,likes DESC,label,feature) AS rank
+                ORDER BY favorites DESC,abs(likes-dislikes) DESC,likes DESC,label,feature) AS rank
             FROM labels
-        ) SELECT dimension,feature,label,likes,dislikes,neutral,other_reason
+        ) SELECT dimension,feature,label,favorites,likes,dislikes,neutral,other_reason
             FROM ranked WHERE rank<=15 ORDER BY dimension,rank"""):
         entry = dict(row)
         dimension = entry.pop("dimension")
@@ -309,7 +328,7 @@ def learning_path(library, db, topic):
     # searches or full hydration of every matching item.
     matches = db.execute(
         f"""WITH candidates AS MATERIALIZED (
-            SELECT id, status IN ('pending','in_progress') AS pending, coalesce(rating='like',0) AS liked,
+            SELECT id,favorite, status IN ('pending','in_progress') AS pending, coalesce(rating='like',0) AS liked,
                 path_stage(coalesce(nullif(title,''),
                     nullif(json_extract(json_patch(metadata,corrections),'$.title'),''),url,''),feedback) AS stage
             FROM items WHERE status!='dismissed' AND metadata_status!='unavailable'
@@ -323,7 +342,7 @@ def learning_path(library, db, topic):
                     WHERE item_id=items.id), {catalog.SCREEN_TOPICS_SQL}))
         ), ranked AS (
             SELECT id,stage,row_number() OVER (
-                PARTITION BY stage ORDER BY pending DESC,liked DESC,id DESC
+                PARTITION BY stage ORDER BY pending DESC,favorite DESC,liked DESC,id DESC
             ) AS position FROM candidates
         ) SELECT id,stage FROM ranked WHERE position<=5 ORDER BY stage,position""",
         {"term": topic.casefold(), "unrestricted": not policy},

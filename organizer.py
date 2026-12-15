@@ -157,6 +157,7 @@ def capture(db, action, ids):
         return rows(db, f"SELECT * FROM {table} WHERE item_id" + keys + " ORDER BY 1,2", args)
     fields = {
         "rate": "rating",
+        "favorite": "favorite",
         "status": "status",
         "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
     }[action]
@@ -341,6 +342,7 @@ def undo(db, key):
         else:
             sql = {
                 "rate": "rating=:rating",
+                "favorite": "favorite=:favorite",
                 "status": "status=:status",
                 "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
             }[action]

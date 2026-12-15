@@ -213,6 +213,7 @@ function drop(e) {
           v-if="
             item.evidence &&
             (item.evidence.likes.length ||
+              item.evidence.favorites.length ||
               item.evidence.preferences.length ||
               item.evidence.strategy)
           "
@@ -221,6 +222,9 @@ function drop(e) {
           <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
           <p v-for="row in item.evidence.likes" :key="row.id">
             Liked when suggested · {{ row.title }}
+          </p>
+          <p v-for="row in item.evidence.favorites" :key="row.id">
+            Favorite when suggested · {{ row.title }}
           </p>
           <p v-if="item.evidence.preferences.length">
             Taste fields · {{ item.evidence.preferences.join(', ') }}

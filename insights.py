@@ -17,7 +17,7 @@ class Report(BaseModel):
     limit: int = Field(default=10, ge=1, le=30)
 
 
-COUNTS = """count(*) AS picks, count(rating) AS rated,
+COUNTS = """count(*) AS picks, count(rating) AS rated, count(*) FILTER(WHERE favorite) AS favorites,
     count(*) FILTER(WHERE rating='like') AS liked,
     count(*) FILTER(WHERE rating='neutral') AS neutral,
     count(*) FILTER(WHERE rating='dislike') AS disliked,

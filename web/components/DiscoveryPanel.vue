@@ -78,8 +78,8 @@ function save() {
         <small v-if="r.creator?.startsWith('id:') && r.creator.slice(3) !== r.label">{{
           r.creator.slice(3)
         }}</small>
-        · {{ r.likes }} liked · {{ r.dislikes }} disliked · {{ r.neutral }} neutral ·
-        {{ r.other_reason }} other reasons
+        · {{ r.favorites }} favorites · {{ r.likes }} liked · {{ r.dislikes }} disliked ·
+        {{ r.neutral }} neutral · {{ r.other_reason }} other reasons
       </p>
     </details>
   </template>

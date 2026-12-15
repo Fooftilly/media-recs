@@ -16,7 +16,7 @@ LABEL = "coalesce(nullif(title,''),json_extract(json_patch(metadata,corrections)
 
 def summary(db):
     return dict(
-        db.execute("""SELECT count(*) total,count(*) FILTER(WHERE kind='video') videos,
+        db.execute("""SELECT count(*) total,count(*) FILTER(WHERE favorite) favorites,count(*) FILTER(WHERE kind='video') videos,
       count(*) FILTER(WHERE kind='page') pages,count(*) FILTER(WHERE metadata!='{}') with_metadata,
       count(*) FILTER(WHERE has_transcript(transcript)) with_captions,
       count(*) FILTER(WHERE NOT EXISTS(SELECT 1 FROM memberships WHERE item_id=items.id)) ungrouped,

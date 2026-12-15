@@ -17,7 +17,7 @@ from catalog import (
     rules,
 )
 from library import WATCH_PREFIX, group_scope, tag_name
-from taste import REASONS, profile_state
+from taste import MEDIA_REASONS, REASONS, profile_state
 
 META = "json_patch(metadata,corrections)"
 CHANNEL = f"coalesce({channel_field('channel')},'')"
@@ -158,7 +158,7 @@ def dashboard(db, group_id, blocked, media_type):
     )
     counts["all"] = sum(counts.values())
     stats = dict(
-        db.execute("""SELECT count(*) total,count(rating) rated,
+        db.execute("""SELECT count(*) total,count(rating) rated,count(*) FILTER(WHERE favorite) favorites,
             count(*) FILTER(WHERE source='agent') recommended,
             count(*) FILTER(WHERE source='agent' AND rating='like') accepted,
             count(*) FILTER(WHERE status='in_progress') in_progress,
@@ -174,6 +174,7 @@ def dashboard(db, group_id, blocked, media_type):
         stats=stats,
         taste=profile_state(db),
         feedback_options=REASONS,
+        media_feedback=MEDIA_REASONS,
         rules=rules(db),
         groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
         tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],

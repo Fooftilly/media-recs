@@ -31,6 +31,8 @@ const sharedFields = [
   'health',
   'session_id',
   'blocked',
+  'favorite',
+  'feedback_reason',
   'later',
   'continue_view',
 ]

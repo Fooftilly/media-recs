@@ -1,14 +1,34 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
+import MediaSelect from './MediaSelect.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 
 const ui = useLibrary()
 const saved = computed(() => ui.info.taste)
 const baseline = ref(saved.value)
-const draft = ref({ ...baseline.value.profile })
-const dirty = computed(() =>
-  Object.entries(draft.value).some(([key, value]) => value !== baseline.value.profile[key]),
+function copy(profile) {
+  return { ...profile, overrides: profile.overrides.map((rule) => ({ ...rule })) }
+}
+const draft = ref(copy(saved.value.profile))
+const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(baseline.value.profile))
+function addRule() {
+  draft.value.overrides.push({
+    media_type: null,
+    topic: '',
+    level: null,
+    discovery: null,
+    languages: '',
+    formats: '',
+    avoid: '',
+  })
+}
+const invalidRule = computed(() =>
+  draft.value.overrides.some(
+    (r) =>
+      (!r.media_type && !r.topic.trim()) ||
+      !(r.level || r.discovery || r.languages.trim() || r.formats.trim() || r.avoid.trim()),
+  ),
 )
 const stale = computed(() => saved.value.revision !== baseline.value.revision)
 const invalidRange = computed(
@@ -20,23 +40,23 @@ const invalidRange = computed(
 
 function reset() {
   baseline.value = saved.value
-  draft.value = { ...saved.value.profile }
+  draft.value = copy(saved.value.profile)
 }
 watch(saved, () => {
   if (!dirty.value) reset()
 })
 
 function save() {
-  if (stale.value || invalidRange.value) return
+  if (stale.value || invalidRange.value || invalidRule.value) return
   ui.run(async () => {
-    const profile = { ...draft.value }
+    const profile = copy(draft.value)
     for (const key of ['min_minutes', 'max_minutes']) {
       if (profile[key] === '') profile[key] = null
     }
     const revision = baseline.value.revision
     await ui.api('/taste', 'PUT', { revision, profile })
     baseline.value = { revision: revision + 1, profile }
-    draft.value = { ...profile }
+    draft.value = copy(profile)
     ui.notice = 'Taste profile saved'
   })
 }
@@ -121,12 +141,51 @@ function save() {
         <p v-if="invalidRange" role="alert">Minimum duration cannot exceed maximum duration.</p>
       </section>
     </div>
+    <h3>Preference overrides</h3>
+    <p>
+      Set a media type, an exact topic tag or both. Topic settings override media settings. A
+      combined match wins. Later matches of equal priority win for each field. Empty fields inherit
+      the previous setting.
+    </p>
+    <fieldset v-for="(rule, index) in draft.overrides" :key="index">
+      <legend>Override {{ index + 1 }}</legend>
+      <MediaSelect
+        any-type
+        :model-value="rule.media_type"
+        @update:model-value="rule.media_type = $event || null"
+      />
+      <label>Topic tag<input maxlength="60" v-model="rule.topic" placeholder="All topics" /></label>
+      <ChoiceButtons
+        label="Override level"
+        show-label
+        :options="[{ id: null, label: 'Inherit' }, 'any', 'beginner', 'intermediate', 'advanced']"
+        v-model="rule.level"
+      />
+      <ChoiceButtons
+        label="Override discovery"
+        show-label
+        :options="[{ id: null, label: 'Inherit' }, 'familiar', 'balanced', 'explore']"
+        v-model="rule.discovery"
+      />
+      <label>Languages<input maxlength="120" v-model="rule.languages" /></label>
+      <label>Formats<input maxlength="300" v-model="rule.formats" /></label>
+      <label>What to avoid<input maxlength="300" v-model="rule.avoid" /></label>
+      <button type="button" @click="draft.overrides.splice(index, 1)">Remove override</button>
+    </fieldset>
+    <button type="button" :disabled="draft.overrides.length >= 25" @click="addRule">
+      Add override
+    </button>
+    <p v-if="invalidRule" role="alert">
+      Choose a scope and at least one preference for each override.
+    </p>
     <p v-if="stale" role="alert">
       The saved profile changed. Your draft is still here. Load the saved profile to discard this
       draft.
     </p>
     <div class="actions">
-      <button class="primary" :disabled="!dirty || stale || !!invalidRange">Save profile</button>
+      <button class="primary" :disabled="!dirty || stale || !!invalidRange || invalidRule">
+        Save profile
+      </button>
       <button v-if="dirty || stale" type="button" @click="reset">
         {{ stale ? 'Load saved profile' : 'Discard changes' }}
       </button>
@@ -147,6 +206,16 @@ function save() {
 </template>
 
 <style scoped>
+fieldset {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 12px 0;
+  padding: 16px;
+}
+fieldset button {
+  margin-top: 12px;
+}
 .steps {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));

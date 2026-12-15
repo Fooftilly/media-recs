@@ -4,7 +4,7 @@ import { mediaGroups, mediaLabels } from '../media'
 import ChoiceButtons from './ChoiceButtons.vue'
 
 const value = defineModel()
-defineProps({ filter: Boolean, required: Boolean })
+defineProps({ anyType: Boolean, filter: Boolean, required: Boolean })
 const menu = ref()
 function choose(id) {
   value.value = id
@@ -18,14 +18,14 @@ function choose(id) {
       Media type ·
       {{
         mediaLabels[value] ||
-        (filter ? 'All media types' : required ? 'Choose a type' : 'Detect from link')
+        (filter || anyType ? 'All media types' : required ? 'Choose a type' : 'Detect from link')
       }}
     </summary>
     <ChoiceButtons
       v-if="filter || !required"
       label="General"
       :model-value="value || ''"
-      :options="[{ id: '', label: filter ? 'All media types' : 'Detect from link' }]"
+      :options="[{ id: '', label: filter || anyType ? 'All media types' : 'Detect from link' }]"
       @update:model-value="choose"
     />
     <ChoiceButtons

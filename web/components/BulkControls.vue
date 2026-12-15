@@ -44,6 +44,7 @@ watch(
   },
 )
 const valid = computed(() => {
+  if (operation.value === 'favorite') return ['set', 'clear'].includes(bulkValue.value)
   if (operation.value === 'rate') return bulkValue.value !== null
   if (operation.value === 'group') return groups.value.some((g) => g.id === bulkValue.value)
   if (operation.value === 'status')
@@ -150,6 +151,7 @@ function bulk() {
         v-model="operation"
         :options="[
           'rate',
+          'favorite',
           'status',
           'tag',
           'group',
@@ -162,6 +164,15 @@ function bulk() {
         label="Bulk rating"
         v-model="bulkValue"
         :options="[{ id: '', label: 'Unrated' }, ...ratings]"
+      />
+      <ChoiceButtons
+        v-if="operation === 'favorite'"
+        label="Bulk favorite"
+        v-model="bulkValue"
+        :options="[
+          { id: 'set', label: 'Add to Favorites' },
+          { id: 'clear', label: 'Remove from Favorites' },
+        ]"
       />
       <ChoiceButtons
         v-if="operation === 'status'"
