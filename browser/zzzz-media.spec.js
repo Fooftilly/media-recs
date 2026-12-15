@@ -532,3 +532,115 @@ test('each health count opens the same number of results on Films and All readin
     }
   }
 })
+
+test('media switches preserve active filters', async ({ page, request }) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  async function post(path, data) {
+    const res = await request.post(path, { headers, data })
+    expect(res.ok()).toBeTruthy()
+    return res.json()
+  }
+  const name = 'Filter persistence group'
+  const tag = 'persistent-filter'
+  const query = 'Persistent Grid'
+  const group = await post('/groups', { name })
+  for (const [media_type, title, urls] of [
+    ['video', query + ' Video', ['https://youtu.be/Persist0001']],
+    ['book', query + ' Book', []],
+  ]) {
+    const [{ id }] = await post('/items', {
+      urls,
+      title,
+      media_type,
+      group_id: group.id,
+      rating: 'like',
+      tags: [tag],
+    })
+    await post('/bulk', { ids: [id], action: 'status', value: 'in_progress' })
+  }
+  const queries = []
+  page.on('request', (req) => {
+    const url = new URL(req.url())
+    if (url.pathname === '/library' || url.pathname === '/page')
+      queries.push(Object.fromEntries(url.searchParams))
+  })
+  const latest = () => ({ media_type: 'all', ...queries.at(-1) })
+  await page.goto('/#/media/video')
+  await page.locator('input[type=password]').fill('test-owner')
+  await page.getByText('Open library').click()
+  const shortcuts = page.getByRole('navigation', { name: 'Shortcuts' })
+  const library = page.getByRole('navigation', { name: 'Library' })
+  const liked = library.getByRole('button', { name: /^Liked(?:\s+\d+)?$/ })
+  const topics = page.getByRole('navigation', { name: 'Topics' })
+  const search = page.getByRole('searchbox', { name: 'Search' })
+  const titleSort = page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' })
+  const selection = page.getByRole('region', { name: 'Selected links' })
+  const titles = page.locator('article .title')
+  const filters = page.locator('button.filters')
+  const closePanel = page.getByRole('button', { name: 'Close panel' })
+
+  await shortcuts.getByText('In progress').click()
+  await liked.click()
+  await topics.getByText(name).click()
+  await search.fill(query)
+  await filters.click()
+  await page.getByLabel('Tag', { exact: true }).fill(tag)
+  await closePanel.click()
+  await titleSort.click()
+  await expect(titles).toHaveText([query + ' Video'])
+  await page.locator('.select-page input').check()
+  await expect(selection).toBeVisible()
+  await page.getByRole('link', { name: 'Videos', exact: true }).click()
+  await expect(selection).toBeVisible()
+
+  async function check(scope, expected) {
+    await expect.poll(latest).toMatchObject({
+      media_type: scope,
+      rating: 'like',
+      group_id: String(group.id),
+      status: 'in_progress',
+      tag,
+      query,
+      sort: 'Title',
+    })
+    if (expected.length) await expect(titles).toHaveText(expected)
+    else await expect(page.getByText('No matching items')).toBeVisible()
+    await expect(search).toHaveValue(query)
+    await expect(titleSort).toHaveAttribute('aria-pressed', 'true')
+    await expect(selection).toHaveCount(0)
+  }
+  await page.getByRole('link', { name: 'Books', exact: true }).click()
+  await check('book', [query + ' Book'])
+  await expect(liked).toHaveAttribute('aria-pressed', 'true')
+  await expect(topics.getByText(name)).toHaveAttribute('aria-pressed', 'true')
+  await expect(shortcuts.getByText('In progress')).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('link', { name: 'Films', exact: true }).click()
+  await check('film', [])
+  await page.goBack()
+  await check('book', [query + ' Book'])
+  await page.getByRole('link', { name: 'All media', exact: true }).click()
+  await check('all', [query + ' Book', query + ' Video'])
+  await page.setViewportSize({ width: 360, height: 780 })
+  const picker = page.locator('.media-filter')
+  for (const [label, scope, expected] of [
+    ['All reading', 'reading', [query + ' Book']],
+    ['Video', 'video', [query + ' Video']],
+  ]) {
+    await picker.locator('summary').click()
+    await picker.getByRole('button', { name: label, exact: true }).click()
+    await check(scope, expected)
+  }
+  await filters.click()
+  await page.getByRole('group', { name: 'Transcript', exact: true }).getByText('Saved').click()
+  await closePanel.click()
+  await picker.locator('summary').click()
+  await picker.getByRole('button', { name: 'Book', exact: true }).click()
+  const notice = page.getByText('Broadcast or transcript filters are active across media pages.')
+  await expect(notice).toBeVisible()
+  await expect.poll(latest).toMatchObject({ media_type: 'book', captions: 'saved' })
+  await expect(page.getByText('No matching items')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear source filters' }).click()
+  await check('book', [query + ' Book'])
+  await expect(notice).toHaveCount(0)
+  expect(latest()).not.toHaveProperty('captions')
+})
