@@ -110,6 +110,10 @@ def routes(app, db, thumbnails):
     def edit_route(item_id: int, body: Edit):
         return edit(db, item_id, body)
 
+    @app.put("/items/{item_id}/progress")
+    def progress(item_id: int, body: management.ProgressEdit):
+        return management.set_progress(db, item_id, body)
+
     @app.put("/items/{item_id}/episodes")
     def episodes(item_id: int, body: management.Episode):
         management.mark_episode(db, item_id, body)

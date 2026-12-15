@@ -46,14 +46,14 @@ installing it for the first time.
 
 ## Before updating an existing library
 
-This development build changes the SQLite schema to media-recs-core-28 for Favorites and recommendation evidence. The app still uses
+This development build changes the SQLite schema to media-recs-core-29 for reading and course progress. The app still uses
 `YT_RECS_DB`, `~/.yt-recs` and `~/.config/yt-recs` for local paths. The archive
 format identifier remains `yt-recs/1`. First use the previous build
 to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-./start.py --update --database "$HOME/.yt-recs/media-library-28.sqlite3" --remember
+./start.py --update --database "$HOME/.yt-recs/media-library-29.sqlite3" --remember
 ```
 
 The launcher remembers the new path. In the new empty library choose
@@ -360,8 +360,8 @@ cannot replace an open library. Review the target and copy the displayed
 commands before stopping the app.
 
 **Library tools** also exports portable JSON or CSV. Keep exports private. Both include
-links, feedback, taste profile, recommendation sessions, tags, rules, groups, corrections, transcripts and cached
-metadata. Neither includes credentials, operation logs or machine settings.
+links, feedback, taste profile, recommendation sessions, tags, rules, groups,
+corrections, transcripts, cached metadata and saved episode, reading and course progress. Neither includes credentials, operation logs or machine settings.
 CSV uses a library header record and a JSON data column for lossless
 restoration. Keep that column intact. Spreadsheet edits to display columns
 do not change the archive.
@@ -679,7 +679,7 @@ To correct existing entries at the owner's request, call `get_item`, then
 `edit_media` with `item_id`, its current `edit_version` and a `changes` object.
 Supply only the title, creator, release_year, media_type or complete screen
 match to replace. Setting `screen` to null or changing type clears the match.
-Agents cannot clear tracked episodes. For requested deletions, use
+Only the owner can change episode, reading and course progress. For requested deletions, use
 `recycle_media` with the same ID and version. Re-read after any conflict.
 When an agent moves an item to the recycle bin, preview and save still
 check for duplicates. This includes alternate links with the same YouTube,
@@ -687,6 +687,30 @@ IMDb or provider ID. For items without links, the check uses the media type,
 title, creator and year. Permanent deletion removes that restriction.
 Restoring an item skips groups that no longer exist.
 Refresh the client's tool list after updating.
+
+### Track reading and courses
+
+Open the item title or find it in **Continue**. Choose **Record progress**.
+
+- For books, papers, articles and online texts, enter the current page. For
+  courses, choose **Lesson** or **Module** and enter the number completed.
+  Leave the total blank if unknown. You can also choose **Percent** and
+  enter a whole number from 0 to 100. Changing units clears the draft numbers.
+- Add an optional edition or course version to identify this copy. Use one
+  progress record per saved item. The label does not create another work.
+  To track two copies separately, save distinct source links or distinguish
+  title-only works by title, creator or year.
+- **Save progress** moves a pending item to **In progress** when the value
+  is positive. Choose **Read** or **Completed** yourself, even at 100%.
+  Ratings and Favorites stay unchanged.
+- Choose **Update progress** to correct a position or **Reset progress** to
+  clear it and its label. Reset keeps the current status. Reset before
+  changing the work, edition or course version. Use **Undo** in the notice
+  or **Organize → Recycle bin**. A conflicting change to the work, progress
+  or status prevents Undo.
+
+Connected assistants can read saved progress and version labels. Leave
+private notes out of those labels. Progress entry works offline.
 
 ### Choose from your saved library
 
@@ -703,7 +727,7 @@ Choose **Back to library** to leave Continue with the same filters.
 
 Use **Save for later** in the sidebar to reorder the queue. Browsing leaves
 priority, progress and ratings unchanged. Continue shows saved playback
-positions and episode counts where available. Duration means the full length
+positions, watched episode counts and reading or course progress where available. Duration means the full length
 of a work or the estimated length of one TV episode. A time limit excludes
 items of unknown length. Continue uses local artwork and saved metadata.
 
@@ -726,7 +750,9 @@ Pass `next_page` as `page` with the same filters and limit (1–50). Restart
 at page 1 if the library changes. A null `queue_position` means the item is
 outside the queue. Positions can have gaps. See `playback_seconds`,
 `duration_seconds` and `screen.episodes_watched` for saved progress and timing.
-Use `get_item` for the full episode list. Refresh the assistant's tool list
+Check `progress` on `list_saved` or `get_item` for reading and courses.
+It contains the unit, position, optional total and edition or course version.
+A null value means no progress was recorded. Use `get_item` for the full episode list. Refresh the assistant's tool list
 after updating. As with other MCP reads, the app records the operation.
 
 For saved choices, quote existing item IDs, titles, links when available and

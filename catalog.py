@@ -109,7 +109,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,favorite,status,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,favorite,status,progress,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{

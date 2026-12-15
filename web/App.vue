@@ -261,21 +261,20 @@ function deleteGroup() {
         </div>
       </template>
       <p v-if="error" role="alert">{{ error }}</p>
-      <div v-if="notice || ui.recycleUndo || ui.episodeUndo" class="notice-stack">
+      <div v-if="notice || ui.recycleUndo || ui.progressUndo" class="notice-stack">
         <p v-if="notice" role="status" class="notice">
           {{ notice
           }}<button class="icon" aria-label="Dismiss notice" @click="notice = ''"><X /></button>
         </p>
-        <div v-if="ui.episodeUndo" class="notice" role="status">
-          {{ ui.episodeUndo.count }}
-          {{ ui.episodeUndo.count === 1 ? 'episode' : 'episodes' }} marked watched
+        <div v-if="ui.progressUndo" class="notice" role="status">
+          {{ ui.progressUndo.message }}
           <button
-            aria-label="Undo episode progress"
-            @click="ui.changeRecycle(ui.episodeUndo.id, 'POST')"
+            :aria-label="'Undo ' + ui.progressUndo.label"
+            @click="ui.changeRecycle(ui.progressUndo.id, 'POST')"
           >
             Undo
           </button>
-          <button class="icon" aria-label="Dismiss episode notice" @click="ui.episodeUndo = null">
+          <button class="icon" aria-label="Dismiss progress notice" @click="ui.progressUndo = null">
             <X />
           </button>
         </div>

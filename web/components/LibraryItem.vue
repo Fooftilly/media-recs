@@ -1,5 +1,5 @@
 <script setup>
-import { mediaLabels, isScreen, duration } from '../media'
+import { mediaGroups, mediaLabels, isScreen, duration } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import MediaCover from './MediaCover.vue'
@@ -8,6 +8,7 @@ const similar = ref(false)
 import { ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import BlockSource from './BlockSource.vue'
+import WorkProgress from './WorkProgress.vue'
 import EpisodeTracker from './EpisodeTracker.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
@@ -101,6 +102,14 @@ function drop(e) {
           · Episodes watched: {{ item.screen.watched_episodes.length }}</template
         >
       </p>
+      <WorkProgress
+        v-if="
+          (detail || ui.filters.continue_view) &&
+          (item.media_type === 'course' || item.media_type in mediaGroups['Books & reading'])
+        "
+        :key="item.id + '-' + item.media_type"
+        :item="item"
+      />
       <EpisodeTracker
         v-if="item.media_type === 'tv_show' && item.screen"
         :item="item"

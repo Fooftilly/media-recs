@@ -353,6 +353,8 @@ def build_mcp(library: Library):
         Query matches a literal substring. Time filters use full duration (per episode for TV).
         A null queue_position means unqueued. Positions can have gaps. Keep filters and limit
         for next_page. Restart at page 1 after changes. Use get_item for full episode details.
+        Reading and course progress is read-only. Position means current page, completed lesson
+        or module count, or percent. A missing total is unknown. Only status indicates completion.
         """
         params = Browse(
             **(filters or Filters()).model_dump(),
@@ -374,6 +376,7 @@ def build_mcp(library: Library):
                     "work_credit",
                     "queue_position",
                     "playback_seconds",
+                    "progress",
                     "duration_seconds",
                 ):
                     item[field] = row[field]

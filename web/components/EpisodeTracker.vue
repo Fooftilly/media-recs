@@ -74,7 +74,11 @@ function apply() {
       episodes: batch.pairs,
     })
     clearPreview()
-    ui.episodeUndo = { id: result.undo_id, count: result.added }
+    ui.progressUndo = {
+      id: result.undo_id,
+      label: 'episode progress',
+      message: result.added + (result.added === 1 ? ' episode' : ' episodes') + ' marked watched',
+    }
   })
 }
 watch([episode, earlier], clearPreview, { flush: 'sync' })

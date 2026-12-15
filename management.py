@@ -133,7 +133,7 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
     validate_corrections(body.corrections)
     check_version(db, item_id, body.edit_version)
     row = db.execute(
-        "SELECT kind,media_type,creator,release_year,screen,url FROM items WHERE id=?",
+        "SELECT kind,media_type,title,creator,release_year,screen,url,progress,work_key FROM items WHERE id=?",
         (item_id,),
     ).fetchone()
     media_type = body.media_type or row["media_type"]
@@ -164,6 +164,18 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
     key = (
         media.work_key(media_type, title, creator, year, screen) if row["kind"] == "work" else None
     )
+    if row["progress"] != "null":
+        # URL and YouTube IDs cannot change. Guard the owner-supplied work details too.
+        changed = (
+            key != row["work_key"]
+            if key
+            else (media_type, title, creator, year)
+            != (row["media_type"], row["title"], row["creator"], row["release_year"])
+        )
+        if changed:
+            raise ValueError(
+                "Reset reading or course progress before changing the work or edition."
+            )
     try:
         db.execute(
             "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
@@ -182,6 +194,40 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
         if error.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
             raise ValueError("This work is already saved.") from error
         raise
+
+
+class ProgressEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edit_version: int = Field(strict=True, ge=0)
+    media_type: media.MediaType
+    progress: media.WorkProgress | None
+
+
+def set_progress(library, item_id, change):
+    with library.transaction() as db:
+        check_version(db, item_id, change.edit_version)
+        row = db.execute("SELECT media_type, progress FROM items WHERE id=?", (item_id,)).fetchone()
+        if row["media_type"] != change.media_type:
+            raise StaleEdit("The media type changed. Refresh and review this item.")
+        before = json.loads(row["progress"])
+        value = change.progress
+        if value:
+            value.check_type(row["media_type"])
+            if before and before["edition"] != value.edition:
+                raise ValueError("Reset progress before changing the edition or course version.")
+        if before == (value.model_dump() if value else None):
+            raise ValueError("No change to progress.")
+        with record_edit(db, "progress", [item_id]) as receipt:
+            db.execute(
+                """UPDATE items SET progress=?, status=CASE WHEN status='pending' AND ?
+                   THEN 'in_progress' ELSE status END WHERE id=?""",
+                (
+                    value.model_dump_json() if value else "null",
+                    bool(value and value.position),
+                    item_id,
+                ),
+            )
+        return receipt
 
 
 class Episode(BaseModel):

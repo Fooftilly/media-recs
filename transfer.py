@@ -55,6 +55,7 @@ class Record(media.OwnerMedia):
     title: str = Field(default="", max_length=250)
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: media.ReviewStatus = "pending"
+    progress: media.WorkProgress | None = None
     source: Literal["owner", "agent"] = "owner"
     favorite: bool = Field(default=False, strict=True)
     feedback: Reasons = Field(default_factory=list)
@@ -102,7 +103,7 @@ def snapshot(library):
             video = item.pop("youtube_id")
             if video:
                 item["url"] = WATCH_PREFIX + video
-            for field in ("corrections", "metadata", "feedback", "screen"):
+            for field in ("corrections", "metadata", "feedback", "screen", "progress"):
                 item[field] = json.loads(item[field])
             item["groups"] = [
                 groups[r[0]]
@@ -273,6 +274,8 @@ def apply_records(library, data, mode):
                 if kind == "page":
                     bind_imdb(record.screen, key)
             record.media_type = media.classify(record.media_type, kind)
+            if record.progress:
+                record.progress.check_type(record.media_type)
             batches.validate(record, kind)
             if mode == "likes" and kind != "video":
                 raise ValueError("A liked-video file must contain only YouTube links.")
@@ -314,7 +317,7 @@ def apply_records(library, data, mode):
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )
-            for name in ("metadata", "corrections", "feedback", "screen"):
+            for name in ("metadata", "corrections", "feedback", "screen", "progress"):
                 args[name] = json.dumps(args[name], allow_nan=False)
             if not args["created"]:
                 args.pop("created")

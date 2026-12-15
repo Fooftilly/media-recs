@@ -39,9 +39,10 @@ async function run(action, name) {
   <section aria-label="Full library backups">
     <h3>Full SQLite backup</h3>
     <p>
-      Includes all library data, queue order, saved searches, smart groups, playback and episode
-      progress, history, recycle bin, similarity index, settings and credential records. Keep copies
-      private. Launcher preferences, external secrets and media files are separate.
+      Includes all library data, queue order, saved searches, smart groups, playback, episode,
+      reading and course progress, history, recycle bin, similarity index, settings and credential
+      records. Keep copies private. Launcher preferences, external secrets and media files are
+      separate.
     </p>
     <p>
       Save up to five manual copies beside this library. Move copies to private storage on another

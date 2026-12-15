@@ -323,7 +323,27 @@ stable release, introduce explicit schema versions and tested migrations.
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
-Schema media-recs-core-28 adds the independent items.favorite flag and
+Schema media-recs-core-29 adds items.progress. Store JSON null or a validated
+`media.WorkProgress` object. It belongs to one saved item. The edition field
+labels the book edition or course version for that position. It does not
+participate in duplicate detection or create a separate work identifier.
+Keep canonical edition and course relationships in the scope of #47 and #53.
+Reading uses current page or percent. Courses use completed lesson or module
+counts or percent. Counts are whole numbers between 0 and 1,000,000. A known
+total must be positive and at least the position. Percent is 0 through 100
+with no separate total. Validate the unit against the saved media type on
+writes and against the classified type on archive imports.
+
+Only the owner can PUT /items/{id}/progress. Require media type and edit version.
+JSON null resets progress. Only positive entries advance pending items. Reset
+and completion stay independent. Guard work identity in write_details for owner
+edits, agent edits and agent undo. Require reset before switching works or
+version labels. Capture identity, status and progress for conflict checks.
+Undo writes only status and progress. Include progress in edit and overview
+triggers, Continue, MCP list_saved and get_item, and JSON and CSV archives.
+Keep it out of search, taste signals, metadata refresh and agent writes.
+
+Schema media-recs-core-28 added the independent items.favorite flag and
 evidence.favorites. The owner bulk action sets or clears the flag with the
 normal transaction, version and undo checks. Include favorite in the edit
 and overview triggers. Keep both rating and completion independent. Store
