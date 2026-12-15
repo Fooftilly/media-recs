@@ -2,7 +2,7 @@
 import MediaPages from './components/MediaPages.vue'
 import { mediaPages } from './media'
 import { createLibrary, libraryKey, libraryTabs } from './useLibrary'
-import { computed, onUnmounted, provide, ref, toRefs } from 'vue'
+import { computed, nextTick, onUnmounted, provide, ref, toRefs } from 'vue'
 import {
   Menu,
   Plus,
@@ -50,6 +50,12 @@ const filterCount = computed(
 )
 const sourceFilterKeys = ['live_status', 'captions', 'transcript_text']
 const hasSourceFilters = computed(() => sourceFilterKeys.some((key) => ui.filters[key]))
+const activePanel = ref(null)
+async function reviewSourceFilters() {
+  ui.panel = 'Filters'
+  await nextTick()
+  activePanel.value?.showSourceFilters?.()
+}
 function clearSourceFilters() {
   const filters = { ...ui.filters }
   for (const key of sourceFilterKeys) delete filters[key]
@@ -159,7 +165,7 @@ function deleteGroup() {
       <MediaPages />
       <div v-if="hasSourceFilters" class="actions">
         <p>Broadcast or transcript filters are active across media pages.</p>
-        <button @click="panel = 'Filters'">Review source filters</button>
+        <button @click="reviewSourceFilters">Review source filters</button>
         <button @click="clearSourceFilters">Clear source filters</button>
       </div>
       <div v-if="ui.filters.blocked" class="actions">
@@ -189,7 +195,7 @@ function deleteGroup() {
       </div>
       <div v-if="panel" class="panel settings">
         <button class="icon close" aria-label="Close panel" @click="panel = ''"><X /></button>
-        <component :is="panels[panel]" />
+        <component ref="activePanel" :is="panels[panel]" />
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="notice || ui.recycleUndo" class="notice-stack">

@@ -1,6 +1,7 @@
 <script setup>
 import TagInput from './TagInput.vue'
-import { useLibrary, options, ratings } from '../useLibrary'
+import { useLibrary, options, ratings, statusOptions } from '../useLibrary'
+import { creditLabel } from '../media'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { ref, computed, toRefs, watch, onMounted, onUnmounted } from 'vue'
 import { X, ChevronDown, CheckCheck } from '@lucide/vue'
@@ -94,7 +95,13 @@ function bulk() {
     <ChoiceButtons
       label="Sort"
       v-model="sort"
-      :options="['Newest', 'Oldest', 'Title', 'Published', 'Channel']"
+      :options="[
+        'Newest',
+        'Oldest',
+        'Title',
+        'Published',
+        { id: 'Channel', label: creditLabel(ui.filters.media_type) },
+      ]"
     />
     <ChoiceButtons
       label="Browsing"
@@ -159,7 +166,7 @@ function bulk() {
         v-if="operation === 'status'"
         label="Bulk status"
         v-model="bulkValue"
-        :options="options.status"
+        :options="statusOptions(ui.filters.media_type)"
       />
       <TagInput
         v-if="operation === 'tag'"

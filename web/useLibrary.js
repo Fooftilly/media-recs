@@ -1,6 +1,6 @@
 import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
-import { mediaPages } from './media'
+import { completedLabel, mediaPages } from './media'
 import { sessionApi } from './api'
 
 export const libraryKey = Symbol('library')
@@ -21,6 +21,12 @@ export const options = {
   status: ['pending', { id: 'in_progress', label: 'In progress' }, 'watched', 'dismissed'],
   source: ['owner', 'agent'],
   metadata_status: ['queued', 'ready', 'failed', 'unavailable', 'manual'],
+}
+
+export function statusOptions(type) {
+  return options.status.map((option) =>
+    option === 'watched' ? { id: option, label: completedLabel(type) } : option,
+  )
 }
 
 export function pageQuery(ui, page = ui.page, span = ui.span) {

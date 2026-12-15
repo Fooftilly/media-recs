@@ -186,7 +186,19 @@ web search and MCP search include the selected labels.
 - **Filters** combines rating, topic, tag, source, content type, channel,
   metadata state, added or publication dates, language, duration, broadcast
   status, saved transcript text and review status. Sort by date added,
-  publication, channel or title. SQLite filters and sorts the results before returning a page of up to 100 links.
+  publication, creator or title. SQLite filters and sorts the results before returning a page of up to 100 links.
+  The current media page determines the labels. For example, Books uses **Author**
+  and **Read**, and Music uses **Artist** and **Listened**. YouTube links use the
+  uploader for the shared creator filter when available.
+- In **Language code**, type a name or code, then select a suggestion with a
+  click or the arrow keys and Enter. You can also type a code directly, including
+  variants such as `en-GB`. Escape closes the suggestions and keeps the input.
+- **Advanced filters** contains content type, source, metadata, broadcast and
+  transcript controls. It opens by default on Videos and All media, or when an
+  advanced filter is active. Switching media keeps filters. Use **Review source
+  filters** to inspect active YouTube constraints or **Clear source filters** to
+  remove only those constraints. **Reset filters** clears the search, rating,
+  topic and filters while keeping the current media page.
 - Use **pending**, **in progress**, **watched** and **dismissed** independently of the
   rating. Choose **In progress** under Shortcuts to resume books, papers, series or
   other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
