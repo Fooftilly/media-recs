@@ -8,9 +8,7 @@ const { data, error } = useReport(() => '/similarity/' + props.itemId)
   <p v-else-if="!data">Looking for related links…</p>
   <ol v-else-if="data.items.length">
     <li v-for="r in data.items" :key="r.id">
-      <a :href="r.url" target="_blank" rel="noreferrer">{{
-        r.title || r.metadata.title || r.url
-      }}</a>
+      <a :href="'#/item/' + r.id">{{ r.title || r.metadata.title || r.url }}</a>
       · {{ r.similarity.toFixed(2) }}
     </li>
   </ol>

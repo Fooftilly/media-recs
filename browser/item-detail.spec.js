@@ -1,0 +1,163 @@
+import { test, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+const headers = { Authorization: 'Bearer test-owner' }
+// Browser cases share one server per engine. Remove only this test's inserts
+// so subsequent rating totals do not include these fixtures.
+const inserted = []
+test.afterEach(async ({ request }) => {
+  if (!inserted.length) return
+  const response = await request.post('/bulk', {
+    headers,
+    data: { action: 'delete', ids: inserted.splice(0) },
+  })
+  expect(response.ok()).toBe(true)
+})
+async function add(request, data) {
+  const response = await request.post('/items', { headers, data })
+  expect(response.ok()).toBe(true)
+  const rows = await response.json()
+  inserted.push(...rows.filter((row) => row.inserted).map((row) => row.id))
+  return rows[0].id
+}
+async function login(page, path) {
+  await page.goto('/#/' + path)
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByRole('button', { name: 'Open library' }).click()
+}
+
+test('a title-only bookmark opens after login, updates, and recovers from recycling', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 360, height: 760 })
+  const title = 'Bookmarked work'
+  const id = await add(request, { urls: [], media_type: 'book', title, creator: 'J North' })
+  await login(page, 'item/' + id)
+  const heading = page.getByRole('heading', { name: title })
+  await expect(heading).toBeVisible()
+  await expect(page.getByText('Open source')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Back to library' })).toBeFocused()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'])
+    .analyze()
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+  const read = page.getByRole('button', { name: 'Read', exact: true })
+  await read.press('Enter')
+  await expect(read).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
+  await expect(read).toHaveAttribute('aria-pressed', 'true')
+  page.once('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: 'Move to recycle bin' }).click()
+  await expect(page.getByRole('alert')).toContainText('Item not found')
+  await page.getByRole('button', { name: 'Undo move to recycle bin' }).click()
+  await expect(heading).toBeVisible()
+  await page.getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.getByRole('searchbox')).toBeVisible()
+})
+
+test('history restores the list and selection stays cleared, private searches require opt-in', async ({
+  page,
+  request,
+}) => {
+  const prefix = 'route-private'
+  const urls = Array.from({ length: 18 }, (_, i) => 'https://example.org/' + prefix + '/' + i)
+  await add(request, { urls, rating: 'like' })
+  await login(page, 'media/web')
+  const search = page.getByRole('searchbox')
+  await search.fill(prefix)
+  await page.getByLabel('List view').click()
+  await page.getByRole('group', { name: 'Sort', exact: true }).getByText('Oldest').click()
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(18)
+  const card = cards.nth(9)
+  await card.getByRole('checkbox').check()
+  const title = card.locator('a.title')
+  await title.focus()
+  const y = await page.evaluate(() => window.scrollY)
+  expect(y).toBeGreaterThan(0)
+  await title.press('Enter')
+  await expect(page).toHaveURL(/#\/item\/\d+$/)
+  await expect(page.getByRole('heading', { name: urls[9] })).toBeVisible()
+  const source = page.getByRole('link', { name: 'Open source' })
+  await expect(source).toHaveAttribute('href', urls[9])
+  await expect(source).toHaveAttribute('target', '_blank')
+  await page.goBack()
+  await expect(title).toBeFocused()
+  await expect(card.getByRole('checkbox')).not.toBeChecked()
+  await expect(search).toHaveValue(prefix)
+  await expect
+    .poll(async () => Math.abs((await page.evaluate(() => window.scrollY)) - y))
+    .toBeLessThan(4)
+  await page.goForward()
+  await expect(source).toBeVisible()
+  await page.reload()
+  await expect(source).toBeVisible()
+  expect(page.url()).not.toContain(prefix)
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain(prefix)
+  await page.getByText('Back to library').click()
+  await expect(search).toHaveValue('')
+  await expect(page).toHaveURL(/#\/media\/web$/)
+  await expect(page.getByLabel('List view')).toHaveAttribute('aria-pressed', 'true')
+  await page.locator('button.filters').click()
+  await page.getByLabel('Remember search').check()
+  await page.getByLabel('Close panel').click()
+  await search.fill(prefix)
+  await expect(cards).toHaveCount(18)
+  await card.locator('.preview').click()
+  await expect(source).toHaveAttribute('href', urls[9])
+  await page.reload()
+  await expect(source).toBeVisible()
+  await page.getByText('Back to library').click()
+  await expect(search).toHaveValue(prefix)
+  await expect(cards).toHaveCount(18)
+  await expect(card.locator('.source')).toHaveAttribute('href', urls[9])
+})
+
+test('reload restores an accepted page without restoring a bulk selection', async ({
+  page,
+  request,
+}) => {
+  const urls = Array.from({ length: 12 }, (_, i) => 'https://example.org/paging-detail/' + i)
+  await add(request, { urls, rating: 'neutral' })
+  await login(page, 'media/web')
+  await page.getByRole('navigation', { name: 'Library', exact: true }).getByText('Neutral').click()
+  await page.getByRole('group', { name: 'Browsing' }).getByText('Pages', { exact: true }).click()
+  await page.getByRole('group', { name: 'Page size' }).getByText('10', { exact: true }).click()
+  const next = page.getByRole('button', { name: 'Next', exact: true })
+  await next.click()
+  const position = page.getByText(/^2 \/ \d+ · \d+ results/)
+  await expect(position).toBeVisible()
+  const first = page.locator('article').first()
+  const href = await first.locator('.title').getAttribute('href')
+  await first.getByRole('checkbox').check()
+  // Reload again while the first restore is waiting for its library response.
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route(
+    '**/library?*',
+    async (route) => {
+      started.resolve()
+      await release.promise
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  try {
+    await page.reload()
+    await started.promise
+    await page.reload()
+  } finally {
+    release.resolve()
+  }
+  await expect(position).toBeVisible()
+  expect(await page.evaluate(() => sessionStorage.getItem('media-recs-browse'))).toBeNull()
+  await expect(first.locator('.title')).toHaveAttribute('href', href)
+  await expect(first.getByRole('checkbox')).not.toBeChecked()
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Library', exact: true })
+      .getByRole('button', { name: /Neutral/ }),
+  ).toHaveAttribute('aria-pressed', 'true')
+})

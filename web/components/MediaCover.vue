@@ -28,7 +28,7 @@ const icons = {
   video: Play,
 }
 const ui = useLibrary()
-const props = defineProps({ item: { type: Object, required: true } })
+const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const poster = computed(
   () =>
     props.item.screen?.poster_path ||
@@ -55,13 +55,11 @@ function domain(url) {
     <a
       class="preview"
       @click="selectOrOpen"
-      :href="ui.checked.length ? undefined : item.url"
+      :href="ui.checked.length || detail ? undefined : '#/item/' + item.id"
       :aria-hidden="ui.checked.length ? 'true' : undefined"
-      target="_blank"
-      rel="noopener noreferrer"
       tabindex="-1"
     >
-      <span v-if="item.url && !ui.checked.length" class="visually-hidden">{{
+      <span v-if="!detail && !ui.checked.length" class="visually-hidden">{{
         item.title || item.metadata.title || item.url
       }}</span>
       <div class="art">
@@ -93,7 +91,11 @@ function domain(url) {
         duration(item.metadata.duration_seconds)
       }}</span>
     </a>
-    <label class="choose" :title="ui.checked.includes(item.id) ? 'Deselect' : 'Select'">
+    <label
+      v-if="!detail"
+      class="choose"
+      :title="ui.checked.includes(item.id) ? 'Deselect' : 'Select'"
+    >
       <input
         type="checkbox"
         :checked="ui.checked.includes(item.id)"

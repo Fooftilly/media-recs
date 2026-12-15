@@ -1,6 +1,7 @@
 import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
-import { completedLabel, mediaPages } from './media'
+import { completedLabel } from './media'
+import { bindNavigation, resumeBrowse, scope } from './navigation'
 import { sessionApi } from './api'
 
 export const libraryKey = Symbol('library')
@@ -42,11 +43,7 @@ export function pageQuery(ui, page = ui.page, span = ui.span) {
   return '?' + params
 }
 
-function routeFilters() {
-  const type = /^#\/media\/([a-z_]+)$/.exec(window.location.hash)?.[1]
-  return type && type !== 'all' && Object.hasOwn(mediaPages, type) ? { media_type: type } : {}
-}
-function initialState() {
+function initialState(route) {
   return {
     open: false,
     refreshVersion: 0,
@@ -62,7 +59,9 @@ function initialState() {
     view: 'grid',
     checked: [],
     versions: {},
-    filters: routeFilters(),
+    filters: scope(route),
+    detail: route?.name === 'item',
+    rememberSearch: false,
     activeView: null,
     draggedLater: null,
     query: '',
@@ -79,9 +78,9 @@ function initialState() {
   }
 }
 
-export function createLibrary() {
+export function createLibrary(router) {
   const ui = reactive({
-    ...initialState(),
+    ...initialState(router?.currentRoute.value),
     ownerKey: sessionStorage.getItem('owner') || '',
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
@@ -94,6 +93,7 @@ export function createLibrary() {
     pages: computed(() => Math.max(1, Math.ceil(ui.info.total / ui.batchSize))),
     show: null,
   })
+  if (router) bindNavigation(ui, router, resumeBrowse(ui, router.currentRoute.value))
   let channel, debounce, noticeTimer
   watch(
     () => [ui.notice, ui.writing],
@@ -119,7 +119,7 @@ export function createLibrary() {
         stop()
         clearTimeout(debounce)
         sessionStorage.removeItem('owner')
-        Object.assign(ui, initialState())
+        Object.assign(ui, initialState(router?.currentRoute.value))
       }
       const session = new AbortController()
       onCleanup(() => session.abort())
@@ -219,38 +219,12 @@ export function createLibrary() {
     ui.edgeError = null
     reload()
   }
-  function openPage() {
-    const type = routeFilters().media_type
-    if ((ui.filters.media_type || '') === (type || '')) return
-    const filters = { ...ui.filters }
-    if (type) filters.media_type = type
-    else delete filters.media_type
-    clearSelection()
-    ui.filters = filters
-    ui.panel = ''
-    window.scrollTo(0, 0)
-  }
-  ui.goToMedia = (type) => {
-    const hash = '#/media/' + (type || 'all')
-    if (window.location.hash === hash) openPage()
-    else window.location.hash = hash
-  }
-  watch(
-    () => ui.filters.media_type,
-    (type) => {
-      if ((type || '') !== (routeFilters().media_type || ''))
-        window.history.replaceState(null, '', '#/media/' + (type || 'all'))
-    },
-    { flush: 'sync' },
-  )
   onMounted(() => {
-    window.addEventListener('hashchange', openPage)
     channel = new BroadcastChannel('media-recs')
     channel.onmessage = sync
     if (ui.ownerKey) refresh()
   })
   onBeforeUnmount(() => {
-    window.removeEventListener('hashchange', openPage)
     stop()
     clearTimeout(debounce)
     clearTimeout(noticeTimer)
@@ -276,5 +250,6 @@ export function applyView(ui, spec) {
     page: 1,
     span: 1,
   })
+  if (ui.detail) ui.returnToLibrary(true)
   window.scrollTo(0, 0)
 }

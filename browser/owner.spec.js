@@ -106,12 +106,13 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   const item = page
     .locator('article')
     .filter({ has: page.locator('a[href="https://example.org/metadata"]') })
-  await item.locator('summary').click()
+  await item.locator('details.metadata > summary').click()
   await item.getByText('Edit title and metadata').click()
   await page.getByLabel('Library title').fill('Example article')
   await page.getByLabel('Duration (seconds)').fill('90')
   await page.getByText('Save details').click()
   await expect(item.getByRole('link', { name: 'Example article', exact: true })).toBeVisible()
+  await item.getByText('More actions').click()
   await item.getByRole('button', { name: 'Add tags', exact: true }).click()
   await page.getByPlaceholder('Networking, tutorials').fill('TCP')
   await page.getByText('Save tags').click()
@@ -200,6 +201,7 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
+  await page.locator('article').getByText('More actions').click()
   await page
     .locator('article')
     .getByRole('button', { name: 'Move to recycle bin', exact: true })
@@ -289,7 +291,7 @@ test('video cards keep ratings, status and layout independent on desktop and mob
   const watch = card.getByRole('button', { name: 'Watched' })
   const like = card.getByRole('button', { name: 'Like', exact: true })
   await expect(card.locator('img')).toHaveCount(0)
-  await expect(card.locator('a.preview')).toHaveAttribute('href', /abcdefghijk/)
+  await expect(card.locator('a.source')).toHaveAttribute('href', /abcdefghijk/)
   await watch.click()
   await expect(watch).toHaveAttribute('aria-pressed', 'true')
   await expect(like).toHaveAttribute('aria-pressed', 'true')
@@ -350,7 +352,7 @@ test('thumbnail selection keeps the grid still and Escape respects the editor', 
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByLabel('Bulk action')).toHaveCount(0)
-  await expect(first.locator('a.preview')).toHaveAttribute('href', /example.org\/pick\//)
+  await expect(first.locator('a.source')).toHaveAttribute('href', /example.org\/pick\//)
 })
 
 test('the mobile editor shows cached metadata and sends only owner changes', async ({
@@ -483,7 +485,7 @@ test.describe('safe save and recycle actions', () => {
     }
     const card = page
       .locator('article')
-      .filter({ has: page.locator('a.title[href="' + url + '"]') })
+      .filter({ has: page.locator('a.source[href="' + url + '"]') })
     await save([url])
     await expect(card).toBeVisible()
     await expect(card.locator('.ratings [aria-pressed="true"]')).toHaveCount(0)
@@ -529,6 +531,7 @@ test.describe('safe save and recycle actions', () => {
       cards.filter({ has: page.getByLabel('Select item ' + id, { exact: true }) })
     const undo = page.getByRole('button', { name: 'Undo move to recycle bin' })
     page.once('dialog', (d) => d.accept())
+    await card(a.id).getByText('More actions').click()
     const recycle = card(a.id).getByRole('button', { name: 'Move to recycle bin' })
     await recycle.focus()
     await expect(recycle).toBeFocused()
@@ -538,6 +541,7 @@ test.describe('safe save and recycle actions', () => {
 
     // An unrelated successful edit must not hide the pending recycle receipt.
     await page.setViewportSize({ width: 390, height: 845 })
+    await card(c.id).getByText('More actions').click()
     await card(c.id).getByRole('button', { name: 'Add tags' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByPlaceholder('Networking, tutorials').fill('undo-other-edit')

@@ -6,6 +6,18 @@ from tests.support import PICK, VIDEO, LibraryCase
 
 
 class BrowseTests(LibraryCase):
+    def test_owner_item_detail_is_independent_of_the_page(self):
+        self.owner.post("/items", json={"urls": [VIDEO], "tags": ["Saved"]}).raise_for_status()
+        self.owner.post("/later/1", json={"action": "add"}).raise_for_status()
+        self.assertEqual(self.owner.get("/page?query=unrelated").json()["items"], [])
+        row = self.owner.get("/items/1").json()
+        self.assertEqual(row["id"], 1)
+        self.assertEqual(row["tags"], ["Saved"])
+        self.assertTrue(row["later"])
+        self.assertNotIn("transcript", row)
+        for missing in (0, 2, 2**64):
+            self.assertEqual(self.owner.get(f"/items/{missing}").status_code, 404)
+
     def test_filtered_pages_and_selection(self):
         links = [f"https://example.org/lab/{i}" for i in range(21)]
         self.owner.post("/groups", json={"name": "Demo"}).raise_for_status()
