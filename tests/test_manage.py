@@ -1,5 +1,7 @@
 import sqlite3
 import subprocess
+import tomllib
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import manage
@@ -21,8 +23,12 @@ class ManagementTests(LibraryCase):
         self.assertIn("FTS5", report)
 
     def test_equivalent_distribution_versions(self):
+        lock = tomllib.loads(Path(manage.__file__).with_name("uv.lock").read_text())
+        pin = next(pkg["version"] for pkg in lock["package"] if pkg["name"] == "yt-dlp")
+        # Test a padded release component even when the day already has two digits.
+        prefix, day = pin.rsplit(".", 1)
         version = manage.version
-        for value in ("2026.12.06", "2026.12.6"):
+        for value in (pin, f"{prefix}.0{day}"):
             with patch(
                 "manage.version",
                 side_effect=lambda name, v=value: v if name == "yt-dlp" else version(name),
