@@ -48,7 +48,7 @@ class BookTests(LibraryCase):
     def setUp(self):
         super().setUp()
         self.send = self.enterContext(patch("httpx.AsyncHTTPTransport.handle_async_request"))
-        self.enterContext(patch("open_library.INTERVAL", 0))
+        self.enterContext(patch("provider_http.INTERVAL", 0))
 
     def search(self, **query):
         return self.owner.post("/books/search", json=query).raise_for_status().json()["matches"]
@@ -314,9 +314,9 @@ class BookTests(LibraryCase):
     def test_cache_and_throttle_are_shared_between_queries(self):
         self.send.side_effect = lambda request: httpx.Response(200, json=dict(docs=[DOC]))
         with (
-            patch("open_library.INTERVAL", 1.05),
-            patch("open_library.time") as clock,
-            patch("open_library.asyncio.sleep") as sleep,
+            patch("provider_http.INTERVAL", 1.05),
+            patch("provider_http.time") as clock,
+            patch("provider_http.asyncio.sleep") as sleep,
         ):
             clock.monotonic.return_value = 20
             self.search(title="One")

@@ -1,70 +1,31 @@
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue'
-import { useLibrary } from '../useLibrary'
+import { ref } from 'vue'
+import { useCatalog } from '../useCatalog'
 import BookDetails from './BookDetails.vue'
 const props = defineProps({ enabled: Boolean })
 const identity = defineModel({ required: true })
 const title = defineModel('title')
 const creator = defineModel('creator')
 const year = defineModel('year')
-const ui = useLibrary()
 const query = ref(title.value || ''),
   author = ref((creator.value || '').slice(0, 160)),
   isbn = ref(identity.value.isbn || '')
-const results = ref(null),
-  loading = ref(false),
-  error = ref(''),
-  page = ref(1)
-const picker = ref(null)
-const filled = new Map()
-let request
-function reset() {
-  request?.abort()
-  loading.value = false
-  results.value = null
-  error.value = ''
-}
-watch([query, author, isbn, () => props.enabled], reset, { flush: 'sync' })
-onBeforeUnmount(reset)
-async function lookup(path, body) {
-  reset()
-  request = new AbortController()
-  const { signal } = request
-  loading.value = true
-  try {
-    const result = await ui.api('/books/' + path, 'POST', body, { standalone: true, signal })
-    if (!signal.aborted) {
-      results.value = result
-      page.value = body.page || 1
-    }
-  } catch (e) {
-    if (!signal.aborted) error.value = e.message
-  } finally {
-    if (!signal.aborted) loading.value = false
-  }
-}
+const { results, loading, error, page, picker, lookup, reset, suggest } = useCatalog(
+  [query, author, isbn, () => props.enabled],
+  title,
+  creator,
+  year,
+)
 function search() {
   if (!query.value.trim() && !author.value.trim()) return
-  lookup('search', { title: query.value, author: author.value })
+  lookup('/books/search', { title: query.value, author: author.value })
 }
 function editions(work, n = 1) {
-  lookup('editions', { work, page: n })
+  lookup('/books/editions', { work, page: n })
 }
 function choose(book) {
   const draft = identity.value
-  if (book) {
-    // Switching editions may replace our suggestions, never an owner's edits.
-    for (const [field, value] of [
-      [title, book.title],
-      [creator, book.authors?.[0] || ''],
-      [year, book.year || ''],
-    ]) {
-      if (!String(field.value || '').trim() || field.value === filled.get(field)) {
-        field.value = value
-        filled.set(field, value)
-      }
-    }
-  }
+  if (book) suggest(book)
   identity.value = { ...draft, book }
   reset()
   if (picker.value) picker.value.open = false
@@ -105,9 +66,13 @@ function openPicker() {
         >Search by ISBN<input
           v-model="isbn"
           maxlength="32"
-          @keydown.enter.prevent="isbn.trim() && lookup('search', { isbn })"
+          @keydown.enter.prevent="isbn.trim() && lookup('/books/search', { isbn })"
       /></label>
-      <button type="button" :disabled="loading || !isbn.trim()" @click="lookup('search', { isbn })">
+      <button
+        type="button"
+        :disabled="loading || !isbn.trim()"
+        @click="lookup('/books/search', { isbn })"
+      >
         Find edition by ISBN
       </button>
       <p v-if="loading" role="status">Looking up books…</p>

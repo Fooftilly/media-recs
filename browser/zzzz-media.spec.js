@@ -799,3 +799,95 @@ test('review an Open Library edition and remove the match without losing the own
   await expect(card.getByRole('link', { name: 'OL34M' })).toHaveCount(0)
   await expect(card.locator('.byline')).toContainText('Book · Amy East · 1999')
 })
+
+test('review Crossref versions, opt into one abstract and keep the publisher link on mobile', async ({
+  page,
+  request,
+}) => {
+  const paper = {
+    provider: 'Crossref',
+    title: 'Routing in meshes',
+    authors: ['Jane Wu'],
+    publication: 'Mesh reports',
+    doi: '10.1234/mesh',
+    article_type: 'journal-article',
+    published: '2022-06',
+    year: 2022,
+  }
+  const source = { role: 'publisher', url: 'https://press.example.org/papers/mesh' }
+  const calls = []
+  await page.route('**/papers/search', (route) => {
+    const body = route.request().postDataJSON()
+    calls.push(body)
+    if (body.doi === '10.1234/unknown') return route.fulfill({ json: [] })
+    return route.fulfill({
+      json: body.doi
+        ? [
+            {
+              paper: { ...paper, abstract: body.abstract_permitted ? 'Short mesh abstract' : '' },
+              source,
+            },
+          ]
+        : [
+            { paper, source },
+            { paper: { ...paper, doi: '10.1234/pre', article_type: 'posted-content' } },
+          ],
+    })
+  })
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto('/#/media/paper')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByRole('button', { name: 'Open library', exact: true }).click()
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  const button = (name) => dialog.getByRole('button', { name, exact: true })
+  await dialog.getByLabel('Title or topic').fill('My mesh notes')
+  await dialog.getByText('Find a paper on Crossref').click()
+  await dialog.getByLabel('Paper search title').fill('Routing')
+  await dialog.getByLabel('Paper author').fill('Wu')
+  expect(calls).toEqual([])
+  await button('Search Crossref').click()
+  await expect(dialog.getByText(/posted-content/)).toBeVisible()
+  const input = dialog.getByLabel('DOI or DOI URL', { exact: true })
+  await input.fill('10.1234/unknown')
+  await button('Look up DOI').click()
+  await expect(dialog.getByText(/No matching Crossref/)).toBeVisible()
+  const permission = dialog.getByLabel(/I have permission/)
+  await permission.check()
+  await input.fill(paper.doi)
+  await expect(permission).not.toBeChecked()
+  await permission.check()
+  await button('Look up DOI').click()
+  await dialog.getByText('Abstract', { exact: true }).click()
+  await expect(dialog.getByText('Short mesh abstract')).toBeVisible()
+  expect(await dialog.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(360)
+  await button('Use 10.1234/mesh and attach publisher link').click()
+  expect(calls).toEqual([
+    { title: 'Routing', author: 'Wu' },
+    { doi: '10.1234/unknown', abstract_permitted: false },
+    { doi: paper.doi, abstract_permitted: true },
+  ])
+  await expect(dialog.getByLabel('Title or topic')).toHaveValue('My mesh notes')
+  await expect(dialog.getByLabel('Alternate URL 1')).toHaveValue(source.url)
+  await expect(dialog.getByLabel('DOI', { exact: true })).toHaveValue(paper.doi)
+  await button('Save work').click()
+  const card = page.locator('article').filter({ hasText: 'My mesh notes' })
+  await expect(card.locator('.byline')).toContainText('Paper · Jane Wu · 2022')
+  await card.locator('.metadata summary').first().click()
+  await expect(card.getByRole('link', { name: paper.doi })).toHaveAttribute(
+    'href',
+    'https://doi.org/' + paper.doi,
+  )
+  await card.getByText('Edit title and metadata').click()
+  await button('Remove paper match').click()
+  await button('Save details').click()
+  await expect(dialog).not.toBeVisible()
+  const data = await (
+    await request.get('/page?query=mesh%20notes', {
+      headers: { Authorization: 'Bearer test-owner' },
+    })
+  ).json()
+  expect(data.items[0].identity).toMatchObject({ doi: paper.doi, sources: [source] })
+  expect(data.items[0].identity.paper).toBeUndefined()
+  expect(data.items[0].rating).toBeNull()
+})

@@ -89,6 +89,10 @@ def plan(db, keep, drop):
     for name in ("isbn", "doi", "openlibrary_edition", "openlibrary_work"):
         if value := getattr(second, name):
             first.bind(name, value)
+    if second.paper:
+        if first.paper and first.paper != second.paper:
+            raise ValueError("Review conflicting Crossref matches before merging.")
+        first.paper = second.paper
     if second.book:
         if first.book and first.book != second.book:
             raise ValueError("Review conflicting Open Library matches before merging.")

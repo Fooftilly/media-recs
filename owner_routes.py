@@ -6,6 +6,7 @@ from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import access
+import crossref
 import discovery
 import launch_guard
 import management
@@ -67,6 +68,7 @@ def routes(app, db, thumbnails):
     organizer.routes(app, db)
     work_merge.routes(app, db)
     open_library.routes(app)
+    crossref.routes(app)
     app.get("/screen/providers")(screen_metadata.providers)
     app.post("/screen/search")(screen_metadata.lookup)
     app.post("/screen/tmdb")(tmdb.details)

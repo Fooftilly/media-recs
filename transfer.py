@@ -256,7 +256,7 @@ def prepare_record(entry, mode, batches):
         key, kind = normalize(record.url)
         if kind == "page":
             bind_imdb(record.screen, key)
-    record.media_type = media.classify(record.media_type, kind)
+    record.media_type = media.classify(record.media_type, kind, key)
     record.identity = works.prepare(
         record.identity, record.media_type, key if kind == "page" else None, record.screen
     )
@@ -273,10 +273,10 @@ def prepare_record(entry, mode, batches):
             raise ValueError("A manual refresh must be queued.")
         if mode != "restore":
             record.next_refresh = 0
-    # Agent pages have no automatic lookup to service a queued state.
+    # DOI resolvers and agent pages have no automatic source lookup.
     if (
         kind == "page"
-        and record.source == "agent"
+        and (record.source == "agent" or works.is_doi_link(key))
         and record.next_refresh != -1
         and record.metadata_status == "queued"
     ):

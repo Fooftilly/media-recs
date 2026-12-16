@@ -39,7 +39,9 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
-| open_library.py | Explicit book searches, edition review, catalog rate limit and cache |
+| open_library.py | Explicit book searches and edition review |
+| crossref.py | Owner DOI lookups, paper search and Crossref record parsing |
+| provider_http.py | HTTP limits and separate queues and caches for each catalog |
 | import_rows.py, import_review.py | Owner import mapping, preview, match checks and atomic selection |
 | transfer.py, manage.py | Portable imports and exports, explicit playlist and caption requests, offline snapshots and diagnostics |
 | web/App.vue, web/components | Application shell, feature panels, item controls and dialogs |
@@ -306,8 +308,25 @@ data out of `qualifier()`. Bind its work, edition and ISBN to the shared
 identity before checking claims. Editions can share a work ID. The snapshot
 uses the existing identity JSON, search triggers, revision and portable
 record. Include book text in similarity projections and use the first author
-as a fallback work credit. MCP contract 2 advertises BookMatch and returns
+as a fallback work credit. MCP contract 3 advertises BookMatch and PaperMatch and returns
 the same capability data in structured and compact JSON forms.
+
+Store the optional `identity.paper` snapshot in the same JSON column.
+Bind the DOI before checking claims. Exclude snapshot text from work keys.
+Keep publication date precision. Date filters test overlap with the known
+year or month. Sort by the start of that period. Keep source metadata
+separate and leave DOI resolver pages out of automatic retrieval.
+
+Mount `/papers/search` only on the owner app. Send a normalized DOI to
+`https://api.crossref.org/works/{doi}` or request up to eight works with
+`query.bibliographic` and/or `query.author`. Check the returned DOI.
+Only offer `resource.primary.URL` as an optional publisher source. Never
+follow result links or infer rights. Discard abstracts unless the owner
+opts in for that DOI. Include the opt-in in the cache key. Convert JATS
+to plain text before use. Keep abstracts out of compact agent results.
+Use the catalog limits below per provider. Pause new Crossref calls for
+60 seconds after HTTP 429. Check the [public access limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/)
+before changing this policy.
 
 Mount `/books/search` and `/books/editions` only on the owner app. Use
 [Search](https://openlibrary.org/dev/docs/api/search) for up to ten works or

@@ -250,6 +250,41 @@ minutes. See the [API guidelines](https://openlibrary.org/developers/api),
 [licensing notes](https://openlibrary.org/developers/licensing).
 Rights in individual contributions and images can vary.
 
+## Look up a paper
+
+Choose **Paper** for a single item. A title is enough to save it offline.
+Open **Find a paper on Crossref** for an optional lookup. Check the fields
+before you send them. These requests work even when automatic requests are off.
+
+- Use **Look up DOI** with a bare DOI, a DOI prefixed with `doi:` or a
+  doi.org link. The app ignores letter case and resolver query strings.
+  An original DOI link defaults to Paper when no type is set. Its page
+  needs an explicit refresh. The library never looks it up on Crossref
+  automatically.
+- Use **Search Crossref** with a title, an author or both. Compare the DOI,
+  authors, publication, date and article type before selecting a result.
+  Keep preprints, corrections and published versions with different DOIs
+  separate. If the match is uncertain, the service is offline or another
+  registry holds the DOI, enter the details manually.
+- Abstracts can have separate rights. To include one, look up the specific
+  DOI and confirm permission to save and share its abstract. Changing the
+  DOI clears this choice. Saved abstracts appear in details, exports and
+  full item reads by connected agents.
+- Select **Use** for the match alone or choose the option to attach the
+  publisher link too. Keep original articles and full-text links as separate
+  sources. A DOI or publisher link does not establish access or reuse rights.
+  The lookup does not download the paper.
+- Save to keep the match. Review it under **Metadata**. The library keeps
+  your title, creator and year separate from the catalog entry. Refreshing
+  the original page leaves the match intact. **Remove paper match** keeps
+  saved identifiers, links and library fields. Review them before saving.
+
+Crossref needs no key. Each lookup sends the DOI or the entered search
+terms. The owner server makes at most one Crossref request per second
+and caches results in memory for ten minutes. See the
+[Crossref REST API](https://www.crossref.org/documentation/retrieve-metadata/rest-api/)
+and its [access limits](https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication/).
+
 ## Identify a work and its sources
 
 Use **Identity and alternate sources** when adding or editing one item.
@@ -800,7 +835,7 @@ test a provider connection or rebuild the similarity index.
   the version in the MCP initialization response. To compare a checkout,
   run `.venv/bin/python -c "import capabilities; print(capabilities.BUILD)"`
   from its root. Restart the running server after an update.
-- `api_version` is the application contract revision, currently 2.
+- `api_version` is the application contract revision, currently 3.
   `schema_version` identifies the SQLite format the process expects.
   Neither value is the negotiated MCP protocol version.
 - Compare `operations`, `media_types` and `fields` with the client's cached
@@ -808,10 +843,10 @@ test a provider connection or rebuild the similarity index.
   tools and reconnect. Check `tools/list` for required fields and constraints.
   The report lists accepted field names and the owner-only actions. It does
   not grant additional permissions.
-- `providers` describes owner book and screen lookups. TMDB configuration is
+- `providers` describes owner book, paper and screen lookups. TMDB configuration is
   `configured` for one saved entry, even when locked, `not_configured` for
   none, `ambiguous` for several, and `unavailable` if the local check fails.
-  Open Library, TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
+  Crossref, Open Library, TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
   Agents can submit verified screen metadata without a local provider key.
 - `automatic_metadata` reflects the owner's automatic requests setting.
   `similarity` is `disabled` until the owner opts in. It reports `stale`
@@ -862,6 +897,20 @@ array of lowercase codes. Keep the identifiers consistent with source links.
 MCP checks the data locally. It cannot query the catalog. On an authorized
 edit, preserve the full identity and match from `get_item`. Compact results
 omit the description. Only the owner can remove a match.
+
+### Paper metadata from agents
+
+Use the same verified `identity.paper` in candidate checks and recommendations.
+Set `provider` to `Crossref` and include the DOI in `doi` and the paper title
+in `title`. Optional fields include `authors` (a list of names), `publication`,
+`publisher`, `article_type`, `language`, `published` (YYYY, YYYY-MM or
+YYYY-MM-DD) and a consistent numeric `year`. All DOI claims must agree.
+Put verified links in `identity.sources` with the appropriate roles.
+Leave the match out if you cannot verify it.
+
+MCP validates the record locally. Agents cannot query Crossref through
+the app, remove a match or add, replace or clear an abstract. For edits,
+use the complete identity from `get_item`. Compact results omit the abstract.
 
 ### Screen metadata from agents
 
