@@ -39,6 +39,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
+| import_rows.py, import_review.py | Owner import mapping, preview, match checks and atomic selection |
 | transfer.py, manage.py | Portable imports and exports, explicit playlist and caption requests, offline snapshots and diagnostics |
 | web/App.vue, web/components | Application shell, feature panels, item controls and dialogs |
 | web/api.js, web/useRequests.js | Authenticated fetch, stale response checks, cancellation, retry and polling |
@@ -446,6 +447,13 @@ archive can resume manual work. Ordinary imports clear that marker.
   propagate so the outer scope rolls back. Use `transaction(write=False)` for
   a read snapshot. A standalone `connect()` commits a successful single write.
   Do not pass an active connection to a background thread.
+- For ordinary owner imports, validate the same source and corrections at
+  review and commit. Preview in a read snapshot. Fetch playlists before
+  review and reuse the returned rows. Recompute matches and the review
+  digest under the write lock before applying the selection. The digest
+  detects stale results. Always validate row eligibility independently.
+  Keep selected session members and their headers together. Archive
+  replacement uses its own temporary validation and confirmation path.
 - Agent mutations and their success history commit together. Read and failure
   logging are best effort. A duplicate recommendation leaves existing data
   untouched. Keep destructive operations on the owner listener.

@@ -20,6 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import access
 import capture
 import companion
+import import_review
 import management
 import owner_backups
 import owner_routes
@@ -127,6 +128,7 @@ def owner_app(db, key, *, pairing=None):
     companion.routes(app, db)
     capture.routes(app, db, DIST)
     transfer.routes(app, db)
+    import_review.routes(app, db)
 
     @app.exception_handler(sqlite3.IntegrityError)
     async def conflict(request, exc):
