@@ -154,9 +154,78 @@ test('import an archive through the owner interface', async ({ page }) => {
       }),
     ),
   })
-  await panel.getByRole('button', { name: 'Import file', exact: true }).click()
+  await panel.getByRole('button', { name: 'Preview file', exact: true }).click()
+  const accept = panel.getByRole('button', { name: 'Import selected (1)' })
+  await expect(accept).toBeEnabled()
+  await audit(page, 'review imported rows')
+  await accept.click()
   await expect(page.getByRole('status').filter({ hasText: '1 added · 0 existing' })).toBeVisible()
   await page.getByRole('button', { name: 'Close panel' }).click()
   await page.getByRole('searchbox', { name: 'Search' }).fill('Accessible import')
   await expect(page.locator('article a.title')).toHaveText('Accessible import')
+})
+
+test('review CSV imports, map feedback and repair a row on mobile', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page)
+  await page.getByRole('button', { name: 'Toggle navigation' }).click()
+  await page.getByRole('button', { name: 'Library tools', exact: true }).click()
+  const panel = page.locator('.settings')
+  const button = (name) => panel.getByRole('button', { name, exact: true })
+  const headers = { Authorization: 'Bearer test-owner' }
+  const query = async () =>
+    (await (await request.get('/page', { headers, params: { query: 'Mapper fixture' } })).json())
+      .items
+  await panel.getByLabel('Choose archive').setInputFiles({
+    name: 'outside.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      'Website,Name,Kind,Stars,Read\nhttps://example.org/outside,Mapper fixture A,book,5,Yes\ninvalid,Mapper fixture B,book,,Yes\nhttps://example.org/unused,Mapper fixture C,book,,Yes',
+    ),
+  })
+  await button('Preview file').click()
+  await panel.getByText('Map CSV columns', { exact: true }).click()
+  const columns = panel.locator('details').filter({ hasText: 'Map CSV columns' })
+  await columns.getByRole('combobox', { name: 'URL', exact: true }).selectOption('Website')
+  await columns.getByRole('combobox', { name: 'Media type', exact: true }).selectOption('Kind')
+  await panel.getByText('Map CSV columns', { exact: true }).click()
+  await panel.getByText('Map type, rating and status values').click()
+  await panel.getByLabel('Rating · 5').selectOption('like')
+  await panel.getByLabel('Status · Yes').selectOption('watched')
+  await panel.getByText('Map type, rating and status values').click()
+  await button('Recheck rows').click()
+  await expect(button('Invalid · 1')).toBeVisible()
+  expect(await query()).toHaveLength(0)
+  await panel.getByLabel('Select row 3').uncheck()
+  await panel.getByText('Correct row 2').click()
+  const row = panel.locator('details').filter({ hasText: 'Correct row 2' })
+  await row.getByLabel('URL', { exact: true }).fill('https://example.org/repaired')
+  await expect(button('Import selected (1)')).toBeDisabled()
+  await button('Recheck rows').click()
+  await expect(button('Import selected (2)')).toBeEnabled()
+  await expect(panel.getByLabel('Select row 3')).not.toBeChecked()
+  await expect(panel.getByText('book · like · watched')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await audit(page, 'mapped CSV import')
+  await button('Import selected (2)').click()
+  await expect(page.getByRole('status').filter({ hasText: '2 added' })).toBeVisible()
+  const items = await query()
+  expect(items).toHaveLength(2)
+  expect(items.find((i) => i.title === 'Mapper fixture A')).toMatchObject({
+    rating: 'like',
+    status: 'watched',
+    media_type: 'book',
+  })
+  expect(items.find((i) => i.title === 'Mapper fixture B')).toMatchObject({
+    rating: null,
+    url: 'https://example.org/repaired',
+  })
+  expect(
+    (
+      await request.post('/bulk', {
+        headers,
+        data: { action: 'delete', ids: items.map((i) => i.id) },
+      })
+    ).ok(),
+  ).toBe(true)
 })

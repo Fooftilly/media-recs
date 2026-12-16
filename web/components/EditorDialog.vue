@@ -1,4 +1,5 @@
 <script setup>
+import ImportReview from './ImportReview.vue'
 import IdentityEditor from './IdentityEditor.vue'
 import ScreenLookup from './ScreenLookup.vue'
 import { isScreen } from '../media'
@@ -58,17 +59,46 @@ const currentItem = computed(
       (row) => row.id === selected.value.id && row.edit_version === selected.value.edit_version,
     ) ?? selected.value,
 )
+const batch = ref(null)
+function resetDialog() {
+  error.value = ''
+  batch.value = null
+}
+function saveDraft() {
+  if (mode.value !== 'links' || urls.value.length <= 1) return submit()
+  batch.value = {
+    format: 'links',
+    text: urls.value.join('\n'),
+    media_type: mediaType.value || null,
+    group_id: target.value,
+    tags: tags.value,
+    rating: rating.value,
+  }
+  dialog.value.scrollTop = 0
+}
+function finishBatch() {
+  ui.page = 1
+  if (target.value !== null || ui.group !== 'ungrouped') ui.group = target.value
+  ui.filter = 'all'
+  ui.query = ''
+  dialog.value.close()
+}
 defineExpose({ show })
 </script>
 <template>
   <dialog
     ref="dialog"
-    :class="{ details: mode === 'edit' }"
+    :class="{ details: mode === 'edit' || !!batch }"
     aria-labelledby="editor-heading"
-    @cancel="saving && $event.preventDefault()"
-    @close="error = ''"
+    @cancel="(saving || ui.writing) && $event.preventDefault()"
+    @close="resetDialog"
   >
-    <form @submit.prevent="submit">
+    <template v-if="batch">
+      <h2 id="editor-heading">Add media</h2>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <ImportReview :source="batch" :api="ui.api" @cancel="batch = null" @done="finishBatch" />
+    </template>
+    <form v-else @submit.prevent="saveDraft">
       <fieldset :disabled="saving">
         <button type="button" class="icon close" aria-label="Close dialog" @click="dialog.close()">
           <X />
@@ -220,7 +250,7 @@ defineExpose({ show })
                 edit: 'Save details',
                 transcript: 'Fetch transcript',
                 rename: 'Rename group',
-                links: urls.length ? 'Save links' : 'Save work',
+                links: urls.length > 1 ? 'Preview links' : urls.length ? 'Save links' : 'Save work',
                 topic: 'Create group',
                 comment: 'Save comment',
                 tags: 'Save tags',

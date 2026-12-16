@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import math
 import re
 import sys
 import tempfile
@@ -28,6 +29,7 @@ from library import (
     existing_item_id,
     insert_tags,
     normalize,
+    tag_name,
     upsert_rule,
 )
 from metadata import failure, run_bounded
@@ -136,6 +138,25 @@ def csv_archive(data):
     return output.getvalue()
 
 
+def external_video(lower):
+    video = (
+        lower.get("video id")
+        or lower.get("videoid")
+        or lower.get("video_id")
+        or lower.get("youtube_id")
+    )
+    if isinstance(lower.get("contentdetails"), dict):
+        video = lower["contentdetails"].get("videoId")
+    if isinstance(lower.get("snippet"), dict):
+        video = lower["snippet"].get("resourceId", {}).get("videoId") or video
+    return video
+
+
+def external_url(lower):
+    video = external_video(lower)
+    return lower.get("url") or lower.get("titleurl") or (WATCH_PREFIX + video if video else "")
+
+
 def parse(text, fmt, mode):
     text = text.lstrip("\ufeff")
     if fmt == "json":
@@ -163,17 +184,7 @@ def parse(text, fmt, mode):
         if not isinstance(row, dict):
             raise TypeError("Expected link records.")
         lower = {str(k).strip().lower(): v for k, v in row.items()}
-        video = (
-            lower.get("video id")
-            or lower.get("videoid")
-            or lower.get("video_id")
-            or lower.get("youtube_id")
-        )
-        if isinstance(lower.get("contentdetails"), dict):
-            video = lower["contentdetails"].get("videoId")
-        if isinstance(lower.get("snippet"), dict):
-            video = lower["snippet"].get("resourceId", {}).get("videoId") or video
-        url = lower.get("url") or lower.get("titleurl") or (WATCH_PREFIX + video if video else "")
+        url = external_url(lower)
         tags = lower.get("tags") or []
         items.append(
             {
@@ -203,7 +214,11 @@ def validate_fields(data):
             "comment_count",
             "channel_follower_count",
         ):
-            if v is not None and (type(v) not in (float, int) or v < 0):
+            if v is not None and (
+                type(v) not in (float, int)
+                or v < 0
+                or (isinstance(v, float) and not math.isfinite(v))
+            ):
                 raise ValueError("Invalid number.")
         elif v is not None and not isinstance(v, str):
             raise ValueError("Invalid metadata value.")
@@ -227,6 +242,67 @@ def restore_file(library, path):
         raise ValueError("Use a SQLite backup for data larger than 128 MiB.")
     data = parse(raw.decode("utf-8"), fmt, "restore")
     return apply_records(library, data, "restore")
+
+
+def prepare_record(entry, mode, batches):
+    """Normalize and validate a row without mutating the library."""
+    record = Record.model_validate(entry)
+    if record.url is None:
+        if record.source != "owner" or record.next_refresh == -1:
+            raise ValueError("Only owner entries may omit a link. They cannot request metadata.")
+        key, kind = None, "work"
+        record.metadata_status = "manual"
+    else:
+        key, kind = normalize(record.url)
+        if kind == "page":
+            bind_imdb(record.screen, key)
+    record.media_type = media.classify(record.media_type, kind)
+    record.identity = works.prepare(
+        record.identity, record.media_type, key if kind == "page" else None, record.screen
+    )
+    if record.progress:
+        record.progress.check_type(record.media_type)
+    if mode == "likes" and kind != "video":
+        raise ValueError("A liked-video file must contain only YouTube links.")
+    record.transcript = transcript_or_none(record.transcript)
+    validate_fields(record.metadata)
+    validate_corrections(record.corrections)
+    # Only an explicit restore can resume manual external requests.
+    if record.next_refresh == -1:
+        if record.metadata_status != "queued":
+            raise ValueError("A manual refresh must be queued.")
+        if mode != "restore":
+            record.next_refresh = 0
+    # Agent pages have no automatic lookup to service a queued state.
+    if (
+        kind == "page"
+        and record.source == "agent"
+        and record.next_refresh != -1
+        and record.metadata_status == "queued"
+    ):
+        record.metadata_status = "ready" if record.metadata else "manual"
+    if record.created is not None:
+        stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
+        if stamp.isoformat(sep=" ") != record.created:
+            raise ValueError("Expected a UTC creation timestamp in YYYY-MM-DD HH:MM:SS format.")
+    for name in record.groups:
+        Group(name=name)
+    for tag in record.tags:
+        tag_name(tag)
+    work_key = (
+        media.work_key(
+            record.media_type,
+            record.title,
+            record.creator,
+            record.release_year,
+            record.screen,
+            record.identity,
+        )
+        if kind == "work"
+        else None
+    )
+    batches.validate(record, kind)
+    return record, kind, key, work_key
 
 
 def apply_records(library, data, mode):
@@ -263,63 +339,11 @@ def apply_records(library, data, mode):
         for value in data["rules"] if mode == "restore" else []:
             upsert_rule(db, Rule.model_validate(value))
         for entry in data["items"]:
-            record = Record.model_validate(entry)
-            if record.url is None:
-                if record.source != "owner" or record.next_refresh == -1:
-                    raise ValueError(
-                        "Only owner entries may omit a link. They cannot request metadata."
-                    )
-                key, kind = None, "work"
-                record.metadata_status = "manual"
-            else:
-                key, kind = normalize(record.url)
-                if kind == "page":
-                    bind_imdb(record.screen, key)
-            record.media_type = media.classify(record.media_type, kind)
-            record.identity = works.prepare(
-                record.identity, record.media_type, key if kind == "page" else None, record.screen
-            )
-            if record.progress:
-                record.progress.check_type(record.media_type)
-            batches.validate(record, kind)
-            if mode == "likes" and kind != "video":
-                raise ValueError("A liked-video file must contain only YouTube links.")
-            record.transcript = transcript_or_none(record.transcript)
-            validate_fields(record.metadata)
-            validate_corrections(record.corrections)
-            # Only an explicit restore can resume manual external requests.
-            if record.next_refresh == -1:
-                if record.metadata_status != "queued":
-                    raise ValueError("A manual refresh must be queued.")
-                if mode != "restore":
-                    record.next_refresh = 0
-            # Agent pages have no automatic lookup to service a queued state.
-            if (
-                kind == "page"
-                and record.source == "agent"
-                and record.next_refresh != -1
-                and record.metadata_status == "queued"
-            ):
-                record.metadata_status = "ready" if record.metadata else "manual"
-            if record.created is not None:
-                stamp = datetime.strptime(record.created, "%Y-%m-%d %H:%M:%S")
-                if stamp.isoformat(sep=" ") != record.created:
-                    raise ValueError(
-                        "Expected a UTC creation timestamp in YYYY-MM-DD HH:MM:SS format."
-                    )
+            record, kind, key, work_key = prepare_record(entry, mode, batches)
             args = record.model_dump(exclude={"url", "tags", "groups", "tag_sources", "session_id"})
             args.update(
                 kind=kind,
-                work_key=media.work_key(
-                    record.media_type,
-                    record.title,
-                    record.creator,
-                    record.release_year,
-                    record.screen,
-                    record.identity,
-                )
-                if kind == "work"
-                else None,
+                work_key=work_key,
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )

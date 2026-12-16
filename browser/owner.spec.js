@@ -55,7 +55,8 @@ test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
   await page
     .getByPlaceholder('https://…')
     .fill(Array.from({ length: 11 }, (_, i) => 'https://example.org/batch/' + i).join('\n'))
-  await page.getByText('Save links').click()
+  await page.getByText('Preview links').click()
+  await page.getByText('Import selected (11)').click()
   await page.getByLabel('Search', { exact: true }).fill('/batch/')
   await choice(page, 'Browsing', 'Pages').click()
   await choice(page, 'Page size', '10').click()
@@ -475,12 +476,18 @@ test.describe('safe save and recycle actions', () => {
       }
       const saved = page.waitForResponse(
         (response) =>
-          new URL(response.url()).pathname === '/items' && response.request().method() === 'POST',
+          new URL(response.url()).pathname === (urls.length > 1 ? '/import/commit' : '/items') &&
+          response.request().method() === 'POST',
       )
-      await dialog.getByText('Save links').click()
+      if (urls.length > 1) {
+        await dialog.getByText('Preview links').click()
+        await expect(dialog.getByLabel('Select row 1')).toBeDisabled()
+        await dialog.getByText('Import selected (2)').click()
+      } else await dialog.getByText('Save links').click()
       const response = await saved
       expect(response.ok()).toBeTruthy()
-      expect(response.request().postDataJSON().rating).toBe(rate ? 'like' : null)
+      const body = response.request().postDataJSON()
+      expect((urls.length > 1 ? body.source : body).rating).toBe(rate ? 'like' : null)
       await expect(dialog).not.toBeVisible()
     }
     const card = page

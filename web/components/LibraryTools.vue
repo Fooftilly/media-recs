@@ -1,4 +1,5 @@
 <script setup>
+import ImportReview from './ImportReview.vue'
 import BrowserCapture from './BrowserCapture.vue'
 import FullBackups from './FullBackups.vue'
 import YouTubeCompanion from './YouTubeCompanion.vue'
@@ -43,6 +44,17 @@ const restoreWarning = [
   'Make a full SQLite backup first. JSON and CSV exports cannot restore these records.',
   'Manual lookups in the archive will resume even if automatic requests are paused.',
 ].join(' ')
+const batch = ref(null)
+function finishBatch() {
+  if (batch.value.playlist) playlist.value = ''
+  else {
+    upload.value.value = ''
+    importMode.value = 'merge'
+    ui.clearSelection()
+    ui.group = null
+  }
+  batch.value = null
+}
 const preview = ref(null)
 watch(importMode, () => {
   preview.value = null
@@ -61,7 +73,11 @@ function importFile() {
       format: file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json',
       text: await file.text(),
     }
-    if (mode === 'restore' && !checked) {
+    if (mode !== 'restore') {
+      batch.value = { source: body, api }
+      return
+    }
+    if (!checked) {
       const info = await api('/import/preview', 'POST', body)
       preview.value = { body, info }
       return
@@ -82,12 +98,13 @@ function importFile() {
 function importPlaylist() {
   ui.run(async () => {
     ui.notice = 'Reading playlist…'
-    const result = await ui.api('/playlist', 'POST', {
+    const api = ui.api
+    const source = await api('/playlist/preview', 'POST', {
       url: playlist.value,
       group_id: ui.topic?.id ?? null,
     })
-    ui.notice = result.filter((i) => i.inserted).length + ' added from playlist'
-    playlist.value = ''
+    batch.value = { source, api, playlist: true }
+    ui.notice = ''
   })
 }
 </script>
@@ -106,37 +123,50 @@ function importPlaylist() {
   </div>
   <p v-if="exportError" role="alert">{{ exportError }}</p>
   <FullBackups />
-  <h3>Import a portable archive</h3>
-  <form class="actions" @submit.prevent="importFile">
-    <input
-      type="file"
-      required
-      accept=".csv,.json"
-      ref="upload"
-      aria-label="Choose archive"
-      @change="preview = null"
-    />
-    <ChoiceButtons
-      label="Import mode"
-      v-model="importMode"
-      :options="[
-        { id: 'merge', label: 'Add missing links' },
-        { id: 'likes', label: 'Import liked videos' },
-        { id: 'restore', label: 'Replace from archive' },
-      ]"
-    />
-    <button>{{ importMode === 'restore' && !preview ? 'Preview archive' : 'Import file' }}</button>
-    <p v-if="preview" role="status">
-      {{ preview.info.format }} · compatible with {{ preview.info.version }} ·
-      {{ preview.info.items }} items. Validated in a temporary library. No live changes yet.
-    </p>
-  </form>
-  <p v-if="importMode === 'restore'" role="alert">{{ restoreWarning }}</p>
-  <p v-else>Liked-video files set matching ratings to Like.</p>
-  <form class="actions" @submit.prevent="importPlaylist">
-    <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
-    <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>
-  </form>
+  <ImportReview
+    v-if="batch"
+    :source="batch.source"
+    :api="batch.api"
+    @done="finishBatch"
+    @cancel="batch = null"
+  />
+  <div v-show="!batch">
+    <h3>Import JSON or CSV</h3>
+    <form class="actions" @submit.prevent="importFile">
+      <input
+        type="file"
+        required
+        accept=".csv,.json"
+        ref="upload"
+        aria-label="Choose archive"
+        @change="preview = null"
+      />
+      <ChoiceButtons
+        label="Import mode"
+        v-model="importMode"
+        :options="[
+          { id: 'merge', label: 'Add missing links' },
+          { id: 'likes', label: 'Import liked videos' },
+          { id: 'restore', label: 'Replace from archive' },
+        ]"
+      />
+      <button>
+        {{
+          importMode === 'restore' ? (preview ? 'Import file' : 'Preview archive') : 'Preview file'
+        }}
+      </button>
+      <p v-if="preview" role="status">
+        {{ preview.info.format }} · compatible with {{ preview.info.version }} ·
+        {{ preview.info.items }} items. Validated in a temporary library. No live changes yet.
+      </p>
+    </form>
+    <p v-if="importMode === 'restore'" role="alert">{{ restoreWarning }}</p>
+    <p v-else>Liked-video files set matching ratings to Like.</p>
+    <form class="actions" @submit.prevent="importPlaylist">
+      <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
+      <button>Preview playlist{{ topic ? ' into ' + topic.name : '' }}</button>
+    </form>
+  </div>
   <BrowserCapture />
   <YouTubeCompanion />
   <h3>Rename or merge tags</h3>

@@ -156,10 +156,11 @@ links again after signing in. Keep this key private.
 
 - **Add media** accepts up to 200 URLs, one per line. Saves are Unrated
   by default. Choose a rating explicitly to log feedback for the batch.
-  Use separate batches for likes and dislikes. Add a title to a single
-  link to help the assistant understand it without a lookup.
+  For several links, choose **Preview links** and correct or skip invalid
+  rows before saving. Existing items stay unchanged in a batch. Add a title
+  to a single link to help the assistant understand it without a lookup.
   YouTube watch, short, live and embed URLs share a video ID. Unrated keeps
-  the rating of an existing item. One invalid link cancels the whole import.
+  the rating of an existing item.
 - **Unrated** includes new agent picks. Click a rating to apply it.
   Click the selected rating again to clear it. Neutral is explicit feedback.
 - Select **Add comment** on a video or article to explain what worked and what did
@@ -407,16 +408,38 @@ CSV uses a library header record and a JSON data column for lossless
 restoration. Keep that column intact. Spreadsheet edits to display columns
 do not change the archive.
 
-- **Add missing links** skips existing links. Use an archive, a JSON array
-  of records or a CSV with a `url` column and optional `title`, `rating`,
-  `status`, `comment` and comma-separated `tags`. For JSON, use an array
-  of tag strings. Rules and the profile are imported only during restoration. Restoring an archive without a profile clears the profile.
+Choose **Preview links** for multiple pasted URLs, **Preview file** for
+ordinary imports or **Preview playlist** for a public playlist. The preview
+does not write to the library. Review up to 5,000 file or playlist rows
+at once. Pasted links have a separate 200-link limit.
+
+- New rows start selected. Known items keep their ratings, notes and groups.
+  Possible duplicates share a title and type. Select one only if it is a
+  separate item. Invalid rows and conflicting identifiers cannot be saved.
+- Use **Correct row** to repair an external record. To use a later copy of
+  a repeated item, exclude the earlier row. Choose **Recheck rows** after
+  edits. Check the selection, then choose **Import selected**. If matches
+  change before saving, review the rows again. The selection saves together.
+- **Add missing links** accepts a portable archive, a JSON array of records,
+  a JSON object with an `items` array or a comma-separated file with
+  1–100 distinct headers. Select intact archive rows without remapping.
+  Only replacement restores the rules and taste profile. Restoring an
+  archive without a profile clears the profile.
+- Open **Map CSV columns** to check or change the suggested columns. Map
+  the URL or YouTube video ID, title, creator, year, media type, rating,
+  completion status, tags, comment and edition details. Books can use ISBN
+  and Open Library IDs. Papers can use a DOI. Supply a title and type for
+  items without links. Use comma-separated tags or a JSON array of strings.
+- Under **Map type, rating and status values**, assign external values to
+  library choices. For example, map five stars to Like or Unrated. Numeric
+  scales have no automatic rating conversion. Missing ratings stay unrated.
+  The mapper lists up to 100 distinct values per field. Row edits take priority.
 - **Import liked videos** accepts extracted YouTube Takeout CSV files
   with a `Video ID` column and JSON records with `videoId`, `titleUrl`
-  or `snippet.resourceId.videoId`. This explicitly marks matches as liked.
-- **Import playlist** requests a public YouTube playlist of up to 5,000
-  videos. New videos start unrated. Select a group before importing to
-  group new entries. Existing links are skipped.
+  or `snippet.resourceId.videoId`. This mode explicitly rates selected
+  videos Like. Select an existing Dislike or Neutral rating to change it.
+- **Preview playlist** reads the public playlist once. New videos start
+  unrated. Select a group before previewing to group new entries.
 - **Replace from archive** replaces items, groups, rules and the taste profile in a single
   transaction after confirmation. Choose **Preview archive** to validate
   the selected file in a temporary library. Review its format and item count.
