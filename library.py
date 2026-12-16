@@ -866,14 +866,13 @@ class Library:
         if tag is not None:
             conditions.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
             args.append(tag_name(tag).casefold())
+        page_arg = None
         if url is not None:
             key, kind = normalize(url)
             conditions.append("youtube_id=?" if kind == "video" else "id=?")
-            if kind == "video":
-                args.append(key)
-            else:
-                with self.connect() as conn:
-                    args.append((works.url_owner(conn, key) or [None])[0])
+            if kind == "page":
+                page_arg = len(args)
+            args.append(key)
         if sample is not None:
             conditions.append(
                 "(favorite OR rating IS NOT NULL OR user_comment != '' OR feedback != '[]')"
@@ -905,6 +904,12 @@ class Library:
             query += " LIMIT ? OFFSET ?"
             args.extend([limit, offset])
         with self.transaction(write=False) as db:
+            if page_arg is not None:
+                # Resolve an alias and read its feedback from the same snapshot.
+                owner = works.url_owner(db, args[page_arg])
+                if owner is None:
+                    return []
+                args[page_arg] = owner[0]
             policy = catalog.rules(db)
             blocked_sites = [
                 catalog.rule_key("site", rule["value"])

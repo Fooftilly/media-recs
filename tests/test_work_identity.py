@@ -28,8 +28,8 @@ class WorkTests(LibraryCase):
     def item(self, item=1):
         return self.call("get_item", item_id=item)
 
-    def review(self):
-        return self.owner.get("/items/1/merge/2").raise_for_status().json()
+    def review(self, other=2):
+        return self.owner.get(f"/items/1/merge/{other}").raise_for_status().json()
 
     def test_sources_search_agent_duplicate_and_backups(self):
         self.add(identity=ID, rating="like")
@@ -38,7 +38,9 @@ class WorkTests(LibraryCase):
             "https://openlibrary.org/isbn/9780306406157",
             "https://openlibrary.org/books/OL19M",
         ]
-        for row in self.call("lookup_many", urls=aliases)["result"]:
+        results = self.call("lookup_many", urls=aliases)["result"]
+        self.assertEqual([r["repeated"] for r in results], [False, True, True])
+        for row in results:
             self.assertEqual(row["id"], 1)
         self.assertEqual(self.call("lookup", url=ALT)["result"][0]["rating"], "like")
         self.assertEqual(self.owner.get("/page?query=press.example").json()["total"], 1)
@@ -283,9 +285,9 @@ class WorkTests(LibraryCase):
                 json.loads(db.execute("SELECT work_key FROM items").fetchone()[0])[-1]["isbn"],
                 "9780306406157",
             )
-        self.add(urls=[PAGE])
+        other = self.add(urls=[PAGE])
         self.owner.put(
-            "/items/2/progress",
+            f"/items/{other}/progress",
             json=dict(edit_version=0, media_type="book", progress=dict(unit="page", position=24)),
         ).raise_for_status()
-        self.assertIn("progress", self.review()["conflict"])
+        self.assertIn("progress", self.review(other)["conflict"])
