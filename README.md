@@ -1108,7 +1108,9 @@ likes among rated picks after at least three ratings per group.
 
 Similarity starts off. Choose **Discovery → Similarity → Build local index**
 to enable it. While the owner app runs, it combines pending changes into
-background rebuilds. It resumes pending work after a restart. Pausing network
+background rebuilds after a short pause in editing. Results stay hidden
+until a build finishes without further changes to indexed content.
+It resumes pending work after a restart. Pausing network
 requests does not pause this local work. No model download or external
 service is required.
 

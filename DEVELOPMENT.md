@@ -529,7 +529,7 @@ Each embedding owns up to 96 sparse rows in embedding_weights. Index their
 context coordinates to score only overlapping vectors in SQLite. Erasing
 an embedding cascades to its weights. SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
 Only the owner app starts the similarity worker. It checks for pending work
-every two seconds. POST /similarity builds directly. The UI uses
+every second. POST /similarity builds directly. The UI uses
 POST /similarity?background=true so it can disable indexing during a build.
 The owner queue exposes pending work for faster polling. MCP and owner reads
 never start a build. The automatic metadata setting is independent.
@@ -541,7 +541,9 @@ normalized item tags. Ignore unrelated edits such as episode progress.
 Apply live exclusion rules before limiting results. Keep recommendation
 evidence, private feedback and user taste out of the term index.
 
-A single stale state coalesces edits. Claim work under BEGIN IMMEDIATE.
+Each relevant edit moves the next automatic attempt two seconds forward
+from the edit time. Keep any later failure retry deadline across the whole
+burst. Explicit rebuilds bypass the wait. Claim work under BEGIN IMMEDIATE.
 Advance the generation when claiming work, changing the corpus or disabling
 the index. A worker renews its 60-second claim while processing batches.
 Retry failures after 30 seconds. Leave interrupted work pending at shutdown.

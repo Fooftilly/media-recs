@@ -20,7 +20,10 @@ STOP = set(
 BATCH = 64
 # A change invalidates every result, including vectors for untouched items.
 INVALIDATE = """UPDATE discovery SET indexed=NULL,generation=generation+1,
-                maintenance='stale',wake_at=0 WHERE maintenance!='disabled';"""
+                maintenance=CASE WHEN maintenance='error' THEN 'error' ELSE 'stale' END,
+                wake_at=CASE WHEN maintenance='error' THEN max(wake_at,unixepoch()+2)
+                             ELSE unixepoch()+2 END
+                WHERE maintenance!='disabled';"""
 
 
 def install(db):
@@ -253,7 +256,7 @@ def refresh(library, *, manual=False, stop=None):
 
 def worker(library, stop):
     # A single durable pending state coalesces changes across processes.
-    while not stop.wait(2):
+    while not stop.wait(1):
         try:
             with library.connect() as db:
                 due = db.execute(f"SELECT {DUE} FROM discovery").fetchone()[0]

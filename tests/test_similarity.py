@@ -25,6 +25,37 @@ class SimilarityTests(LibraryCase):
     def refresh(self):
         return semantics.refresh(self.db)
 
+    def finish_quiet_period(self):
+        with self.db.connect() as db:
+            db.execute("UPDATE discovery SET wake_at=0 WHERE maintenance='stale'")
+
+    def test_edit_bursts_defer_work_and_preserve_error_retry(self):
+        self.add("Original")
+        semantics.build(self.db)
+        with self.db.transaction() as db:
+            now = 100
+            db.create_function("unixepoch", 0, lambda: now)
+
+            def change(title):
+                db.execute("UPDATE items SET title=?", (title,))
+                return db.execute("SELECT wake_at FROM discovery").fetchone()[0]
+
+            self.assertEqual(change("First"), 102)
+            now = 101
+            self.assertEqual(change("Second"), 103)
+            now = 102
+            self.assertIsNone(self.refresh())
+            now = 103
+            self.assertTrue(db.execute(f"SELECT {semantics.DUE} FROM discovery").fetchone()[0])
+            db.execute("UPDATE discovery SET maintenance='error',wake_at=133")
+            self.assertEqual(change("Third"), 133)
+            now = 108
+            self.assertEqual(change("Fourth"), 133)
+            self.assertIsNone(self.refresh())
+            self.assertEqual(semantics.readiness(db), "error")
+        self.enable()
+        self.assertEqual(self.refresh()["state"], "ready")
+
     def test_opt_in_coalesces_catalog_writes_and_survives_empty_index_and_restart(self):
         self.add("X")
         self.assertIsNone(self.refresh())
@@ -36,6 +67,7 @@ class SimilarityTests(LibraryCase):
         self.add("Diving handbook")
         self.assertTrue(self.owner.get("/queue").json()["index_pending"])
         self.assertEqual(self.state(), "stale")
+        self.finish_quiet_period()
         reopened = Library(self.db.path)
         with patch("semantics.rebuild", wraps=semantics.rebuild) as rebuild:
             semantics.refresh(reopened)
@@ -44,12 +76,14 @@ class SimilarityTests(LibraryCase):
         self.assertEqual(set(self.matches()), {2, 3})
         self.owner.delete("/items/3").raise_for_status()
         self.assertEqual(self.matches(), [])
+        self.finish_quiet_period()
         self.refresh()
         self.assertEqual(self.matches(), [2])
         self.assertFalse(self.owner.get("/queue").json()["index_pending"])
         self.owner.delete("/items/2").raise_for_status()
         self.owner.delete("/items/1").raise_for_status()
         self.assertEqual(self.state(), "stale")
+        self.finish_quiet_period()
         self.assertEqual(self.refresh()["state"], "empty")
 
     def test_cross_media_relevance_corrections_and_live_exclusions(self):
@@ -92,6 +126,7 @@ class SimilarityTests(LibraryCase):
                     "UPDATE items SET screen=json_set(screen,?,'') WHERE id=1", ("$." + field,)
                 )
             self.assertEqual(self.state(), "stale")
+            self.finish_quiet_period()
             self.refresh()
             self.assertEqual(self.matches(), expected)
 
@@ -154,6 +189,7 @@ class SimilarityTests(LibraryCase):
                     self.assertIsNone(pending.result())
                 if action == "edit":
                     self.assertEqual(self.state(), "stale")
+                    self.finish_quiet_period()
                     self.refresh()
                 if action in ("edit", "rebuild"):
                     self.assertEqual(self.state(), "ready")
