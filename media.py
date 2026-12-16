@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from babel import Locale
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from work_identity import Identity, is_doi_link
+from work_identity import Identity, is_doi_link, is_music_link
 
 MediaType = Literal[
     "video",
@@ -211,6 +211,8 @@ def classify(value, kind, url=None):
         return value
     if kind == "work":
         raise ValueError("Choose a media type for an item without a link.")
+    if kind == "page" and is_music_link(url):
+        return "music"
     if kind == "page" and is_doi_link(url):
         return "paper"
     return "video" if kind == "video" else "web"

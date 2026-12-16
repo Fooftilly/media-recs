@@ -13,7 +13,7 @@ from media import READING, MediaFilter, ReviewStatus, ScreenMatch
 from taste import CHOICES
 
 # Agent pages require an explicit owner request. Title-only works skip the link queue.
-AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner' AND NOT is_doi_link(url)))"
+AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner' AND NOT manual_page(url)))"
 
 # Only read queries accept the virtual Ungrouped section.
 GroupScope = int | Literal["ungrouped"] | None
@@ -27,6 +27,7 @@ class Filters(BaseModel):
     rating: Literal["like", "neutral", "dislike", "unrated"] | None = None
     kind: Literal["video", "page", "work"] | None = None
     media_type: MediaFilter | None = None
+    music_unit: Literal["album", "release", "track"] | None = None
     status: ReviewStatus | None = None
     channel: str | None = None
     since: date | None = None
@@ -174,7 +175,14 @@ def transcript_or_none(text):
 # Trailer length and language describe the link, not the work.
 SCREEN_WORK = "screen != 'null'"
 DURATION = f"""CASE WHEN {SCREEN_WORK} THEN json_extract(screen,'$.runtime_minutes')*60
+    WHEN json_type(identity,'$.music')='object' THEN json_extract(identity,'$.music.length_ms')/1000.0
     ELSE coalesce(json_extract(corrections,'$.duration_seconds'),json_extract(metadata,'$.duration_seconds')) END"""
+
+
+WORK_DATE = """CASE WHEN json_type(identity,'$.paper')='object'
+    THEN coalesce(json_extract(identity,'$.paper.published'),'')
+    WHEN json_type(identity,'$.music')='object'
+    THEN coalesce(nullif(printf('%04d',json_extract(identity,'$.music.year')),'0000'),'') END"""
 
 
 def criteria(filters, query):
@@ -187,6 +195,9 @@ def criteria(filters, query):
     elif filters.media_type:
         tests.append("media_type=?")
         args.append(filters.media_type)
+    if filters.music_unit:
+        tests.append("media_type='music' AND json_extract(identity,'$.unit')=?")
+        args.append(filters.music_unit)
     if filters.feedback_reason:
         tests.append("? IN (SELECT value FROM json_each(feedback))")
         args.append(filters.feedback_reason)
@@ -254,9 +265,8 @@ def criteria(filters, query):
                 tests.append(f"date(created){op}?")
             else:
                 # A partial date matches any overlapping day in its month or year.
-                published = "json_extract(identity,'$.paper.published')"
-                tests.append(f"""CASE WHEN json_type(identity,'$.paper')='object'
-                    THEN nullif({published},''){op}substr(?,1,length({published}))
+                tests.append(f"""CASE WHEN {WORK_DATE} IS NOT NULL
+                    THEN nullif({WORK_DATE},''){op}substr(?,1,length({WORK_DATE}))
                     ELSE date(json_extract({meta},'$.published')){op}? END""")
                 args.append(day.isoformat())
             args.append(day.isoformat())
@@ -290,6 +300,7 @@ OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
 WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
     THEN nullif(json_extract(screen,'$.director'),'')
     WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'')
+    WHEN media_type='music' THEN json_extract(identity,'$.music.artists[0].name')
     WHEN media_type='paper' THEN json_extract(identity,'$.paper.authors[0]')
     WHEN media_type='book' THEN json_extract(identity,'$.book.authors[0]') END)"""
 

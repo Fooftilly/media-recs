@@ -38,6 +38,10 @@ Compare the running build, operations and fields with the client tool list. Refr
 mismatch. Never guess missing fields. Owner provider configuration does not verify connectivity
 or grant lookup permission. Use find_similar only when the local index is ready.
 Check identity and primary_url on get_item. Verify editions and all alternate sources.
+For music use verified identity.music with provider MusicBrainz, entity, mbid, title and
+artists (name and mbid). Set unit to track for recordings or release tracks, album for
+release-group, release for a specific release. Never infer a track from a recording.
+Keep commentary separate. Preserve identifiers and the full match on authorized edits.
 For papers use identity.paper with provider "Crossref", doi, title and verified bibliographic
 fields. Include authors, publication, article_type and published at the known precision.
 Use a separate record for a correction or preprint with its own DOI. Do not supply an abstract

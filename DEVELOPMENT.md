@@ -40,6 +40,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
 | open_library.py | Explicit book searches and edition review |
+| musicbrainz.py | MusicBrainz identity validation, explicit searches and release track lists |
 | crossref.py | Owner DOI lookups, paper search and Crossref record parsing |
 | provider_http.py | HTTP limits and separate queues and caches for each catalog |
 | import_rows.py, import_review.py | Owner import mapping, preview, match checks and atomic selection |
@@ -331,8 +332,34 @@ data out of `qualifier()`. Bind its work, edition and ISBN to the shared
 identity before checking claims. Editions can share a work ID. The snapshot
 uses the existing identity JSON, search triggers, revision and portable
 record. Include book text in similarity projections and use the first author
-as a fallback work credit. MCP contract 3 advertises BookMatch and PaperMatch and returns
+as a fallback work credit. MCP contract 4 advertises BookMatch, PaperMatch and MusicMatch. It returns
 the same capability data in structured and compact JSON forms.
+
+The library contains rated music as well as commentary. Keep music
+matching explicit. Never reclassify existing items by title. Use the
+MusicBrainz entity and ID as one work claim. A recording is independent
+of its appearances on releases. A release track claims only its own ID.
+Its recording, release, release group and artists are references. The
+same rule separates a release from its group. Keep display data out of
+work keys and persist it in `identity.music` in the existing JSON column.
+The unit filter shares the owner and MCP predicates. Preserve its selection
+when moving between pages and suspend it on other media types.
+
+Mount `/music/search` and `/music/tracks` on the owner app only. Use
+[MusicBrainz search](https://musicbrainz.org/doc/MusicBrainz_API/Search)
+with quoted fields, up to 100 pages of ten results, and one release lookup
+for up to 100 tracks. Share a catalog queue, application User-Agent and
+1.05 second minimum interval across both routes. Back off for one minute
+on 429 or 503. See the [rate policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting).
+Use fixtures for tests. Do not scrape MusicBrainz or Cover Art Archive pages.
+
+Start [artwork requests](https://musicbrainz.org/doc/Cover_Art_Archive/API)
+at coverartarchive.org using the saved release or release group and
+`front-250`. Only allow the corresponding small JPEG paths on approved
+Internet Archive hosts over HTTPS. A group can select a member release.
+Keep the selected release ID stable for all further hops. Serialize
+artwork fetches, recheck owner settings after waiting and before following
+redirects, and share the book thumbnail cache, size and deadline limits.
 
 Store the optional `identity.paper` snapshot in the same JSON column.
 Bind the DOI before checking claims. Exclude snapshot text from work keys.
@@ -430,7 +457,7 @@ Schema media-recs-core-31 adds items.identity and work_claims. Store sparse
 validated JSON. Normalize ISBN-10 to ISBN-13, lowercase DOI strings and bind
 direct provider links in work_identity.prepare. Use the same prepared values
 before deriving a manual key, checking candidates or writing an archive.
-A normalized web URL, ISBN, Open Library edition ID or DOI belongs to one
+A normalized web URL, MusicBrainz entity ID, ISBN, Open Library edition ID or DOI belongs to one
 item. Claim an Open Library work ID only for an unqualified work. Keep the
 existing screen provider namespaces and IMDb matches for recommendation
 checks. Owners can keep independent sources for the same screen match.

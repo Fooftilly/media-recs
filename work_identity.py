@@ -10,6 +10,16 @@ from urllib.parse import unquote, urlsplit
 from babel.core import get_global
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from musicbrainz import KEY, UNITS, MusicKey, MusicMatch
+
+
+def music_key(parts):
+    if provider_host(parts) == "musicbrainz.org":
+        path = parts.path.removeprefix("/").removesuffix("/").lower()
+        if re.fullmatch(KEY, path):
+            return path
+    return ""
+
 
 def provider_host(parts):
     return (parts.hostname or "").lower().rstrip(".").removeprefix("www.")
@@ -50,6 +60,14 @@ def isbn13(raw):
     if len(value) == 13 and value[-1] != digit:
         raise ValueError("Check the ISBN-13 check digit.")
     return stem + digit
+
+
+def is_music_link(url):
+    return bool(url and "musicbrainz.org" in url.lower() and music_key(urlsplit(url)))
+
+
+def manual_page(url):
+    return is_doi_link(url) or is_music_link(url)
 
 
 def is_doi_link(url):
@@ -143,6 +161,8 @@ class BookMatch(BaseModel):
 class Identity(BaseModel):
     book: BookMatch | None = None
     paper: PaperMatch | None = None
+    music: MusicMatch | None = None
+    musicbrainz: MusicKey = ""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     unit: Literal[
         "work", "edition", "version", "release", "album", "track", "series", "episode", "module"
@@ -176,7 +196,9 @@ class Identity(BaseModel):
         return self.model_dump_json(exclude_defaults=True)
 
     def qualifier(self):
-        parts = self.model_dump(exclude={"sources", "book", "paper"}, exclude_defaults=True)
+        parts = self.model_dump(
+            exclude={"sources", "book", "paper", "music"}, exclude_defaults=True
+        )
         if self.edition:
             parts["edition"] = " ".join(
                 unicodedata.normalize("NFC", self.edition).casefold().split()
@@ -185,7 +207,7 @@ class Identity(BaseModel):
 
     def keys(self):
         result = ["url:" + s.url for s in self.sources]
-        for name in ("isbn", "doi", "openlibrary_edition"):
+        for name in ("isbn", "doi", "openlibrary_edition", "musicbrainz"):
             if value := getattr(self, name):
                 result.append(name + ":" + value)
         if self.openlibrary_work and not (
@@ -204,6 +226,10 @@ class Identity(BaseModel):
             "episode": {"tv_show", "podcast"},
             "module": {"course"},
         }
+        if self.music:
+            self.bind("musicbrainz", self.music.key)
+        if self.musicbrainz and media_type != "music":
+            raise ValueError("MusicBrainz identifiers require the music media type.")
         if self.paper:
             if media_type != "paper":
                 raise ValueError("Crossref matches require the paper media type.")
@@ -238,6 +264,8 @@ class Identity(BaseModel):
                 imdb = title
             parts = urlsplit(link)
             host = provider_host(parts)
+            if media_type == "music" and (key := music_key(parts)):
+                self.bind("musicbrainz", key)
             if media_type == "paper" and is_doi_link(link):
                 self.bind("doi", doi_key("https://doi.org" + parts.path))
             if media_type == "book" and host == "openlibrary.org":
@@ -250,6 +278,10 @@ class Identity(BaseModel):
                     )
                 if match := re.fullmatch(r"/isbn/([0-9Xx-]+)/?", parts.path):
                     self.bind("isbn", isbn13(match[1]))
+        if self.musicbrainz:
+            unit = UNITS[self.musicbrainz.split("/")[0]]
+            if self.unit != unit and (self.music or self.unit != "work"):
+                raise ValueError(f"Select the {unit} unit for this MusicBrainz identifier.")
         if self.book and not self.book.edition_id and (self.openlibrary_edition or self.isbn):
             raise ValueError("Select the matching edition for these identifiers.")
         if screen and imdb:
@@ -264,6 +296,16 @@ class Identity(BaseModel):
         if previous is not None and previous.unit != self.unit:
             raise ValueError("Only the owner can change the work unit.")
         old = previous or Identity()
+        if old.music:
+            if not self.music:
+                raise ValueError("Only the owner can remove the music match.")
+            if [a.mbid for a in old.music.artists] != [a.mbid for a in self.music.artists]:
+                raise ValueError("Only the owner can replace artist identifiers.")
+            for field in ("recording_id", "release_id", "release_group_id"):
+                if getattr(old.music, field) and getattr(old.music, field) != getattr(
+                    self.music, field
+                ):
+                    raise ValueError("Only the owner can replace music identifiers.")
         if old.paper and not self.paper:
             raise ValueError("Only the owner can remove the Crossref match.")
         if self.paper and self.paper.abstract != (old.paper.abstract if old.paper else ""):
@@ -332,6 +374,8 @@ def url_owner(db, url):
     row = find(db, ["url:" + url])
     if row:
         return row
+    if key := music_key(urlsplit(url)):
+        return find(db, ["musicbrainz:" + key])
     host = provider_host(urlsplit(url))
     if host in ("doi.org", "dx.doi.org", "openlibrary.org"):
         media_type = "book" if "openlibrary" in host else "paper"

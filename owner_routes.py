@@ -10,6 +10,7 @@ import crossref
 import discovery
 import launch_guard
 import management
+import musicbrainz
 import open_library
 import organizer
 import reports
@@ -67,6 +68,7 @@ class Feedback(BaseModel):
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
     work_merge.routes(app, db)
+    musicbrainz.routes(app)
     open_library.routes(app)
     crossref.routes(app)
     app.get("/screen/providers")(screen_metadata.providers)

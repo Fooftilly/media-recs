@@ -12,6 +12,7 @@ from catalog import (
     AUTOMATIC_METADATA,
     BLOCKED_VIDEO,
     DURATION,
+    WORK_DATE,
     Filters,
     channel_field,
     criteria,
@@ -27,8 +28,8 @@ ORDER = {
     "Oldest": "created,id",
     "Channel": f"fold({CHANNEL}),id DESC",
     # Date-only values mean midnight UTC. Unparseable or missing dates sort last.
-    "Published": f"""julianday(CASE WHEN json_type(identity,'$.paper')='object'
-        THEN substr(json_extract(identity,'$.paper.published')||'-01-01',1,10)
+    "Published": f"""julianday(CASE WHEN {WORK_DATE} IS NOT NULL
+        THEN substr({WORK_DATE}||'-01-01',1,10)
         ELSE json_extract({META},'$.published') END) DESC,id DESC""",
     "Title": f"fold(coalesce(nullif(title,''),nullif(json_extract({META},'$.title'),''),url,'{WATCH_PREFIX}'||youtube_id)),id DESC",
 }

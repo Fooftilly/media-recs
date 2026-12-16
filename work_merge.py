@@ -86,9 +86,13 @@ def plan(db, keep, drop):
         "edition"
     ):
         raise ValueError("Different units or editions cannot merge.")
-    for name in ("isbn", "doi", "openlibrary_edition", "openlibrary_work"):
+    for name in ("isbn", "doi", "openlibrary_edition", "openlibrary_work", "musicbrainz"):
         if value := getattr(second, name):
             first.bind(name, value)
+    if second.music:
+        if first.music and first.music != second.music:
+            raise ValueError("Review conflicting MusicBrainz matches before merging.")
+        first.music = second.music
     if second.paper:
         if first.paper and first.paper != second.paper:
             raise ValueError("Review conflicting Crossref matches before merging.")

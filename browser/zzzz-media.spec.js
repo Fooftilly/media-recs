@@ -891,3 +891,92 @@ test('review Crossref versions, opt into one abstract and keep the publisher lin
   expect(data.items[0].identity.paper).toBeUndefined()
   expect(data.items[0].rating).toBeNull()
 })
+
+test('MusicBrainz lets the owner choose a release track on mobile and keep its ID', async ({
+  page,
+  request,
+}) => {
+  const id = (n) => '1a3d4c7e-5d92-4d1d-b353-81245678900' + n
+  const album = {
+    provider: 'MusicBrainz',
+    entity: 'release',
+    mbid: id(1),
+    artists: [{ name: 'Jo East', mbid: id(2) }],
+    title: 'Dawn',
+    year: 2022,
+    note: 'Remaster',
+    country: 'DE',
+    format: 'CD',
+  }
+  const track = {
+    ...album,
+    title: 'East',
+    entity: 'track',
+    mbid: id(3),
+    release_id: album.mbid,
+    recording_id: id(4),
+    album: album.title,
+    number: 'A1',
+    disc: 1,
+    length_ms: 196000,
+  }
+  const calls = []
+  await page.route('**/music/search', (route) => {
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({
+      json: { matches: [{ ...album, mbid: id(5), note: 'Original' }, album] },
+    })
+  })
+  await page.route('**/music/tracks', (route) => {
+    calls.push(route.request().postDataJSON())
+    return route.fulfill({ json: { matches: [track] } })
+  })
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto('/#/media/music')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByRole('button', { name: 'Open library', exact: true }).click()
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  const button = (name) => dialog.getByRole('button', { name, exact: true })
+  await dialog.getByLabel('Title or topic').fill('My copy of East')
+  await dialog.getByText('Find music on MusicBrainz').click()
+  await button('Specific release').click()
+  await dialog.getByLabel('Music title').fill('Dawn')
+  await dialog.getByLabel('Music artist').fill('Jo East')
+  expect(calls).toEqual([])
+  await button('Search MusicBrainz').click()
+  await dialog
+    .locator('.result')
+    .filter({ hasText: 'Remaster' })
+    .getByText('View tracks · Dawn')
+    .click()
+  await expect(dialog.getByText(/Disc 1 · Track A1/)).toBeVisible()
+  await expect(dialog.getByText(/3:16/)).toBeVisible()
+  expect(await dialog.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(360)
+  await button('Use track · East').click()
+  await expect(dialog.getByLabel('Title or topic')).toHaveValue('My copy of East')
+  await expect(dialog.getByLabel('MusicBrainz identifier')).toHaveValue('track/' + track.mbid)
+  expect(calls).toEqual([
+    { entity: 'release', title: 'Dawn', artist: 'Jo East', page: 1 },
+    { release_id: album.mbid },
+  ])
+  await button('Save work').click()
+  const card = page.locator('article').filter({ hasText: 'My copy of East' })
+  await expect(card.locator('.byline')).toContainText('Track · Jo East · 2022')
+  await card.locator('.metadata summary').first().click()
+  await expect(card.getByRole('link', { name: 'Check Cover Art Archive' })).toHaveAttribute(
+    'href',
+    'https://coverartarchive.org/release/' + album.mbid + '/front-250',
+  )
+  await card.getByText('Edit title and metadata').click()
+  await button('Remove music match').click()
+  await button('Save details').click()
+  await expect(dialog).not.toBeVisible()
+  const data = await (
+    await request.get('/page?query=copy%20of%20east', {
+      headers: { Authorization: 'Bearer test-owner' },
+    })
+  ).json()
+  expect(data.items[0].identity).toEqual({ unit: 'track', musicbrainz: 'track/' + track.mbid })
+  expect(data.items[0].rating).toBeNull()
+})
