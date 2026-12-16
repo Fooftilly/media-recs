@@ -79,6 +79,26 @@ class ImportReviewTests(LibraryCase):
                 for i, tags in enumerate((["Books", "History"], [], ["A", "B"], ["Fixed"])):
                     self.assertEqual(self.db.items(url=base + str(i))[0]["tags"], tags)
 
+    def test_literal_bracket_tags_still_split_without_accepting_broken_arrays(self):
+        source = dict(
+            format="csv",
+            text=(
+                "url,tags\n"
+                'https://example.org/books,"[Old] Classics, Sci-Fi"\n'
+                "https://example.org/new,[New]\n"
+                'https://example.org/bad,"[""Books"",]"\n'
+                "https://example.org/unclosed,[broken\n"
+            ),
+        )
+        report = self.review(source)
+        self.assertEqual(
+            [row["state"] for row in report["rows"]], ["new", "new", "invalid", "invalid"]
+        )
+        self.commit(source, report, [1, 2]).raise_for_status()
+        new, old = self.db.items()
+        self.assertEqual(new["tags"], ["[New]"])
+        self.assertCountEqual(old["tags"], ["[Old] Classics", "Sci-Fi"])
+
     def test_encoded_page_url_boundaries_and_archive_roundtrip(self):
         urls = ["https://example.org/" + suffix + "界" * 229 for suffix in ("xx", "?q")]
         for url in urls:

@@ -164,8 +164,10 @@ def external_tags(value):
             try:
                 value = json.loads(value)
             except (ValueError, RecursionError) as exc:
-                raise ValueError("Check the JSON array in Tags.") from exc
-        else:
+                # A closed label such as [Old] Classics can start a plain tag list.
+                if not re.match(r"""\[[^\[\],"'{}]+\]""", value.lstrip()):
+                    raise ValueError("Check the JSON array in Tags.") from exc
+        if isinstance(value, str):
             value = [tag.strip() for tag in value.split(",") if tag.strip()]
     if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
         raise ValueError("Use a JSON array of strings for Tags.")

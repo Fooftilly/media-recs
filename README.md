@@ -555,7 +555,7 @@ at once. Pasted links have a separate 200-link limit.
   completion status, tags, comment and edition details. Books can use ISBN
   and Open Library IDs. Papers can use a DOI. Supply a title and type for
   items without links. Use up to 25 comma-separated tags or a JSON array
-  of strings. A cell starting with `[` is read as JSON. In a CSV file,
+  of strings. Literal labels such as `[Old] Classics` are valid. In a CSV file,
   write two tags as `"[""Books"",""History""]"` and no tags as `[]`.
 - Under **Map type, rating and status values**, assign external values to
   library choices. For example, map five stars to Like or Unrated. Numeric
