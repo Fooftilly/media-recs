@@ -1414,7 +1414,9 @@ requests does not pause this local work. No model download or external
 service is required.
 
 The index uses titles, effective creator or channel credits, topic tags,
-descriptions, screen titles, genres and overviews. It omits ratings, comments,
+descriptions, screen titles, genres and overviews. It also uses author lists
+from Open Library and Crossref, so books and papers can match through a
+co-author. Creator filters still use the primary credit. The index omits ratings, comments,
 feedback, transcripts and recommendation reasons. Related subjects can match
 across media types when other saved items connect them. A small library may
 have few matches. A match says nothing about whether you liked the item.

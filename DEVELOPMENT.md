@@ -685,8 +685,11 @@ never start a build. The automatic metadata setting is independent.
 
 Use the same indexed content in triggers and reads. Include effective credits
 from catalog.channel_field, saved and corrected titles, screen titles and
-genres, the first 1600 characters of each description and overview, and
-normalized item tags. Ignore unrelated edits such as episode progress.
+genres, book and paper author names, the first 1600 characters of each
+description and overview, and normalized item tags. Project each author
+list as a single text field so the same 160-token limit applies. When an
+update trigger changes, invalidate enabled indexes in the same transaction.
+Ignore unrelated edits such as episode progress.
 Apply live exclusion rules before limiting results. Keep recommendation
 evidence, private feedback and user taste out of the term index.
 

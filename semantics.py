@@ -52,9 +52,11 @@ CONTENT = f"""json_array(title, {catalog.channel_field("channel")},
           substr(json_extract(screen,'$.overview'),1,1600),
           json_extract(identity,'$.music.title'),json_extract(identity,'$.music.album'),
           json_extract(identity,'$.music.artists[0].name'),json_extract(identity,'$.music.note'),
-          json_extract(identity,'$.paper.title'),json_extract(identity,'$.paper.authors'),
+          json_extract(identity,'$.paper.title'),
+          (SELECT group_concat(value,' ') FROM json_each(identity,'$.paper.authors')),
           json_extract(identity,'$.paper.publication'),substr(json_extract(identity,'$.paper.abstract'),1,1600),
-          json_extract(identity,'$.book.title'),json_extract(identity,'$.book.authors'),
+          json_extract(identity,'$.book.title'),
+          (SELECT group_concat(value,' ') FROM json_each(identity,'$.book.authors')),
           substr(json_extract(identity,'$.book.description'),1,1600),
           substr(json_extract({META},'$.description'),1,1600))"""
 
@@ -65,6 +67,7 @@ def projected(row):
 
 
 def ensure_update_triggers(db):
+    changed = False
     for table, key, columns, condition in (
         ("items", "id", COLUMNS, f"{projected('OLD')} IS NOT {projected('NEW')}"),
         (
@@ -85,6 +88,10 @@ def ensure_update_triggers(db):
         if not current or current[0] != sql:
             db.execute(f"DROP TRIGGER IF EXISTS {name}")
             db.execute(sql)
+            changed = True
+    if changed:
+        # Persisted vectors may have been built with a different content projection.
+        db.execute(INVALIDATE)
 
 
 def readiness(db):
