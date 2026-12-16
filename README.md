@@ -77,8 +77,8 @@ or **Q** to quit. Choose **2** to start with ChatGPT. Passing command-line
 options skips the menu. Use `./start.py --local` for unattended local startup.
 
 The launcher checks `origin/main` and runs your local checkout. It creates
-`.venv` with Python 3.12 if needed, installs and checks the pinned Python
-packages, and builds the web interface on first use. Later launches skip
+`.venv` with Python 3.12 if needed, installs the runtime packages from
+`uv.lock`, checks their versions and builds the web interface on first use. Later launches skip
 npm if the sources, lockfile, build configuration and built assets match.
 It runs `manage.py doctor` before starting the owner server. Stop it with
 Ctrl+C.
@@ -100,6 +100,19 @@ Ctrl+C.
 If Git cannot reach the remote, a normal launch continues with local
 files. An explicit update stops. Setup follows the repository's dependency
 versions. It does not upgrade system packages or run `npm audit fix`.
+
+Use a recent uv release (tested with 0.11.33 and 0.13.15). Run
+`./start.py --prepare` online once before an offline launch. Repeat after
+updates that need new packages. Offline setup needs Python 3.12 and the
+required distributions in the environment or local cache. If a package has
+no wheel for your platform, its source build may need extra tools and cached
+build dependencies. This applies to cryptography on Intel Macs.
+
+If uv reports a missing or stale lock, restore `pyproject.toml` and
+`uv.lock` from the same revision. Run `uv lock --check --offline` to check
+them. Setup never rewrites the lock. If the cache is incomplete, reconnect
+and run `./start.py --prepare`. The launcher preserves extra developer tools
+and stops if the existing environment uses a different Python version.
 
 ### Optional Linux desktop shortcut
 
@@ -133,12 +146,12 @@ check the environment. Only one launcher can hold the checkout lock.
 
 ### Manual setup
 
-For manual setup on Linux or macOS, use Python 3.12, Node.js 24 and npm:
+For manual setup on Linux or macOS, use Python 3.12, uv, Node.js 24 and npm:
 
 ```sh
-python3 -m venv .venv
+uv sync --locked --no-dev --inexact --python 3.12
+uv pip check --python .venv/bin/python
 . .venv/bin/activate
-python -m pip install -r requirements.txt
 npm ci --ignore-scripts
 npm run build
 python manage.py doctor

@@ -138,13 +138,37 @@ def restart(lock):
 
 def prepare_python(lock):
     if not Path(".venv").exists():
-        run(lock, "uv", "venv", "--python", "3.12", ".venv")
+        try:
+            run(lock, "uv", "venv", "--no-project", "--python", "3.12", ".venv")
+        except subprocess.CalledProcessError:
+            sys.exit(
+                "Could not create .venv. Install Python 3.12 or run ./start.py --prepare online."
+            )
     if not Path(".venv/pyvenv.cfg").is_file() or not Path(PYTHON).is_file():
         sys.exit("Incomplete .venv. Check the environment before trying again.")
     version = run(lock, PYTHON, "--version", capture=True)
     if not version.startswith("Python 3.12."):
         sys.exit(f"Expected Python 3.12 in .venv. Found {version}.")
-    run(lock, "uv", "pip", "install", "--python", PYTHON, "-r", "requirements.txt")
+    if not all(Path(name).is_file() for name in ("pyproject.toml", "uv.lock")):
+        sys.exit("Restore pyproject.toml and uv.lock from the same checkout, then retry setup.")
+    # Keep optional developer tools and never redirect setup to a different environment.
+    try:
+        run(
+            lock,
+            "uv",
+            "sync",
+            "--locked",
+            "--no-dev",
+            "--inexact",
+            "--python",
+            PYTHON,
+            env={**os.environ, "UV_PROJECT_ENVIRONMENT": ".venv"},
+        )
+    except subprocess.CalledProcessError:
+        sys.exit(
+            "Locked Python setup failed. Check the uv error above. Restore matching "
+            "pyproject.toml and uv.lock files. If the cache is incomplete, run ./start.py --prepare online."
+        )
     run(lock, "uv", "pip", "check", "--python", PYTHON)
 
 

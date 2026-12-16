@@ -57,6 +57,66 @@ class LauncherTests(unittest.TestCase):
             start.prepare_ui(self.lock)
             self.assertEqual(run.call_count, 9)
 
+    def test_repeat_offline_setup_checks_lock_and_preserves_environment(self):
+        # Use a local project with no required downloads or external package server.
+        project = Path("pyproject.toml")
+        project.write_text(
+            '[project]\nname = "fixture"\nversion = "1"\nrequires-python = "==3.12.*"\n'
+        )
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                UV_OFFLINE="1",
+                UV_PYTHON_DOWNLOADS="never",
+                UV_CACHE_DIR=str(Path.cwd() / "cache"),
+                UV_PROJECT_ENVIRONMENT=str(Path.cwd() / "elsewhere"),
+            )
+        )
+        start.run(self.lock, "uv", "lock", "--python", sys.executable)
+        lock = Path("uv.lock")
+        original = lock.read_bytes()
+        start.prepare_python(self.lock)
+        marker = Path(".venv/ui-build")
+        marker.write_text("saved")
+        start.prepare_python(self.lock)
+        self.assertFalse(Path("elsewhere").exists())
+        self.assertEqual(marker.read_text(), "saved")
+
+        project.write_text(project.read_text() + 'dependencies = ["example==1"]\n')
+        with self.assertRaisesRegex(SystemExit, "Locked Python setup failed"):
+            start.prepare_python(self.lock)
+        self.assertEqual(lock.read_bytes(), original)
+        lock.unlink()
+        with self.assertRaisesRegex(SystemExit, "Restore pyproject.toml and uv.lock"):
+            start.prepare_python(self.lock)
+        self.assertFalse(lock.exists())
+
+    def test_offline_setup_reports_empty_cache_without_changing_lock(self):
+        for name in ("pyproject.toml", "uv.lock"):
+            shutil.copy(start.ROOT / name, name)
+        with (
+            patch.dict(
+                os.environ,
+                UV_OFFLINE="1",
+                UV_PYTHON_DOWNLOADS="never",
+                UV_CACHE_DIR=str(Path.cwd() / "empty-cache"),
+            ),
+            self.assertRaisesRegex(SystemExit, "run ./start.py --prepare online"),
+        ):
+            start.prepare_python(self.lock)
+        self.assertEqual(Path("uv.lock").read_bytes(), (start.ROOT / "uv.lock").read_bytes())
+
+    def test_wrong_python_stops_before_sync(self):
+        Path(".venv/bin").mkdir(parents=True)
+        Path(".venv/bin/python").touch()
+        Path(".venv/pyvenv.cfg").touch()
+        with (
+            patch("start.run", return_value="Python 3.13.1") as run,
+            self.assertRaisesRegex(SystemExit, "Expected Python 3.12"),
+        ):
+            start.prepare_python(self.lock)
+        run.assert_called_once_with(self.lock, start.PYTHON, "--version", capture=True)
+
     def test_existing_broken_environment_is_preserved(self):
         Path(".venv").mkdir()
         marker = Path(".venv/keep")
