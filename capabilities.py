@@ -47,7 +47,7 @@ def running_versions():
 
 
 BUILD, SCHEMA = running_versions()
-API_VERSION = 1
+API_VERSION = 2
 
 
 def report(library, operations):
@@ -67,6 +67,7 @@ def report(library, operations):
             "recommend_videos": list(Recommendation.model_fields),
             "edit_media": list(management.AgentChanges.model_fields),
             "identity": list(work_identity.Identity.model_fields),
+            "book": list(work_identity.BookMatch.model_fields),
             "source": list(work_identity.Source.model_fields),
             "screen": list(media.ScreenMatch.model_fields),
             "season": list(media.Season.model_fields),
@@ -92,6 +93,7 @@ def report(library, operations):
             "requires_owner_request_and_edit_version": ["edit_media", "recycle_media"],
         },
         "providers": {
+            "Open Library": {"configuration": "not_required", "connectivity": "not_verified"},
             "TMDB": {"configuration": tmdb, "connectivity": "not_verified"},
             "TVmaze": {"configuration": "not_required", "connectivity": "not_verified"},
             "Wikidata": {"configuration": "not_required", "connectivity": "not_verified"},

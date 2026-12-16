@@ -31,6 +31,7 @@ const ui = useLibrary()
 const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const poster = computed(
   () =>
+    props.item.identity?.book?.cover_id ||
     props.item.screen?.poster_path ||
     props.item.screen?.tvmaze_poster ||
     props.item.screen?.commons_file,

@@ -3,9 +3,10 @@
 import json
 import re
 import unicodedata
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import unquote, urlsplit
 
+from babel.core import get_global
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -59,7 +60,43 @@ def doi_key(raw):
     return value.lower()
 
 
+class BookMatch(BaseModel):
+    """A catalog snapshot. The structured identifiers also belong to the work."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    provider: Literal["Open Library"]
+    work_id: str = Field(pattern=r"^OL[1-9][0-9]{0,17}W$")
+    edition_id: str = Field(default="", pattern=r"^(OL[1-9][0-9]{0,17}M)?$")
+    isbn: str = Field(default="", max_length=32)
+    title: str = Field(min_length=1, max_length=250)
+    authors: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=12
+    )
+    year: int | None = Field(default=None, strict=True, ge=1, le=9999)
+    languages: list[Annotated[str, Field(pattern=r"^[a-z]{2,3}$")]] = Field(
+        default_factory=list, max_length=16
+    )
+    publisher: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=2500)
+    cover_id: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+
+    @field_validator("languages")
+    @classmethod
+    def canonical(cls, values):
+        aliases = get_global("language_aliases")
+        return list(dict.fromkeys(aliases.get(code, code).split("_")[0] for code in values))
+
+    @model_validator(mode="after")
+    def validate_edition(self):
+        if not self.edition_id and (self.isbn or self.publisher or self.languages):
+            raise ValueError("An ISBN, publisher or language needs a specific edition.")
+        if self.isbn:
+            self.isbn = isbn13(self.isbn)
+        return self
+
+
 class Identity(BaseModel):
+    book: BookMatch | None = None
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     unit: Literal[
         "work", "edition", "version", "release", "album", "track", "series", "episode", "module"
@@ -93,7 +130,7 @@ class Identity(BaseModel):
         return self.model_dump_json(exclude_defaults=True)
 
     def qualifier(self):
-        parts = self.model_dump(exclude={"sources"}, exclude_defaults=True)
+        parts = self.model_dump(exclude={"sources", "book"}, exclude_defaults=True)
         if self.edition:
             parts["edition"] = " ".join(
                 unicodedata.normalize("NFC", self.edition).casefold().split()
@@ -121,6 +158,14 @@ class Identity(BaseModel):
             "episode": {"tv_show", "podcast"},
             "module": {"course"},
         }
+        if self.book:
+            if media_type != "book":
+                raise ValueError("Open Library matches require the book media type.")
+            self.bind("openlibrary_work", self.book.work_id)
+            if self.book.edition_id:
+                self.bind("openlibrary_edition", self.book.edition_id)
+            if self.book.isbn:
+                self.bind("isbn", self.book.isbn)
         if self.unit in allowed and media_type not in allowed[self.unit]:
             raise ValueError("Choose a unit that matches this media type.")
         if self.unit == "episode" and screen:
@@ -159,6 +204,8 @@ class Identity(BaseModel):
                     )
                 if match := re.fullmatch(r"/isbn/([0-9Xx-]+)/?", parts.path):
                     self.bind("isbn", isbn13(match[1]))
+        if self.book and not self.book.edition_id and (self.openlibrary_edition or self.isbn):
+            raise ValueError("Select the matching edition for these identifiers.")
         if screen and imdb:
             screen.imdb_id = imdb
 
@@ -171,6 +218,8 @@ class Identity(BaseModel):
         if previous is not None and previous.unit != self.unit:
             raise ValueError("Only the owner can change the work unit.")
         old = previous or Identity()
+        if old.book and not self.book:
+            raise ValueError("Only the owner can remove the book match.")
         if self.sources[: len(old.sources)] != old.sources or any(
             s.primary and s not in old.sources for s in self.sources
         ):

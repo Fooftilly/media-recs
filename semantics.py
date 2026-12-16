@@ -44,12 +44,14 @@ def install(db):
 
 # Use the same projection for indexing and for trigger comparisons. Limit each
 # long text independently so a long overview cannot crowd out all other fields.
-COLUMNS = "kind,media_type,title,creator,channel_hint,metadata,corrections,screen"
+COLUMNS = "kind,media_type,title,creator,channel_hint,metadata,corrections,screen,identity"
 META = "json_patch(metadata,corrections)"
 CONTENT = f"""json_array(title, {catalog.channel_field("channel")},
           json_extract({META},'$.title'), json_extract(screen,'$.title'),
           json_extract(screen,'$.original_title'), json_extract(screen,'$.genres'),
           substr(json_extract(screen,'$.overview'),1,1600),
+          json_extract(identity,'$.book.title'),json_extract(identity,'$.book.authors'),
+          substr(json_extract(identity,'$.book.description'),1,1600),
           substr(json_extract({META},'$.description'),1,1600))"""
 
 

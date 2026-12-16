@@ -26,7 +26,7 @@ class CapabilityTests(LibraryCase):
         self.assertEqual(info["application"], "media-recs")
         self.assertEqual(info["schema_version"], Path("schema.version").read_text().strip())
         self.assertRegex(info["build"], r"^dev-[0-9a-f]{16}$")
-        self.assertEqual(info["api_version"], 1)
+        self.assertEqual(info["api_version"], 2)
         self.assertEqual(set(info["operations"]), set(tools))
         writes = {
             "recommend_media",
@@ -48,6 +48,9 @@ class CapabilityTests(LibraryCase):
             ("recommend_videos", "Recommendation", "recommend_videos"),
             ("edit_media", "AgentChanges", "edit_media"),
             ("recommend_media", "ScreenMatch", "screen"),
+            ("recommend_media", "BookMatch", "book"),
+            ("check_media_candidates", "BookMatch", "book"),
+            ("edit_media", "BookMatch", "book"),
             ("edit_media", "ScreenMatch", "screen"),
             ("recommend_media", "Season", "season"),
             ("recommend_media", "SessionDetails", "session"),
@@ -59,7 +62,9 @@ class CapabilityTests(LibraryCase):
             info["media_types"], schema["MediaRecommendation"]["properties"]["media_type"]["enum"]
         )
         self.assertEqual(
-            set(info["providers"]), set(schema["ScreenMatch"]["properties"]["provider"]["enum"])
+            set(info["providers"]),
+            set(schema["ScreenMatch"]["properties"]["provider"]["enum"])
+            | {schema["BookMatch"]["properties"]["provider"]["const"]},
         )
         self.assertNotIn("watched_episodes", info["fields"]["screen"])
         self.assertIn("permanent_delete", info["permissions"]["owner_only"])
@@ -117,6 +122,7 @@ class CapabilityTests(LibraryCase):
         ):
             reply = self.rpc("tools/call", name="get_capabilities", arguments={})
         self.assertFalse(reply.get("isError"), reply)
+        self.assertEqual(json.loads(reply["content"][0]["text"]), reply["structuredContent"])
         data = json.dumps(reply)
         self.assertLess(len(data), 12000)
         for private in (

@@ -218,6 +218,10 @@ def page_metadata(url):
         if kind != "page":
             raise ValueError("Expected an article")
         parts = urlsplit(url)
+        # Open Library only permits API lookups. This also covers page redirects.
+        host = (parts.hostname or "").rstrip(".")
+        if host == "openlibrary.org" or host.endswith(".openlibrary.org"):
+            raise Unavailable
         conn = public_connection(parts)
         try:
             target = parts.path or "/"

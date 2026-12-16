@@ -39,6 +39,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
+| open_library.py | Explicit book searches, edition review, catalog rate limit and cache |
 | import_rows.py, import_review.py | Owner import mapping, preview, match checks and atomic selection |
 | transfer.py, manage.py | Portable imports and exports, explicit playlist and caption requests, offline snapshots and diagnostics |
 | web/App.vue, web/components | Application shell, feature panels, item controls and dialogs |
@@ -299,6 +300,28 @@ use the shared owner bulk operation. Return the exact committed recycle ID
 from the same transaction, and undo that record only; never infer it from
 the latest recycle entry. Clear the immediate undo state on session reset
 and archive replacement.
+
+Book matches use the optional `identity.book` snapshot. Keep the display
+data out of `qualifier()`. Bind its work, edition and ISBN to the shared
+identity before checking claims. Editions can share a work ID. The snapshot
+uses the existing identity JSON, search triggers, revision and portable
+record. Include book text in similarity projections and use the first author
+as a fallback work credit. MCP contract 2 advertises BookMatch and returns
+the same capability data in structured and compact JSON forms.
+
+Mount `/books/search` and `/books/editions` only on the owner app. Use
+[Search](https://openlibrary.org/dev/docs/api/search) for up to ten works or
+three ISBN candidates. Verify each ISBN against a specific
+[edition](https://openlibrary.org/dev/docs/api/books). Never assign a
+work-wide ISBN list to an edition. Browse up to 100 pages of ten editions.
+Serialize calls at least 1.05 seconds apart with the shared provider client
+(15 seconds total including queue time, six seconds per HTTP operation,
+6,000,000 decoded bytes per response, no redirects). Cache 32 results per
+owner process for ten minutes. Do not log search terms or send owner keys.
+Use the automatic thumbnail gate for medium JPEGs from covers.openlibrary.org
+by positive numeric cover ID. Keep at most 32 covers in memory for ten
+minutes. Recheck eligibility even on cache hits. The same five-second and
+512 KiB limits apply to other thumbnails. Use fixtures for provider tests.
 
 Screen extensions use the existing JSON column. The optional fields do not
 require a schema change. `ScreenMatch` is the agent input contract. Only
