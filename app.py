@@ -22,6 +22,7 @@ import companion
 import management
 import owner_backups
 import owner_routes
+import semantics
 import transfer
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
 from agents import build_mcp
@@ -99,12 +100,15 @@ def owner_app(db, key, *, pairing=None):
     async def lifespan(app):
         stop = Event()
         thread = Thread(target=worker, args=(db, stop), daemon=True)
+        indexing = Thread(target=semantics.worker, args=(db, stop), daemon=True)
         thread.start()
+        indexing.start()
         try:
             yield
         finally:
             stop.set()
             thread.join()
+            indexing.join()
             await thumbnails.client.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan)

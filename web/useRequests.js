@@ -54,12 +54,13 @@ export function useRequests(ui, api, getQuery, broadcast) {
     const { active, manual, due, settings } = ui.info
     if (!ui.open) return
     const busy = overviewDirty || needsPage() || active || manual || (due && settings?.automatic)
+    const interval = ui.info.index_pending ? 1000 : busy ? 5000 : 60000
     // Idle checks discover scheduled work and changes from MCP or other processes.
     timer = setTimeout(
       () => {
         if (version === generation) return run(null, 'poll')
       },
-      busy ? Math.min(60000, 5000 * 2 ** failures) : 60000,
+      Math.min(60000, interval * 2 ** failures),
     )
   }
   async function run(action = null, mode = 'user', edge = null) {

@@ -339,7 +339,12 @@ stable release, introduce explicit schema versions and tested migrations.
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
-Schema media-recs-core-29 adds items.progress. Store JSON null or a validated
+Schema media-recs-core-30 adds discovery.maintenance and discovery.wake_at.
+The maintenance state records the owner's choice even if the library has
+no vectors. The deadline is a Unix timestamp for the next retry or the
+expiry of the current worker claim. Preserve both in full backups.
+
+Schema media-recs-core-29 added items.progress. Store JSON null or a validated
 `media.WorkProgress` object. It belongs to one saved item. The edition field
 labels the book edition or course version for that position. It does not
 participate in duplicate detection or create a separate work identifier.
@@ -523,9 +528,26 @@ Discovery adds private discovery settings, per-item evidence and embeddings.
 Each embedding owns up to 96 sparse rows in embedding_weights. Index their
 context coordinates to score only overlapping vectors in SQLite. Erasing
 an embedding cascades to its weights. SQLite snapshots preserve these. Portable archives omit the auxiliary tables.
-Build embeddings outside a write transaction. Compare the corpus generation
-before publishing. Maintain the update triggers on open. Only changes to indexed title text, creator,
-the first 1600 description characters or tag keys invalidate the index.
-Ignore failed refreshes and unrelated metadata. Invalidate all matches because
-vectors share context. Clear the publication timestamp and allow the owner
-to erase surviving vectors without rebuilding. Keep reads bounded. The owner controls indexing and recommendation limits.
+Only the owner app starts the similarity worker. It checks for pending work
+every two seconds. POST /similarity builds directly. The UI uses
+POST /similarity?background=true so it can disable indexing during a build.
+The owner queue exposes pending work for faster polling. MCP and owner reads
+never start a build. The automatic metadata setting is independent.
+
+Use the same indexed content in triggers and reads. Include effective credits
+from catalog.channel_field, saved and corrected titles, screen titles and
+genres, the first 1600 characters of each description and overview, and
+normalized item tags. Ignore unrelated edits such as episode progress.
+Apply live exclusion rules before limiting results. Keep recommendation
+evidence, private feedback and user taste out of the term index.
+
+A single stale state coalesces edits. Claim work under BEGIN IMMEDIATE.
+Advance the generation when claiming work, changing the corpus or disabling
+the index. A worker renews its 60-second claim while processing batches.
+Retry failures after 30 seconds. Leave interrupted work pending at shutdown.
+Use an unnamed SQLite database for temporary word occurrences. Process up
+to 64 documents per batch. Ignore terms shared by more than 96 documents.
+Encode outside the library transaction. Replace each batch under a generation
+check. Keep indexed NULL until the final check publishes the complete result.
+Never serve partial vectors. Disabling or replacing the library invalidates
+the claim and erases vectors and weights in the same transaction.

@@ -124,24 +124,28 @@ function save() {
   </template>
   <template v-else-if="section === 'Similarity'">
     <p>
-      Learn related terms from saved titles, tags and descriptions on this computer. Works best with
-      many linked topics. No model downloads. Rebuild after edits or additions.
+      Match titles, creators, tags, descriptions, screen genres and overviews on this computer.
+      Building the index enables automatic updates while the owner app runs. No model downloads.
     </p>
-    <p>
-      <span v-if="data.index.stale">Library changed. Rebuild to find similar items.</span>
-      <span v-else>{{
-        data.index.indexed ? 'Built ' + data.index.indexed + ' UTC' : 'Disabled'
-      }}</span>
-      · {{ data.index.vectors }} indexed of {{ data.index.total }}
+    <p role="status">
+      <span v-if="data.index.state === 'disabled'">Disabled</span>
+      <span v-else-if="data.index.state === 'stale'">Waiting for automatic refresh</span>
+      <span v-else-if="data.index.state === 'building'">Building local index…</span>
+      <span v-else-if="data.index.state === 'error'">Refresh failed. Retrying automatically.</span>
+      <span v-else-if="data.index.state === 'empty'">No indexable terms yet</span>
+      <span v-else
+        >Ready · {{ data.index.vectors }} indexed of {{ data.index.total }} ·
+        {{ data.index.indexed }} UTC</span
+      >
     </p>
     <div class="actions">
-      <button @click="ui.change('/similarity', 'POST')">
-        {{ data.index.indexed || data.index.stale ? 'Rebuild' : 'Build local index' }}
-      </button>
       <button
-        v-if="data.index.indexed || data.index.vectors"
-        @click="ui.change('/similarity', 'DELETE')"
+        :disabled="data.index.state === 'building'"
+        @click="ui.change('/similarity?background=true', 'POST')"
       >
+        {{ data.index.state === 'disabled' ? 'Build local index' : 'Rebuild' }}
+      </button>
+      <button v-if="data.index.state !== 'disabled'" @click="ui.change('/similarity', 'DELETE')">
         Disable and erase index
       </button>
     </div>
