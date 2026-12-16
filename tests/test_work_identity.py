@@ -291,3 +291,20 @@ class WorkTests(LibraryCase):
             json=dict(edit_version=0, media_type="book", progress=dict(unit="page", position=24)),
         ).raise_for_status()
         self.assertIn("progress", self.review(other)["conflict"])
+
+    def test_owner_feedback_via_alternate_and_merged_url(self):
+        self.add(urls=[PAGE], identity=ID)
+        group = self.owner.post("/groups", json=dict(name="Also read")).json()["id"]
+        self.assertEqual(self.add(urls=[ALT], rating="like", tags=["Notes"], group_id=group), 1)
+        [saved] = self.db.items(url=PAGE)
+        self.assertEqual(
+            (saved["rating"], saved["tags"], saved["groups"]), ("like", ["Notes"], [group])
+        )
+        other = self.add(urls=[PAGE + "2"])
+        self.owner.post(
+            f"/items/1/merge/{other}", json=dict(review=self.review(other)["review"])
+        ).raise_for_status()
+        self.assertEqual(self.add(urls=[PAGE + "2"], rating="neutral"), 1)
+        self.assertEqual(self.item()["rating"], "neutral")
+        self.assertEqual(self.item()["primary_url"], ALT)
+        self.assertEqual(len(self.db.items()), 1)

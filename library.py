@@ -246,7 +246,7 @@ def claimed_item(db, kind, key, work, screen):
         if matched and matched[0] != hit[0]:
             raise ValueError("The links belong to different saved items.")
     works.validate_duplicate(db, hit[0], work)
-    saved = db.execute(f"SELECT id,{column},screen FROM items WHERE id=?", (hit[0],)).fetchone()
+    saved = db.execute("SELECT id,screen FROM items WHERE id=?", (hit[0],)).fetchone()
     check_screen_duplicate(saved, screen)
     return saved
 
@@ -762,6 +762,7 @@ class Library:
                     raise ValueError("Agents can only add unrated recommendations.")
                 column = IDENTITY_COLUMN[kind]
                 topics = []
+                saved = None
                 if candidate:
                     topics, block, existing, _ = candidate_details(
                         db, policy, key, kind, candidate, group
@@ -780,39 +781,37 @@ class Library:
                         continue
                 else:
                     saved = claimed_item(db, kind, key, work, screen)
-                    if saved and saved[column] != key:
-                        results.append(
-                            {"id": saved["id"], "url": link(key, kind), "inserted": False}
-                        )
-                        continue
-                result = db.execute(
-                    f"""
-                    INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
-                                      media_type,creator,release_year,screen,identity,metadata_status)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
-                """,
-                    (
-                        key,
-                        kind,
-                        title,
-                        reason,
-                        source,
-                        rating,
-                        agent,
-                        candidate.channel if candidate else None,
-                        candidate.channel_id if candidate else None,
-                        media.classify(details.media_type, kind),
-                        details.creator.strip(),
-                        details.release_year,
-                        screen.model_dump_json() if screen else "null",
-                        work.stored(),
-                        "manual"
-                        if kind == "work" or (kind == "page" and source == "agent")
-                        else "queued",
-                    ),
-                )
-                added = bool(result.rowcount)
-                item_id = result.lastrowid if added else existing_item_id(db, kind, key, screen)
+                if saved:
+                    item_id, added = saved["id"], False
+                else:
+                    result = db.execute(
+                        f"""
+                        INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
+                                          media_type,creator,release_year,screen,identity,metadata_status)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                    """,
+                        (
+                            key,
+                            kind,
+                            title,
+                            reason,
+                            source,
+                            rating,
+                            agent,
+                            candidate.channel if candidate else None,
+                            candidate.channel_id if candidate else None,
+                            media.classify(details.media_type, kind),
+                            details.creator.strip(),
+                            details.release_year,
+                            screen.model_dump_json() if screen else "null",
+                            work.stored(),
+                            "manual"
+                            if kind == "work" or (kind == "page" and source == "agent")
+                            else "queued",
+                        ),
+                    )
+                    added = bool(result.rowcount)
+                    item_id = result.lastrowid if added else existing_item_id(db, kind, key, screen)
                 if added and candidate:
                     discovery.record(db, item_id, candidate, strategy)
                 if added and topics:
@@ -820,7 +819,7 @@ class Library:
                 if not added and skip_known:
                     results.append({"id": item_id, "url": link(key, kind), "inserted": False})
                     continue
-                if not added and source == "owner":
+                if not added and not saved and source == "owner":
                     works.validate_duplicate(db, item_id, work)
                 if not added and source == "owner" and rating is not None:
                     db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
