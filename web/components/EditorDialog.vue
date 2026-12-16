@@ -1,4 +1,5 @@
 <script setup>
+import IdentityEditor from './IdentityEditor.vue'
 import ScreenLookup from './ScreenLookup.vue'
 import { isScreen } from '../media'
 import MediaSelect from './MediaSelect.vue'
@@ -15,6 +16,7 @@ const dialog = ref(null)
 const {
   mode,
   selected,
+  identity,
   comment,
   feedback,
   tagText,
@@ -106,6 +108,13 @@ defineExpose({ show })
             /></label>
             <label>Year<input type="number" v-model.number="year" min="1" max="9999" /></label>
           </div>
+          <IdentityEditor
+            v-if="mode === 'edit' || urls.length <= 1"
+            :key="generation"
+            v-model="identity"
+            :media-type="mediaType"
+            :original="mode === 'edit' ? !!selected.url : !!urls.length"
+          />
           <MetadataEditor
             v-if="mode === 'edit'"
             :key="generation + mediaType"

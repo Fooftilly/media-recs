@@ -2,6 +2,7 @@
 import { mediaGroups, mediaLabels, isScreen, duration } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
+import WorkSources from './WorkSources.vue'
 import MediaCover from './MediaCover.vue'
 import SimilarItems from './SimilarItems.vue'
 const similar = ref(false)
@@ -79,9 +80,15 @@ function drop(e) {
       <a v-else class="title" :href="'#/item/' + item.id">{{
         item.title || item.metadata.title || item.url
       }}</a>
-      <a v-if="item.url" class="source" :href="item.url" target="_blank" rel="noopener noreferrer"
+      <a
+        v-if="item.primary_url || item.url"
+        class="source"
+        :href="item.primary_url || item.url"
+        target="_blank"
+        rel="noopener noreferrer"
         >Open source</a
       >
+      <WorkSources v-if="detail" :key="item.id" :item="item" />
       <p class="byline">{{ byline(item) }}</p>
       <p v-if="!detail && ui.filters.continue_view" class="resume">
         <strong

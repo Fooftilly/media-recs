@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import media
+import work_identity as works
 from catalog import Rule, transcript_or_none, validate_corrections
 from library import (
     WATCH_PREFIX,
@@ -22,6 +23,7 @@ from library import (
     Library,
     add_membership,
     bind_imdb,
+    claimed_item,
     ensure_group,
     existing_item_id,
     insert_tags,
@@ -103,7 +105,7 @@ def snapshot(library):
             video = item.pop("youtube_id")
             if video:
                 item["url"] = WATCH_PREFIX + video
-            for field in ("corrections", "metadata", "feedback", "screen", "progress"):
+            for field in ("corrections", "metadata", "feedback", "screen", "progress", "identity"):
                 item[field] = json.loads(item[field])
             item["groups"] = [
                 groups[r[0]]
@@ -274,6 +276,9 @@ def apply_records(library, data, mode):
                 if kind == "page":
                     bind_imdb(record.screen, key)
             record.media_type = media.classify(record.media_type, kind)
+            record.identity = works.prepare(
+                record.identity, record.media_type, key if kind == "page" else None, record.screen
+            )
             if record.progress:
                 record.progress.check_type(record.media_type)
             batches.validate(record, kind)
@@ -311,12 +316,18 @@ def apply_records(library, data, mode):
                     record.creator,
                     record.release_year,
                     record.screen,
+                    record.identity,
                 )
                 if kind == "work"
                 else None,
                 youtube_id=key if kind == "video" else None,
                 url=key if kind == "page" else None,
             )
+            args["identity"] = record.identity.stored()
+            if claimed_item(db, kind, args["work_key"] or key, record.identity, record.screen):
+                if mode == "restore":
+                    raise ValueError("Duplicate entry in archive.")
+                continue
             for name in ("metadata", "corrections", "feedback", "screen", "progress"):
                 args[name] = json.dumps(args[name], allow_nan=False)
             if not args["created"]:
@@ -330,8 +341,9 @@ def apply_records(library, data, mode):
             if not cursor.rowcount:
                 if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")
-                if mode == "merge" and record.screen:
-                    existing_item_id(db, kind, args["work_key"] or key, record.screen)
+                if mode == "merge":
+                    known = existing_item_id(db, kind, args["work_key"] or key, record.screen)
+                    works.validate_duplicate(db, known, record.identity)
                 if mode == "likes":
                     db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue

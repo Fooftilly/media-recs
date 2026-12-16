@@ -26,6 +26,7 @@ import discovery
 import media
 import organizer
 import semantics
+import work_identity as works
 from launch_guard import trusted_directory
 
 HTTP = TypeAdapter(HttpUrl)
@@ -213,6 +214,10 @@ def existing_item_id(db, kind, key, screen):
     """A duplicate key must not silently discard a different selected match."""
     column = IDENTITY_COLUMN[kind]
     item = db.execute(f"SELECT id,screen FROM items WHERE {column}=?", (key,)).fetchone()
+    return check_screen_duplicate(item, screen)
+
+
+def check_screen_duplicate(item, screen):
     if screen:
         saved = json.loads(item["screen"]) or {}
         if (
@@ -228,6 +233,22 @@ def existing_item_id(db, kind, key, screen):
             if saved.get(field) and incoming and saved[field] != incoming:
                 raise ValueError("External title IDs conflict with the saved match.")
     return item["id"]
+
+
+def claimed_item(db, kind, key, work, screen):
+    """Check the original and alternate identities together before owner writes."""
+    hit = works.find(db, works.urls(work, key if kind == "page" else None))
+    if not hit:
+        return None
+    column = IDENTITY_COLUMN[kind]
+    if kind != "page":
+        matched = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
+        if matched and matched[0] != hit[0]:
+            raise ValueError("The links belong to different saved items.")
+    works.validate_duplicate(db, hit[0], work)
+    saved = db.execute(f"SELECT id,{column},screen FROM items WHERE id=?", (hit[0],)).fetchone()
+    check_screen_duplicate(saved, screen)
+    return saved
 
 
 def screen_claims(screen: media.ScreenMatch | None, url: str | None):
@@ -259,8 +280,9 @@ def screen_predicates(claims):
     if imdb := claims.get("imdb"):
         yield (
             """(screen!='null' AND json_extract(screen,'$.imdb_id')=?) OR
-                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?)""",
-            (imdb, imdb),
+                (url LIKE '%imdb.com%/title/tt%' AND imdb_title(url)=?) OR
+                 EXISTS(SELECT 1 FROM json_each(identity,'$.sources') WHERE imdb_title(json_extract(value,'$.url'))=?)""",
+            (imdb, imdb, imdb),
         )
 
 
@@ -274,10 +296,15 @@ def screen_item(db, claims, *, exclude_id=0):
             return found
 
 
-def recycled_candidate(db, column, key, work_key, claims):
+def recycled_candidate(db, column, key, work_key, claims, keys):
     # Each agent deletion captures one item. Only title-only rows have a work_key.
     predicates = [f"{column}=?", "work_key=?"]
     params = [key, work_key]
+    if keys:
+        predicates.append(
+            "EXISTS(SELECT 1 FROM json_each(work_claims_json(identity,url)) WHERE value IN (SELECT value FROM json_each(?)))"
+        )
+        params.append(json.dumps(keys))
     for predicate, values in screen_predicates(claims):
         predicates.append(predicate)
         params.extend(values)
@@ -286,7 +313,7 @@ def recycled_candidate(db, column, key, work_key, claims):
             SELECT json_extract(data,'$.items[0].youtube_id') AS youtube_id,
                    json_extract(data,'$.items[0].url') AS url,
                    json_extract(data,'$.items[0].work_key') AS work_key,
-                   json_extract(data,'$.items[0].screen') AS screen
+                   json_extract(data,'$.items[0].identity') AS identity, json_extract(data,'$.items[0].screen') AS screen
             FROM recycle WHERE action='agent delete'
         ) SELECT 1 FROM deleted WHERE {" OR ".join(predicates)} LIMIT 1""",
         params,
@@ -300,8 +327,26 @@ def candidate_details(db, policy, key, kind, candidate, group):
     existing = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
     screen = getattr(candidate, "screen", None)
     creator = candidate.work_creator
+    work = works.prepare(
+        getattr(candidate, "identity", works.Identity()),
+        media.classify(candidate.media_type, kind),
+        key if kind == "page" else None,
+        screen,
+    )
+    work.check_agent()
+    keys = works.urls(work, key if kind == "page" else None)
+    try:
+        hit = works.find(db, keys)
+    except works.AmbiguousMatch as exc:
+        return [], str(exc), None, set()
+    if existing and hit and existing[0] != hit[0]:
+        return [], "The links belong to different saved items.", None, set()
+    existing = existing or hit
     claims = screen_claims(screen, key)
-    identities = {key, *claims.items()}
+    for source in work.sources:
+        if imdb := imdb_title(source.url):
+            claims["imdb"] = imdb
+    identities = {key, *keys, *claims.items()}
     if not existing:
         existing = screen_item(db, claims)
     identity = media.work_key(
@@ -310,6 +355,7 @@ def candidate_details(db, policy, key, kind, candidate, group):
         candidate.creator,
         candidate.release_year,
         screen,
+        work,
     )
     if not existing:
         existing = db.execute("SELECT id FROM items WHERE work_key=?", (identity,)).fetchone()
@@ -332,7 +378,9 @@ def candidate_details(db, policy, key, kind, candidate, group):
         if kind == "video"
         else (creator,),
     )
-    if not block and not existing and recycled_candidate(db, column, key, identity, claims):
+    if not block:
+        block = works.source_block(policy, work)
+    if not block and not existing and recycled_candidate(db, column, key, identity, claims, keys):
         block = "In recycle bin"
     return topics, block, existing, identities
 
@@ -378,6 +426,9 @@ def insert_tags(db, item_id, tags, source):
 def check_schema(db):
     """Require the current schema without changing an existing database."""
     try:
+        db.execute(
+            "SELECT items.identity,work_claims.claim,work_claims.item_id FROM items,work_claims LIMIT 0"
+        )
         db.execute("""SELECT items.youtube_id, items.screen, items.progress, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.favorite, items.feedback, items.revision, taste.data, taste.revision,
                       items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
@@ -424,6 +475,7 @@ def initialize(db):
         creator TEXT NOT NULL DEFAULT '',
         release_year INTEGER,
         screen TEXT NOT NULL DEFAULT 'null',
+        identity TEXT NOT NULL DEFAULT '{}',
         progress TEXT NOT NULL DEFAULT 'null',
         work_key TEXT UNIQUE,
         title TEXT NOT NULL,
@@ -479,9 +531,10 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,progress,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
+    works.install(db)
     catalog.install(db)
     organizer.install(db)
     discovery.install(db)
@@ -564,6 +617,7 @@ class Library:
         db.create_function(
             "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
+        db.create_function("work_claims_json", 2, works.claims_json, deterministic=True)
         db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
@@ -676,15 +730,10 @@ class Library:
                 screen = details.screen if isinstance(details, media.MatchedMedia) else None
                 if screen and candidate:
                     screen = media.ScreenDetails.model_validate(screen.model_dump())
+                work = getattr(details, "identity", works.Identity())
                 if raw is None and source == "owner":
                     kind = "work"
-                    key = media.work_key(
-                        media.classify(details.media_type, kind),
-                        title,
-                        details.creator,
-                        details.release_year,
-                        screen,
-                    )
+                    key = None
                 else:
                     try:
                         key, kind = normalize(raw)
@@ -692,6 +741,21 @@ class Library:
                         raise ValueError(f"Link {index}: {exc}") from None
                 if kind == "page":
                     bind_imdb(screen, key)
+                work = works.prepare(
+                    work,
+                    media.classify(details.media_type, kind),
+                    key if kind == "page" else None,
+                    screen,
+                )
+                if kind == "work":
+                    key = media.work_key(
+                        media.classify(details.media_type, kind),
+                        title,
+                        details.creator,
+                        details.release_year,
+                        screen,
+                        work,
+                    )
                 if source == "agent" and (
                     rating is not None or (kind != "video" and not candidate)
                 ):
@@ -714,11 +778,18 @@ class Library:
                             {"url": link(key, kind), "inserted": False, "blocked": block}
                         )
                         continue
+                else:
+                    saved = claimed_item(db, kind, key, work, screen)
+                    if saved and saved[column] != key:
+                        results.append(
+                            {"id": saved["id"], "url": link(key, kind), "inserted": False}
+                        )
+                        continue
                 result = db.execute(
                     f"""
                     INSERT INTO items({column},kind,title,reason,source,rating,agent,channel_hint,channel_id_hint,
-                                      media_type,creator,release_year,screen,metadata_status)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
+                                      media_type,creator,release_year,screen,identity,metadata_status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT({column}) DO NOTHING
                 """,
                     (
                         key,
@@ -734,6 +805,7 @@ class Library:
                         details.creator.strip(),
                         details.release_year,
                         screen.model_dump_json() if screen else "null",
+                        work.stored(),
                         "manual"
                         if kind == "work" or (kind == "page" and source == "agent")
                         else "queued",
@@ -748,6 +820,8 @@ class Library:
                 if not added and skip_known:
                     results.append({"id": item_id, "url": link(key, kind), "inserted": False})
                     continue
+                if not added and source == "owner":
+                    works.validate_duplicate(db, item_id, work)
                 if not added and source == "owner" and rating is not None:
                     db.execute("UPDATE items SET rating=? WHERE id=?", (rating, item_id))
                 if group_id is not None and (added or source == "owner"):
@@ -794,8 +868,12 @@ class Library:
             args.append(tag_name(tag).casefold())
         if url is not None:
             key, kind = normalize(url)
-            conditions.append("youtube_id=?" if kind == "video" else "url=?")
-            args.append(key)
+            conditions.append("youtube_id=?" if kind == "video" else "id=?")
+            if kind == "video":
+                args.append(key)
+            else:
+                with self.connect() as conn:
+                    args.append((works.url_owner(conn, key) or [None])[0])
         if sample is not None:
             conditions.append(
                 "(favorite OR rating IS NOT NULL OR user_comment != '' OR feedback != '[]')"
@@ -804,7 +882,7 @@ class Library:
         projection = (
             "*"
             if full
-            else """id,edit_version,youtube_id,url,kind,media_type,screen,progress,creator,release_year,title,reason,source,rating,favorite,created,
+            else """id,edit_version,youtube_id,url,kind,media_type,screen,identity,progress,creator,release_year,title,reason,source,rating,favorite,created,
             feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
@@ -864,6 +942,7 @@ class Library:
                 row["favorite"] = bool(row["favorite"])
                 row["feedback"] = json.loads(row["feedback"])
                 row["screen"] = json.loads(row["screen"])
+                row["identity"] = json.loads(row["identity"])
                 row["progress"] = json.loads(row["progress"])
                 row["metadata"] = json.loads(row["metadata"])
                 row["corrections"] = json.loads(row["corrections"])
@@ -878,6 +957,11 @@ class Library:
                 meta.update(row["corrections"])
                 if row["youtube_id"]:
                     row["url"] = link(row["youtube_id"], "video")
+                sources = row["identity"].get("sources", [])
+                row["primary_url"] = next(
+                    (s["url"] for s in sources if s.get("primary")),
+                    row["url"] or (sources[0]["url"] if sources else None),
+                )
                 site = catalog.source_site(row["youtube_id"], row["url"])
                 row["site"] = site if can_block_site(site) else None
                 # The first exclusion reason can hide a matching site rule.
@@ -895,6 +979,7 @@ class Library:
                     [groups[i] for i in row["groups"]],
                     site=site,
                     match_topics=catalog.screen_topics(row["screen"]),
+                    sources=sources,
                 )
             return rows
 

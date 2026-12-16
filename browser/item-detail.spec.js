@@ -293,3 +293,43 @@ test('course progress keeps stale drafts separate and never converts counts sile
     'false',
   )
 })
+
+test('review sources and combine two copies of one book on a narrow screen', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const book = { title: 'Work identity fixture', media_type: 'book' }
+  const id = await add(request, { ...book, urls: [] })
+  const other = await add(request, {
+    ...book,
+    urls: ['https://example.org/identity-fixture'],
+    rating: 'like',
+  })
+  await login(page, 'item/' + id)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await button('Edit details').click()
+  await page.getByText('Identity and alternate sources', { exact: true }).click()
+  await button('Add alternate source').click()
+  const link = 'https://example.org/second-source'
+  await page.getByLabel('Alternate URL 1').fill(link)
+  await button('Use as primary').click()
+  await button('Save details').click()
+  await expect(page.getByRole('link', { name: 'Open source' })).toHaveAttribute('href', link)
+  await page.getByText('Sources and duplicates · #' + id).click()
+  await page.getByLabel('Other item number').fill(String(other))
+  await button('Review merge').click()
+  const merge = button('Confirm merge into #' + id)
+  await expect(merge).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await merge.click()
+  await expect(page.getByText('Merged. Undo is available in the recycle bin.')).toBeVisible()
+  const saved = await (await request.get('/items/' + id, { headers })).json()
+  expect(saved.rating).toBe('like')
+  expect(saved.identity.sources).toHaveLength(2)
+  const entry = (await (await request.get('/recycle', { headers })).json()).find(
+    (r) => r.action === 'merge',
+  )
+  expect((await request.post('/recycle/' + entry.id, { headers })).ok()).toBe(true)
+  await expect(page.getByRole('heading', { name: book.title })).toBeVisible()
+})

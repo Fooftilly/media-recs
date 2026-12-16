@@ -8,6 +8,8 @@ from typing import Annotated, Literal
 from babel import Locale
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from work_identity import Identity
+
 MediaType = Literal[
     "video",
     "film",
@@ -188,6 +190,7 @@ class ScreenDetails(ScreenMatch):
 
 
 class MatchedMedia(MediaFields):
+    identity: Identity = Field(default_factory=Identity)
     screen: ScreenMatch | None = None
 
     @model_validator(mode="after")
@@ -211,7 +214,14 @@ def classify(value, kind):
     return "video" if kind == "video" else "web"
 
 
-def work_key(media_type, title, creator, year, screen: ScreenMatch | None = None):
+def work_key(
+    media_type,
+    title,
+    creator,
+    year,
+    screen: ScreenMatch | None = None,
+    identity: Identity | None = None,
+):
     """Match complete bibliographic identities without merging unrelated URLs."""
 
     def fold(value):
@@ -226,4 +236,7 @@ def work_key(media_type, title, creator, year, screen: ScreenMatch | None = None
             creator = screen.created_by
         if year is None:
             year = screen.year
-    return json.dumps([media_type, fold(title), fold(creator), year])
+    parts = [media_type, fold(title), fold(creator), year]
+    if identity and identity.qualifier():
+        parts.append(identity.qualifier())
+    return json.dumps(parts)

@@ -3,6 +3,7 @@ import { computed, watch, nextTick, reactive, toRefs } from 'vue'
 export function useEditor(ui, dialog) {
   const form = reactive({
     screen: null,
+    identity: null,
     generation: 0,
     mode: '',
     selected: null,
@@ -37,6 +38,7 @@ export function useEditor(ui, dialog) {
 
   // Track automatic values for the entire draft, even when the lookup remounts.
   const filled = new Map()
+  let originalIdentity
   function chooseMatch(match) {
     form.screen = match
     const credit = form.mediaType === 'tv_show' ? match?.created_by : match?.director
@@ -62,6 +64,12 @@ export function useEditor(ui, dialog) {
     form.generation++
     form.transcript = text
     form.selected = item
+    form.identity = {
+      unit: 'work',
+      ...item?.identity,
+      sources: (item?.identity?.sources || []).map((source) => ({ ...source })),
+    }
+    originalIdentity = JSON.stringify(form.identity)
     form.comment = item?.user_comment || ''
     form.feedback = [...(item?.feedback || [])]
     form.tagText = ''
@@ -106,6 +114,9 @@ export function useEditor(ui, dialog) {
     form.saving = true
     await ui.run(async () => {
       const media = {
+        ...(urls.value.length <= 1 && JSON.stringify(form.identity) !== originalIdentity
+          ? { identity: form.identity }
+          : {}),
         ...(form.screen || form.selected?.screen ? { screen: form.screen } : {}),
         media_type: form.mediaType || null,
         creator: form.creator,

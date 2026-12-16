@@ -109,7 +109,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,favorite,status,progress,title,media_type,screen,creator,release_year,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,favorite,status,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -127,7 +127,7 @@ def install(db):
     db.execute("""CREATE VIEW documents AS
         SELECT i.id, i.title||' '||i.media_type||' '||i.creator||' '||coalesce(i.release_year,'')||' '||i.user_comment||' '||i.feedback||' '||i.reason||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(i.screen)),'')||' '||
-        coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
+        coalesce((SELECT group_concat(atom,' ') FROM json_tree(i.identity) WHERE type='text'),'')||' '||coalesce(i.channel_hint,'')||' '||coalesce(i.transcript,'')||' '||
         coalesce((SELECT group_concat(value,' ') FROM json_each(json_patch(i.metadata,i.corrections))
                   WHERE key IN ('title','channel','author','description','categories','tags')),'')
         ||' '||coalesce((SELECT group_concat(name,' ') FROM item_tags WHERE item_id=i.id),'') AS content
@@ -138,7 +138,7 @@ def install(db):
             "id",
             [
                 "INSERT",
-                "UPDATE OF title,media_type,screen,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
+                "UPDATE OF title,media_type,screen,identity,creator,release_year,user_comment,feedback,metadata,corrections,transcript,channel_hint",
                 "DELETE",
             ],
         ),
@@ -393,8 +393,21 @@ def screen_topics(screen: ScreenMatch | dict | None):
     return tuple(screen.get(field) for field in SCREEN_TOPIC_FIELDS)
 
 
+def source_exclusion(policy, sources):
+    for rule in policy:
+        if (
+            rule["kind"] == "site"
+            and rule["preference"] == "exclude"
+            and any(
+                site_matches(source_site(False, s["url"]), rule_key("site", rule["value"]))
+                for s in sources
+            )
+        ):
+            return "Excluded site"
+
+
 def saved_exclusion(
-    policy, video, title, reason, meta, credits, tags, groups, *, site, match_topics
+    policy, video, title, reason, meta, credits, tags, groups, *, site, match_topics, sources=()
 ):
     """Use the same exclusion inputs for hydrated cards and learning-path eligibility."""
     channel_hint, channel_id_hint, creator = credits
@@ -416,7 +429,7 @@ def saved_exclusion(
         ],
         site=site,
         channel_ids=(meta.get("channel_id"), channel_id_hint),
-    )
+    ) or source_exclusion(policy, sources)
 
 
 def saved_eligibility(db):
@@ -426,7 +439,7 @@ def saved_eligibility(db):
     if not policy:
         return "1"
 
-    def eligible(video, url, title, reason, meta, credits, tags, groups, match_topics):
+    def eligible(video, url, title, reason, meta, credits, tags, groups, match_topics, sources):
         return not saved_exclusion(
             policy,
             video,
@@ -438,14 +451,15 @@ def saved_eligibility(db):
             json.loads(groups),
             site=source_site(video, url),
             match_topics=json.loads(match_topics),
+            sources=json.loads(sources or "[]"),
         )
 
-    db.create_function("saved_eligible", 9, eligible, deterministic=True)
+    db.create_function("saved_eligible", 10, eligible, deterministic=True)
     return f"""saved_eligible(youtube_id,url,title,reason,json_patch(metadata,corrections),
                    json_array(channel_hint,channel_id_hint,{WORK_CREDIT}),
                    (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
                    (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
-                    WHERE item_id=items.id), {SCREEN_TOPICS_SQL})"""
+                    WHERE item_id=items.id), {SCREEN_TOPICS_SQL}, json_extract(identity,'$.sources'))"""
 
 
 def compact(item):
@@ -474,6 +488,9 @@ def compact(item):
             "has_transcript",
         )
     }
+    if item.get("identity"):
+        data["identity"] = item["identity"]
+        data["primary_url"] = item["primary_url"]
     if item.get("screen"):
         data["screen"] = {
             k: v

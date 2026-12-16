@@ -13,6 +13,7 @@ import organizer
 import reports
 import screen_metadata
 import tmdb
+import work_merge
 from browse import Browse, browse, queue
 from catalog import Rule
 from insights import Report, recommendation_stats
@@ -63,6 +64,7 @@ class Feedback(BaseModel):
 
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
+    work_merge.routes(app, db)
     app.get("/screen/providers")(screen_metadata.providers)
     app.post("/screen/search")(screen_metadata.lookup)
     app.post("/screen/tmdb")(tmdb.details)
@@ -195,6 +197,10 @@ def routes(app, db, thumbnails):
     @app.post("/items")
     def add(body: ImportLinks):
         title = body.title.strip() if len(body.urls) <= 1 else ""
+        if len(body.urls) > 1 and body.identity.stored() != "{}":
+            raise ValueError(
+                "Add one work at a time when specifying identifiers or alternate links."
+            )
         if len(body.urls) > 1 and body.screen:
             raise ValueError("Choose one work per metadata match.")
         if len(body.urls) > 1 and (body.creator or body.release_year):

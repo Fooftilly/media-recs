@@ -105,6 +105,7 @@ def conditions(params, *, exact_channel=False):
         tests.append(
             f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
             OR EXISTS(SELECT 1 FROM json_each(screen) WHERE instr(fold(value),:term))
+            OR EXISTS(SELECT 1 FROM json_tree(identity) WHERE type='text' AND instr(fold(atom),:term))
             OR instr(fold(creator),:term) OR instr(media_type,:term) OR instr(coalesce(release_year,''),:term)
             OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
             OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id,'')),:term)

@@ -1,0 +1,247 @@
+"""Explicit work qualifiers and typed links. No provider lookups."""
+
+import json
+import re
+import unicodedata
+from typing import Literal
+from urllib.parse import unquote, urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class Source(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    role: Literal["catalog", "publisher", "full_text", "trailer", "other"]
+    url: str = Field(min_length=1, max_length=2083)
+    primary: bool = Field(default=False, strict=True)
+
+    @field_validator("url")
+    @classmethod
+    def direct_page(cls, value):
+        from library import normalize
+
+        url, kind = normalize(value)
+        if kind == "video":
+            raise ValueError(
+                "Save a YouTube video as its own item to preserve playback and channel rules."
+            )
+        if len(url) > 2083:
+            raise ValueError("Normalized link too long.")
+        return url
+
+
+def isbn13(raw):
+    value = re.sub(r"[ -]", "", raw).upper()
+    if re.fullmatch(r"[0-9]{9}[0-9X]", value):
+        if sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(value)) % 11:
+            raise ValueError("Check the ISBN-10 check digit.")
+        stem = "978" + value[:9]
+    elif re.fullmatch(r"97[89][0-9]{10}", value):
+        stem = value[:12]
+    else:
+        raise ValueError("Enter an ISBN-10 or ISBN-13.")
+    digit = str(-sum(int(c) * (1 + 2 * (i % 2)) for i, c in enumerate(stem)) % 10)
+    if len(value) == 13 and value[-1] != digit:
+        raise ValueError("Check the ISBN-13 check digit.")
+    return stem + digit
+
+
+def doi_key(raw):
+    value = re.sub(r"^doi:\s*", "", raw, flags=re.I)
+    if re.match(r"^https?://(?:dx\.)?doi\.org/", value, re.I):
+        value = unquote(urlsplit(value).path[1:], errors="strict")
+    if not re.fullmatch(r"10\.[0-9]{4,9}/[^\s\x00-\x1f\x7f]+", value):
+        raise ValueError("Enter a DOI or a doi.org link.")
+    return value.lower()
+
+
+class Identity(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    unit: Literal[
+        "work", "edition", "version", "release", "album", "track", "series", "episode", "module"
+    ] = "work"
+    edition: str = Field(default="", max_length=120, pattern=r"^[^\x00-\x1f\x7f]*$")
+    isbn: str = Field(default="", max_length=32)
+    openlibrary_work: str = Field(default="", pattern="^(OL[1-9][0-9]{0,17}W)?$")
+    openlibrary_edition: str = Field(default="", pattern="^(OL[1-9][0-9]{0,17}M)?$")
+    doi: str = Field(default="", max_length=512)
+    sources: list[Source] = Field(default_factory=list, max_length=8)
+
+    @field_validator("isbn")
+    @classmethod
+    def isbn_key(cls, value):
+        return isbn13(value) if value else ""
+
+    @field_validator("doi")
+    @classmethod
+    def normalize_doi(cls, value):
+        return doi_key(value) if value else ""
+
+    @model_validator(mode="after")
+    def unique_sources(self):
+        if len({s.url for s in self.sources}) != len(self.sources):
+            raise ValueError("Use each source only once.")
+        if sum(s.primary for s in self.sources) > 1:
+            raise ValueError("Choose one primary link.")
+        return self
+
+    def stored(self):
+        return self.model_dump_json(exclude_defaults=True)
+
+    def qualifier(self):
+        parts = self.model_dump(exclude={"sources"}, exclude_defaults=True)
+        if self.edition:
+            parts["edition"] = " ".join(
+                unicodedata.normalize("NFC", self.edition).casefold().split()
+            )
+        return parts
+
+    def keys(self):
+        result = ["url:" + s.url for s in self.sources]
+        for name in ("isbn", "doi", "openlibrary_edition"):
+            if value := getattr(self, name):
+                result.append(name + ":" + value)
+        if self.openlibrary_work and not (
+            self.edition or self.isbn or self.openlibrary_edition or self.unit != "work"
+        ):
+            result.append("openlibrary_work:" + self.openlibrary_work)
+        return result
+
+    def validate_for(self, media_type, url, screen):
+        from library import imdb_title
+
+        allowed = {
+            "album": {"music"},
+            "track": {"music"},
+            "series": {"podcast", "tv_show"},
+            "episode": {"tv_show", "podcast"},
+            "module": {"course"},
+        }
+        if self.unit in allowed and media_type not in allowed[self.unit]:
+            raise ValueError("Choose a unit that matches this media type.")
+        if self.unit == "episode" and screen:
+            raise ValueError("A series match belongs on the series, not a single episode.")
+        if (
+            self.isbn or self.openlibrary_edition or self.openlibrary_work
+        ) and media_type != "book":
+            raise ValueError("ISBN and Open Library identifiers require a book.")
+        if self.doi and media_type != "paper":
+            raise ValueError("A paper DOI requires the paper media type.")
+        if url and any(s.url == url for s in self.sources):
+            raise ValueError("The original source is already attached.")
+        imdb = screen.imdb_id if screen else None
+        for link in [url, *(s.url for s in self.sources)]:
+            if not link:
+                continue
+            if title := imdb_title(link):
+                if imdb and title != imdb:
+                    raise ValueError("The IMDb IDs conflict. Review the work.")
+                imdb = title
+            parts = urlsplit(link)
+            host = (parts.hostname or "").lower().rstrip(".").removeprefix("www.")
+            if (
+                media_type == "paper"
+                and host in ("doi.org", "dx.doi.org")
+                and parts.path.startswith("/10.")
+            ):
+                self.bind("doi", doi_key(unquote(parts.path[1:], errors="strict")))
+            if media_type == "book" and host == "openlibrary.org":
+                if match := re.fullmatch(
+                    r"/(books|works)/(OL[1-9][0-9]{0,17}[MW])(?:/.*)?", parts.path
+                ):
+                    self.bind(
+                        "openlibrary_edition" if match[1] == "books" else "openlibrary_work",
+                        match[2],
+                    )
+                if match := re.fullmatch(r"/isbn/([0-9Xx-]+)/?", parts.path):
+                    self.bind("isbn", isbn13(match[1]))
+        if screen and imdb:
+            screen.imdb_id = imdb
+
+    def bind(self, field, value):
+        if getattr(self, field) and getattr(self, field) != value:
+            raise ValueError("Source identifiers conflict. Review the work.")
+        setattr(self, field, value)
+
+    def check_agent(self, previous=None):
+        old = previous or Identity()
+        if self.sources[: len(old.sources)] != old.sources or any(
+            s.primary and s not in old.sources for s in self.sources
+        ):
+            raise ValueError("Only the owner can remove or choose a primary source.")
+        if any(self.qualifier().get(k) != v for k, v in old.qualifier().items()):
+            raise ValueError("Only the owner can replace work identifiers.")
+
+
+def prepare(identity, media_type, url, screen):
+    result = identity.model_copy(deep=True)
+    result.validate_for(media_type, url, screen)
+    return Identity.model_validate(result.model_dump())
+
+
+def claims_json(raw, url):
+    keys = Identity.model_validate_json(raw).keys()
+    if url:
+        keys.append("url:" + url)
+    return json.dumps(keys)
+
+
+def install(db):
+    # Derived rows are regenerated on every insert, including recycle restores.
+    db.execute("""CREATE TABLE work_claims(
+        claim TEXT PRIMARY KEY, item_id INTEGER NOT NULL REFERENCES items ON DELETE CASCADE
+    ) WITHOUT ROWID""")
+    db.execute("CREATE INDEX claims_by_item ON work_claims(item_id)")
+    for event in ("INSERT", "UPDATE OF identity,url"):
+        db.execute(f"""CREATE TRIGGER claim_{event.split()[0]} AFTER {event} ON items
+        BEGIN
+            DELETE FROM work_claims WHERE item_id=NEW.id;
+            INSERT INTO work_claims SELECT value,NEW.id FROM json_each(work_claims_json(NEW.identity,NEW.url));
+        END""")
+
+
+class AmbiguousMatch(ValueError):
+    """These claims span multiple saved items and require owner review."""
+
+
+def find(db, keys, exclude_id=0):
+    if not keys:
+        return None
+    ids = db.execute(
+        """SELECT DISTINCT item_id FROM work_claims
+       WHERE claim IN (SELECT value FROM json_each(?)) AND item_id!=? LIMIT 2""",
+        (json.dumps(keys), exclude_id),
+    ).fetchall()
+    if len(ids) > 1:
+        raise AmbiguousMatch(
+            "Sources or identifiers belong to different items. Review before merging."
+        )
+    return ids[0] if ids else None
+
+
+def urls(identity, url):
+    return (["url:" + url] if url else []) + identity.keys()
+
+
+def url_owner(db, url):
+    row = find(db, ["url:" + url])
+    if row:
+        return row
+    host = urlsplit(url).hostname
+    if host in ("doi.org", "dx.doi.org", "openlibrary.org", "www.openlibrary.org"):
+        media_type = "book" if "openlibrary" in host else "paper"
+        return find(db, prepare(Identity(), media_type, url, None).keys())
+
+
+def validate_duplicate(db, item_id, identity):
+    saved = Identity.model_validate_json(
+        db.execute("SELECT identity FROM items WHERE id=?", (item_id,)).fetchone()[0]
+    )
+    if any(saved.qualifier().get(k) != v for k, v in identity.qualifier().items()):
+        raise ValueError(f"Review the different edition or identifiers on item #{item_id} first.")
+
+
+def source_block(policy, identity):
+    import catalog
+
+    return catalog.source_exclusion(policy, [s.model_dump() for s in identity.sources])

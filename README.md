@@ -46,14 +46,14 @@ installing it for the first time.
 
 ## Before updating an existing library
 
-This development build changes the SQLite schema to media-recs-core-30 for automatic local similarity updates. The app still uses
+This development build changes the SQLite schema to media-recs-core-31 for work identities and sources. The app still uses
 `YT_RECS_DB`, `~/.yt-recs` and `~/.config/yt-recs` for local paths. The archive
 format identifier remains `yt-recs/1`. First use the previous build
 to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-./start.py --update --database "$HOME/.yt-recs/media-library-30.sqlite3" --remember
+./start.py --update --database "$HOME/.yt-recs/media-library-31.sqlite3" --remember
 ```
 
 The launcher remembers the new path. In the new empty library choose
@@ -215,11 +215,52 @@ and prerequisites for courses. Earlier feedback stays editable if you change
 the media type. A dislike with **Weak acting** does not count as a dislike
 of the topic. Treat small counts as examples, not general preferences.
 
+## Identify a work and its sources
+
+Use **Identity and alternate sources** when adding or editing one item.
+You can start with just a title. Choose the unit you want to rate. For
+example, keep a translation separate from another edition of a book, a
+film separate from the book, and a track separate from its album. Use the
+edition or version field for a translation, release, course version, module
+number or episode number. A series match and its watched episodes belong
+on the series. Reset reading or course progress before changing editions.
+
+- Books accept an ISBN-10 or ISBN-13 with a valid check digit, an Open
+  Library work ID such as `OL10W` and an edition ID such as `OL19M`.
+  Different editions can share a work ID. Papers accept a DOI or DOI link.
+  Matching Open Library and DOI links can supply these IDs. Check the work
+  yourself. The app validates the format without contacting these providers.
+- Add up to eight alternate web links for the same item. Choose catalog,
+  publisher, full text, trailer or other. The primary link opens by default.
+  Without a preference, the original link wins, then the first alternate.
+  Only the original supplies automatic metadata. Keep YouTube videos as
+  separate items for channel rules and playback. Site exclusions also apply
+  to alternate links. Agents and portable exports can see these links.
+- On the item page, expand **Sources and duplicates** to inspect links,
+  change the primary link or remove an alternate in the editor. You can
+  detach an original page you added if the item has a title and no transcript.
+  This clears fetched metadata and keeps corrections and feedback. Original
+  recommendations and YouTube links stay attached.
+
+To combine duplicates, open the item to keep. Enter the other item's number
+from **Sources and duplicates** and select **Review merge**. Check both
+records before confirming. The kept item retains its title, original source
+and source metadata. Compatible feedback, tags, groups and links combine.
+The earlier queue position wins. Conflicting ratings, notes, progress or
+identifiers block the merge. Keep the item with recommendation history,
+a transcript or source corrections. Leave the items separate if both need
+to retain that information.
+
+Use **Recycle bin** to undo a merge before changing the combined record.
+Undo checks for conflicting changes and restores both items together.
+A portable archive includes identities and alternate links but omits undo
+history. Use a full backup to preserve it.
+
 ## Manage the library
 
 - The library opens in a thumbnail grid. Choose **List view** for compact
   rows. Click a cover or title to open a bookmarkable item page, including
-  works without a URL. Use **Open source** to visit the original in a new tab.
+  works without a URL. Use **Open source** to visit the primary link in a new tab.
   **Back to library** returns to your results. Browser Back and Forward
   also work. Opening an item clears bulk selection. When
   automatic requests are off, video cards show local artwork. Articles
@@ -684,6 +725,26 @@ batch you can also use `check_candidates` and `recommend_videos` with `videos`. 
 use only the local library. Verify availability and channel details
 separately. Never resubmit a blocked pick with different labels to evade a
 rule. The save checks current rules and duplicates again.
+
+### Work identities from agents
+
+Check `get_capabilities` for the current fields. Use the same optional
+`identity` object in `check_media_candidates` and `recommend_media`.
+For example, a book can include the following object.
+
+```json
+{
+  "unit": "edition",
+  "isbn": "9780306406157",
+  "sources": [{"role": "publisher", "url": "https://example.org/book"}]
+}
+```
+
+Use `get_item` to inspect `identity` and `primary_url`. On an authorized
+`edit_media` call, send the current edit version and the complete identity.
+Preserve existing fields and source order. You can fill missing IDs and
+append sources. Only the owner can replace IDs, choose a primary, remove
+links or merge items. A duplicate recommendation leaves feedback unchanged.
 
 ### Screen metadata from agents
 

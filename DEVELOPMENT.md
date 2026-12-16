@@ -29,6 +29,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
 | companion.py, web/public/assets/yt-recs.user.js | Owner-managed browser keys and explicit saves from YouTube |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
+| work_identity.py, work_merge.py | Identity validation, indexed source claims, owner merge review and undo |
 | library.py | Link identity, schema initialization, connection scope, shared inserts and item hydration |
 | sessions.py | Batch details, indexed session history, portable session validation and ID remapping |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
@@ -197,7 +198,7 @@ Import only the Lucide icons each component needs.
 `media.py` defines the classification shared by owners, agents and archives.
 The UI groups types in `web/media.js`. Store `media_type`, `creator` and
 `release_year` on the item. `kind` selects the transport. For a title-only
-work store a unique normalized key from type, title, creator and year.
+work store a unique normalized key from type, title, creator, year and any identity qualifiers.
 Use `media.work_key` on insert, edit, import and candidate lookup. For missing
 fields use the matched year, film director or TV series creator.
 Keep the original fields for display and editing. If an incoming match
@@ -339,7 +340,29 @@ stable release, introduce explicit schema versions and tested migrations.
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
-Schema media-recs-core-30 adds discovery.maintenance and discovery.wake_at.
+Schema media-recs-core-31 adds items.identity and work_claims. Store sparse
+validated JSON. Normalize ISBN-10 to ISBN-13, lowercase DOI strings and bind
+direct provider links in work_identity.prepare. Use the same prepared values
+before deriving a manual key, checking candidates or writing an archive.
+A normalized web URL, ISBN, Open Library edition ID or DOI belongs to one
+item. Claim an Open Library work ID only for an unqualified work. Keep the
+existing screen provider namespaces and IMDb matches for recommendation
+checks. Owners can keep independent sources for the same screen match.
+Never equate titles across linked works by fuzzy matching.
+
+Register work_claims_json on each writing connection. Triggers rebuild the
+claims for inserts, restores and changes to identity or url. Deletion
+cascades. Keep metadata and corrections independent. Primary selection
+affects navigation only. Preserve the original url or youtube_id as the
+lookup target. Use the shared exclusion check for alternate sites.
+
+Merge requires the digest of both reviewed snapshots. Recompute the plan
+in one write transaction and keep both snapshots in a merge receipt until
+owner undo or purge. Undo checks fields and relationships before releasing
+claims and restoring the second record. Never discard a recommendation or
+a referenced evidence item. Merge receipts are local to full backups.
+
+Schema media-recs-core-30 added discovery.maintenance and discovery.wake_at.
 The maintenance state records the owner's choice even if the library has
 no vectors. The deadline is a Unix timestamp for the next retry or the
 expiry of the current worker claim. Preserve both in full backups.
