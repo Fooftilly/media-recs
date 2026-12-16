@@ -32,7 +32,7 @@ function merge() {
         </p>
         <p>{{ side.url || side.youtube_id }} {{ side.provider }} {{ side.provider_id }}</p>
         <template v-for="(value, key) in side.identity" :key="key">
-          <p v-if="key !== 'sources' && key !== 'book' && key !== 'paper'">
+          <p v-if="!['sources', 'book', 'paper', 'music'].includes(key)">
             {{ key.replaceAll('_', ' ') }} · {{ value }}
           </p>
         </template>

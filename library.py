@@ -84,6 +84,8 @@ class MediaRecommendation(Recommendation, media.MatchedMedia):
 
     @property
     def work_creator(self):
+        if not self.creator and self.identity.music:
+            return self.identity.music.artists[0].name
         record = self.identity.paper or self.identity.book
         if not self.creator and record and record.authors:
             return record.authors[0]
@@ -623,7 +625,7 @@ class Library:
             "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
         db.create_function("work_claims_json", 2, works.claims_json, deterministic=True)
-        db.create_function("is_doi_link", 1, works.is_doi_link, deterministic=True)
+        db.create_function("manual_page", 1, works.manual_page, deterministic=True)
         db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
@@ -814,7 +816,7 @@ class Library:
                             work.stored(),
                             "manual"
                             if kind == "work"
-                            or (kind == "page" and (source == "agent" or works.is_doi_link(key)))
+                            or (kind == "page" and (source == "agent" or works.manual_page(key)))
                             else "queued",
                         ),
                     )

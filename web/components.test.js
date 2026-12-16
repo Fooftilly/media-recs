@@ -668,6 +668,14 @@ test('media navigation preserves filters but resets the result window and select
     expect(ui.query).toBe('')
     expect(ui.filters).toEqual({ media_type: 'music' })
     await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/media/music')
+    ui.filters.music_unit = 'album'
+    await navigate('film')
+    expect(ui.filters.media_type).toBe('film')
+    expect(new URLSearchParams(pageQuery(ui)).has('music_unit')).toBe(false)
+    await navigate('music')
+    expect(new URLSearchParams(pageQuery(ui)).get('music_unit')).toBe('album')
+    await flushPromises()
     for (const spec of [{ media_type: 'book' }, {}]) {
       await router.push('/item/7')
       applyView(ui, spec)

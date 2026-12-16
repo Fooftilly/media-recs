@@ -17,6 +17,7 @@ const privateFields = [
 ]
 const sharedFields = [
   'media_type',
+  'music_unit',
   'kind',
   'source',
   'status',

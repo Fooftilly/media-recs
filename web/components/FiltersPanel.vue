@@ -1,5 +1,5 @@
 <script setup>
-import { useLibrary, options, statusOptions } from '../useLibrary'
+import { useLibrary, options, statusOptions, activeFilters } from '../useLibrary'
 import { toRefs, ref, computed } from 'vue'
 import { creditLabel } from '../media'
 import LanguageFilter from './LanguageFilter.vue'
@@ -38,9 +38,12 @@ function setCaptions(value) {
 const name = ref('')
 function save(kind) {
   const spec = Object.fromEntries(
-    Object.entries({ ...ui.filters, query: ui.query, group_id: ui.group, sort: ui.sort }).filter(
-      ([, value]) => value || value === 0,
-    ),
+    Object.entries({
+      ...activeFilters(ui.filters),
+      query: ui.query,
+      group_id: ui.group,
+      sort: ui.sort,
+    }).filter(([, value]) => value || value === 0),
   )
   if (ui.filter !== 'all') spec.rating = ui.filter === 'pending' ? 'unrated' : ui.filter
   ui.run(async () => {
@@ -83,6 +86,14 @@ function reset() {
     :model-value="filters.status || ''"
     @update:model-value="filters.status = $event"
     :options="[{ id: '', label: 'All' }, ...statusOptions(filters.media_type)]"
+  />
+  <ChoiceButtons
+    v-if="filters.media_type === 'music' || (!filters.media_type && filters.music_unit)"
+    label="Music unit"
+    show-label
+    :model-value="filters.music_unit || ''"
+    @update:model-value="filters.music_unit = $event"
+    :options="[{ id: '', label: 'All' }, 'track', 'album', 'release']"
   />
   <div class="grid">
     <label>{{ creditLabel(filters.media_type) }}<input v-model.trim="filters.channel" /></label>

@@ -31,6 +31,9 @@ const ui = useLibrary()
 const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const poster = computed(
   () =>
+    (props.item.identity?.music &&
+      props.item.identity.music.entity !== 'recording' &&
+      (props.item.identity.music.release_id || props.item.identity.music.mbid)) ||
     props.item.identity?.book?.cover_id ||
     props.item.screen?.poster_path ||
     props.item.screen?.tvmaze_poster ||

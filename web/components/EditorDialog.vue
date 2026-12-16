@@ -1,4 +1,5 @@
 <script setup>
+import MusicLookup from './MusicLookup.vue'
 import PaperLookup from './PaperLookup.vue'
 import BookLookup from './BookLookup.vue'
 import ImportReview from './ImportReview.vue'
@@ -140,6 +141,17 @@ defineExpose({ show })
             /></label>
             <label>Year<input type="number" v-model.number="year" min="1" max="9999" /></label>
           </div>
+          <MusicLookup
+            v-if="
+              (mediaType === 'music' || identity.music) && (mode === 'edit' || urls.length <= 1)
+            "
+            :key="'music-' + generation"
+            :enabled="mediaType === 'music'"
+            v-model="identity"
+            v-model:title="title"
+            v-model:creator="creator"
+            v-model:year="year"
+          />
           <PaperLookup
             v-if="
               (mediaType === 'paper' || identity.paper) && (mode === 'edit' || urls.length <= 1)

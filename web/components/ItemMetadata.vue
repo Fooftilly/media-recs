@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { ChevronDown, RefreshCw, Pencil, Captions } from '@lucide/vue'
+import MusicDetails from './MusicDetails.vue'
 import PaperDetails from './PaperDetails.vue'
 import BookDetails from './BookDetails.vue'
 import ScreenDetails from './ScreenDetails.vue'
@@ -49,10 +50,16 @@ function refreshMetadata(item) {
     <summary>
       <ChevronDown /> Metadata
       <span
-        v-if="isScreen(item.media_type) || item.identity?.book || item.identity?.paper"
+        v-if="
+          isScreen(item.media_type) ||
+          item.identity?.music ||
+          item.identity?.book ||
+          item.identity?.paper
+        "
         class="state"
         >{{
           item.screen?.provider ||
+          item.identity?.music?.provider ||
           item.identity?.book?.provider ||
           item.identity?.paper?.provider ||
           'Manual'
@@ -62,6 +69,7 @@ function refreshMetadata(item) {
         ui.info.active === item.id ? 'Fetching' : item.metadata_status
       }}</span>
     </summary>
+    <MusicDetails v-if="item.identity?.music" :record="item.identity.music" />
     <PaperDetails v-if="item.identity?.paper" :record="item.identity.paper" />
     <BookDetails v-if="item.identity?.book" :record="item.identity.book" />
     <ScreenDetails v-if="item.screen" :record="item.screen" />

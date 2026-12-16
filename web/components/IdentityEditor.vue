@@ -30,6 +30,7 @@ function primary(index) {
         identity.sources.length ||
         identity.edition ||
         identity.isbn ||
+        identity.musicbrainz ||
         identity.doi ||
         identity.openlibrary_work ||
         identity.openlibrary_edition ||
@@ -63,6 +64,13 @@ function primary(index) {
           placeholder="OL…M"
       /></label>
     </template>
+    <label v-if="mediaType === 'music' || identity.musicbrainz"
+      >MusicBrainz identifier<input
+        v-model.trim="identity.musicbrainz"
+        placeholder="recording/… or release/…"
+        maxlength="50"
+        :readonly="!!identity.music"
+    /></label>
     <label v-if="mediaType === 'paper' || identity.doi"
       >DOI<input v-model.trim="identity.doi" maxlength="512" placeholder="10.…/…"
     /></label>

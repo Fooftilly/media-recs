@@ -263,6 +263,49 @@ minutes. See the [API guidelines](https://openlibrary.org/developers/api),
 [licensing notes](https://openlibrary.org/developers/licensing).
 Rights in individual contributions and images can vary.
 
+## Look up music
+
+Choose **Music** for music itself. Keep a review, interview or analysis in
+its original media category. To log music offline, enter the title and
+choose **Track**, **Album** or **Release** under **Identity and alternate
+sources**. Use the edition field to distinguish versions.
+
+Open **Find music on MusicBrainz** to compare matches. Check the search
+terms first. The app sends only the title and artist you enter. Viewing a
+track list sends the selected release ID. These owner requests work even
+when automatic requests are off. No account or key is needed.
+
+| What you want to rate | What to select |
+| --- | --- |
+| A performance across releases | **Recording** |
+| An album across editions | **Album group** |
+| A specific pressing, remaster or digital edition | **Specific release**, then **Use release** |
+| A track on that edition | **Specific release**, search by album title, then **View tracks** and **Use track** |
+
+Compare the artist, date, format, country, notes and identifier before
+choosing. A remaster can reuse a recording ID. The specific track has its
+own identifier. If the match is unclear or unavailable, keep a manual
+entry. Choosing a result sets the unit and identifier in the draft.
+Review any existing source links before saving. Library titles, artists,
+years, ratings and comments remain separate from provider data.
+
+Use **Music unit** on the Music page to filter tracks, albums or releases.
+Search includes catalog details. The artist filter uses the library credit
+or the first credited artist for non-video items. The published date
+filter uses the catalog year and duration uses the matched track or
+recording. Open **Metadata** for the artist and catalog links. **Remove
+music match** clears the snapshot and cover, keeping the identifier, unit,
+links and library fields. Edit the identifier separately if it was wrong.
+
+The server spaces [MusicBrainz searches](https://musicbrainz.org/doc/MusicBrainz_API)
+at least one second apart and caches results in memory for ten minutes.
+See the [data licenses](https://musicbrainz.org/doc/About/Data_License).
+With automatic requests on, the app checks the [Cover Art Archive](https://coverartarchive.org/)
+for a small front cover using the release or release group ID. A recording
+alone has no chosen cover. Missing art leaves the normal placeholder.
+Images remain subject to their owners’ rights. The app does not export
+image files or assume permission to redistribute them.
+
 ## Look up a paper
 
 Choose **Paper** for a single item. A title is enough to save it offline.
@@ -848,7 +891,7 @@ test a provider connection or rebuild the similarity index.
   the version in the MCP initialization response. To compare a checkout,
   run `.venv/bin/python -c "import capabilities; print(capabilities.BUILD)"`
   from its root. Restart the running server after an update.
-- `api_version` is the application contract revision, currently 3.
+- `api_version` is the application contract revision, currently 4.
   `schema_version` identifies the SQLite format the process expects.
   Neither value is the negotiated MCP protocol version.
 - Compare `operations`, `media_types` and `fields` with the client's cached
@@ -856,10 +899,10 @@ test a provider connection or rebuild the similarity index.
   tools and reconnect. Check `tools/list` for required fields and constraints.
   The report lists accepted field names and the owner-only actions. It does
   not grant additional permissions.
-- `providers` describes owner book, paper and screen lookups. TMDB configuration is
+- `providers` describes owner book, music, paper and screen lookups. TMDB configuration is
   `configured` for one saved entry, even when locked, `not_configured` for
   none, `ambiguous` for several, and `unavailable` if the local check fails.
-  Crossref, Open Library, TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
+  Crossref, MusicBrainz, Open Library, TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
   Agents can submit verified screen metadata without a local provider key.
 - `automatic_metadata` reflects the owner's automatic requests setting.
   `similarity` is `disabled` until the owner opts in. It reports `stale`
@@ -910,6 +953,22 @@ array of lowercase codes. Keep the identifiers consistent with source links.
 MCP checks the data locally. It cannot query the catalog. On an authorized
 edit, preserve the full identity and match from `get_item`. Compact results
 omit the description. Only the owner can remove a match.
+
+### Music metadata from agents
+
+Use the same verified `identity.music` in candidate checks and saves.
+Include `provider` set to `MusicBrainz`, `entity`, `mbid`, `title` and
+`artists` (a list of names paired with their `mbid` in objects with
+`name` and `mbid`). Set `identity.unit` to `track` for a `recording` or
+`track`, `album` for a `release-group`, and `release` for a specific
+`release`. A release track also requires `release_id`, `recording_id`,
+`album`, positive integer `disc` and string `number`. Use `length_ms` for
+a known track or recording length. The app binds `identity.musicbrainz`
+to the entity and UUID joined by a slash. Do not invent identifiers.
+
+Use the `music_unit` filter to find tracks, albums or releases. MCP cannot
+search the provider. Preserve the complete identity and artist IDs from
+`get_item` on an authorized edit. The owner chooses any replacement match.
 
 ### Paper metadata from agents
 

@@ -18,11 +18,24 @@ const props = defineProps({ detail: Boolean, item: { type: Object, required: tru
 const editing = ref(false)
 const { show } = ui
 function byline(item) {
-  if (isScreen(item.media_type) || item.identity?.book || item.identity?.paper)
+  if (
+    isScreen(item.media_type) ||
+    item.identity?.music ||
+    item.identity?.book ||
+    item.identity?.paper
+  )
     return [
-      mediaLabels[item.media_type],
+      item.identity?.music
+        ? {
+            recording: 'Recording',
+            track: 'Track',
+            'release-group': 'Album group',
+            release: 'Release',
+          }[item.identity.music.entity]
+        : mediaLabels[item.media_type],
       item.work_credit || (!item.youtube_id && item.metadata.author) || item.screen?.network,
       item.release_year ||
+        item.identity?.music?.year ||
         item.identity?.book?.year ||
         item.identity?.paper?.year ||
         item.screen?.year,

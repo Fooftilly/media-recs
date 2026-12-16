@@ -36,7 +36,7 @@ function detach() {
       {{ source.url === item.primary_url ? ' · Primary' : '' }}
     </p>
     <p v-for="(value, key) in item.identity" :key="key">
-      <template v-if="key !== 'sources' && key !== 'book' && key !== 'paper'"
+      <template v-if="!['sources', 'book', 'paper', 'music'].includes(key)"
         >{{ key.replaceAll('_', ' ') }} · {{ value }}</template
       >
     </p>

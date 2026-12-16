@@ -34,6 +34,7 @@ def running_versions():
         "library",
         "management",
         "media",
+        "musicbrainz",
         "organizer",
         "reports",
         "semantics",
@@ -47,7 +48,7 @@ def running_versions():
 
 
 BUILD, SCHEMA = running_versions()
-API_VERSION = 3
+API_VERSION = 4
 
 
 def report(library, operations):
@@ -69,6 +70,7 @@ def report(library, operations):
             "identity": list(work_identity.Identity.model_fields),
             "book": list(work_identity.BookMatch.model_fields),
             "paper": list(work_identity.PaperMatch.model_fields),
+            "music": list(work_identity.MusicMatch.model_fields),
             "source": list(work_identity.Source.model_fields),
             "screen": list(media.ScreenMatch.model_fields),
             "season": list(media.Season.model_fields),
@@ -95,6 +97,7 @@ def report(library, operations):
             "requires_owner_request_and_edit_version": ["edit_media", "recycle_media"],
         },
         "providers": {
+            "MusicBrainz": {"configuration": "not_required", "connectivity": "not_verified"},
             "Crossref": {"configuration": "not_required", "connectivity": "not_verified"},
             "Open Library": {"configuration": "not_required", "connectivity": "not_verified"},
             "TMDB": {"configuration": tmdb, "connectivity": "not_verified"},

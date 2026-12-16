@@ -30,12 +30,18 @@ export function statusOptions(type) {
   )
 }
 
+// Keep the choice when navigating away, but don't apply it to other media or saved views.
+export function activeFilters(filters) {
+  if (!filters.music_unit || !filters.media_type || filters.media_type === 'music') return filters
+  return { ...filters, music_unit: undefined }
+}
+
 export function pageQuery(ui, page = ui.page, span = ui.span) {
   const params = new URLSearchParams({ page, size: ui.batchSize, sort: ui.sort })
   if (span > 1) params.set('span', span)
   if (ui.filter !== 'all') params.set('rating', ui.filter === 'pending' ? 'unrated' : ui.filter)
   for (const [k, v] of Object.entries({
-    ...ui.filters,
+    ...activeFilters(ui.filters),
     group_id: ui.group,
     query: ui.query.trim(),
   }))

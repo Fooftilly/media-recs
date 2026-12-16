@@ -273,10 +273,10 @@ def prepare_record(entry, mode, batches):
             raise ValueError("A manual refresh must be queued.")
         if mode != "restore":
             record.next_refresh = 0
-    # DOI resolvers and agent pages have no automatic source lookup.
+    # Catalog links and agent pages have no automatic source lookup.
     if (
         kind == "page"
-        and (record.source == "agent" or works.is_doi_link(key))
+        and (record.source == "agent" or works.manual_page(key))
         and record.next_refresh != -1
         and record.metadata_status == "queued"
     ):

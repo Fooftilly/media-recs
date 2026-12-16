@@ -11,6 +11,7 @@ from urllib.parse import quote
 import httpx
 
 from media import ScreenMatch
+from musicbrainz import UUID, MusicMatch
 
 MAX_CONCURRENT = 4
 DEADLINE = 5.0
@@ -33,14 +34,32 @@ def poster_url(screen):
         return f"https://upload.wikimedia.org/wikipedia/commons/thumb/{digest[0]}/{digest[:2]}/{file}/330px-{file}"
 
 
+ARCHIVE_IMAGE = re.compile(
+    rf"https?://(?:archive\.org/download/|s3\.us\.archive\.org/|"
+    rf"(?:ia|dn)[0-9]+\.(?:us|ca)\.archive\.org/[0-9]+/items/)"
+    rf"mbid-({UUID})/mbid-\1-[0-9]+-250\.jpg"
+)
+
+
+def music_cover(raw):
+    record = MusicMatch.model_validate_json(raw)
+    if record.entity == "recording":
+        return None
+    kind = "release-group" if record.entity == "release-group" else "release"
+    return f"https://coverartarchive.org/{kind}/{record.release_id or record.mbid}/front-250"
+
+
 def eligible_image(library, item_id):
     with library.connect() as db:
         row = db.execute(
-            """SELECT youtube_id,screen,json_extract(identity,'$.book.cover_id') FROM items WHERE id=?
+            """SELECT youtube_id,screen,json_extract(identity,'$.book.cover_id'),
+                      json_extract(identity,'$.music') FROM items WHERE id=?
                AND (SELECT automatic FROM settings WHERE id=1)""",
             (item_id,),
         ).fetchone()
     if row:
+        if row[3] and (cover := music_cover(row[3])):
+            return cover
         if type(row[2]) is int and 0 < row[2] <= 2147483647:
             return f"https://covers.openlibrary.org/b/id/{row[2]}-M.jpg?default=false"
         if saved := json.loads(row["screen"]):
@@ -56,6 +75,8 @@ class Thumbnails:
     def __init__(self, library):
         self.library = library
         self.covers = OrderedDict()
+        self.artwork = asyncio.Lock()
+        self.artwork_pause = 0
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
         self.client = httpx.AsyncClient(
             headers={
@@ -74,39 +95,75 @@ class Thumbnails:
                 url = await asyncio.to_thread(eligible_image, self.library, item_id)
                 if not url:
                     return None
-                if not url.startswith("https://covers.openlibrary.org/"):
-                    return await self._download(url)
-                cached = self.covers.get(url)
-                if cached and cached[0] > time.monotonic():
-                    self.covers.move_to_end(url)
-                    return cached[1]
-                result = await self._download(url)
-                self.covers[url] = (time.monotonic() + 600, result)
-                if len(self.covers) > 32:
-                    self.covers.popitem(last=False)
-                return result
+                if url.startswith("https://coverartarchive.org/"):
+                    async with self.artwork:
+                        if url != await asyncio.to_thread(eligible_image, self.library, item_id):
+                            return None
+                        return await self._cover(url, item_id)
+                if url.startswith("https://covers.openlibrary.org/"):
+                    return await self._cover(url)
+                return await self._download(url)
         except (TimeoutError, httpx.HTTPError, OSError) as exc:
             raise ThumbnailUnavailable from exc
 
+    async def _cover(self, url, item_id=None):
+        cached = self.covers.get(url)
+        if cached and cached[0] > time.monotonic():
+            self.covers.move_to_end(url)
+            return cached[1]
+        if item_id is None:
+            result = await self._download(url)
+        else:
+            if time.monotonic() < self.artwork_pause:
+                raise ThumbnailUnavailable
+            result = await self._artwork(item_id, url)
+        self.covers[url] = (time.monotonic() + 600, result)
+        if len(self.covers) > 32:
+            self.covers.popitem(last=False)
+        return result
+
+    async def _artwork(self, item_id, original):
+        # Only follow a documented small cover on Internet Archive image hosts.
+        url = original
+        release = original.split("/")[4] if "/release/" in original else None
+        for _ in range(4):
+            async with self.client.stream("GET", url) as response:
+                if response.status_code in (429, 503):
+                    self.artwork_pause = time.monotonic() + 60
+                if not response.is_redirect:
+                    return await self._image(response, url)
+                target = response.headers.get("location", "")
+            match = ARCHIVE_IMAGE.fullmatch(target)
+            if not match or (release and match[1] != release):
+                return None
+            release = match[1]
+            if original != await asyncio.to_thread(eligible_image, self.library, item_id):
+                raise ThumbnailUnavailable
+            url = target.replace("http://", "https://", 1)
+        return None
+
     async def _download(self, url):
         async with self.client.stream("GET", url) as response:
-            if response.status_code in (408, 429) or response.status_code >= 500:
-                raise ThumbnailUnavailable
-            if (
-                response.status_code != 200
-                or (
-                    response.headers.get("content-type") != "image/jpeg"
-                    and not (
-                        url.startswith("https://upload.wikimedia.org/")
-                        and response.headers.get("content-type") == "image/png"
-                    )
+            return await self._image(response, url)
+
+    async def _image(self, response, url):
+        if response.status_code in (408, 429) or response.status_code >= 500:
+            raise ThumbnailUnavailable
+        if (
+            response.status_code != 200
+            or (
+                response.headers.get("content-type") != "image/jpeg"
+                and not (
+                    url.startswith("https://upload.wikimedia.org/")
+                    and response.headers.get("content-type") == "image/png"
                 )
-                or response.headers.get("content-encoding", "identity") != "identity"
-            ):
+            )
+            or response.headers.get("content-encoding", "identity") != "identity"
+        ):
+            return None
+        data = bytearray()
+        async for chunk in response.aiter_raw():
+            if len(data) + len(chunk) > MAX_BYTES:
                 return None
-            data = bytearray()
-            async for chunk in response.aiter_raw():
-                if len(data) + len(chunk) > MAX_BYTES:
-                    return None
-                data.extend(chunk)
-            return (response.headers["content-type"], bytes(data)) if data else None
+            data.extend(chunk)
+        return (response.headers["content-type"], bytes(data)) if data else None
