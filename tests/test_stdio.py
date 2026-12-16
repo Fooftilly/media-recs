@@ -27,7 +27,12 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             stdio_client(server) as streams,
             ClientSession(*streams) as client,
         ):
-            await client.initialize()
+            info = await client.initialize()
+            self.assertIn("get_capabilities", info.instructions)
+            capabilities = await client.call_tool("get_capabilities", {})
+            self.assertFalse(capabilities.is_error, capabilities.content)
+            self.assertEqual(capabilities.structured_content["build"], info.server_info.version)
+            self.assertEqual(capabilities.structured_content["application"], info.server_info.name)
             reply = await client.call_tool("sample_preferences", {"tag": "Steelmaking"})
             self.assertFalse(reply.is_error, reply.content)
             rows = reply.structured_content["result"]

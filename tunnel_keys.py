@@ -34,14 +34,14 @@ def _request(action, tunnel, secret=b""):
     return _run(command, secret)
 
 
-def _run(command, secret=b""):
+def _run(command, secret=b"", *, timeout=30):
     try:
         return subprocess.run(
             command,
             input=secret,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=30,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -49,7 +49,7 @@ def _run(command, secret=b""):
         return None
 
 
-def _matches(tunnel, *, default=False):
+def _matches(tunnel, *, default=False, timeout=30):
     # SearchItems returns object paths only. The service lists unlocked and
     # locked items separately. The default collection returns one list.
     if not available():
@@ -68,7 +68,8 @@ def _matches(tunnel, *, default=False):
             "a{ss}",
             "3",
             *_attributes(tunnel),
-        ]
+        ],
+        timeout=timeout,
     )
     if result is None or result.returncode:
         return None
@@ -87,9 +88,18 @@ def _matches(tunnel, *, default=False):
     return [path for group in groups for path in group]
 
 
+def tmdb_configuration(*, timeout=30):
+    # SearchItems includes locked entries. Never retrieve or unlock one for a status read.
+    matches = _matches(TMDB, timeout=timeout)
+    if matches is None:
+        return "unavailable"
+    if not matches:
+        return "not_configured"
+    return "configured" if len(matches) == 1 else "ambiguous"
+
+
 def tmdb_configured():
-    # Inspect paths only. Opening the editor must never prompt for an unlock.
-    return len(_matches(TMDB) or []) == 1
+    return tmdb_configuration() == "configured"
 
 
 def lookup(tunnel):

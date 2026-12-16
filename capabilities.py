@@ -1,0 +1,94 @@
+"""Public MCP contract and local readiness, independent of any saved media."""
+
+import hashlib
+import re
+from pathlib import Path
+from typing import get_args
+
+import management
+import media
+import semantics
+import tunnel_keys
+from library import MediaRecommendation, Recommendation
+from sessions import SessionDetails
+
+
+def running_versions():
+    # Snapshot once at import. An update on disk must not relabel a running server.
+    root = Path(__file__).parent
+    schema = (root / "schema.version").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"media-recs-core-[0-9]{1,6}", schema):
+        raise ValueError("Invalid schema version.")
+    digest = hashlib.sha256(schema.encode())
+    # Hash only application sources. Never inspect Git, machine settings or the library.
+    for name in (
+        "agents",
+        "app",
+        "capabilities",
+        "access",
+        "browse",
+        "catalog",
+        "discovery",
+        "insights",
+        "library",
+        "management",
+        "media",
+        "organizer",
+        "reports",
+        "semantics",
+        "sessions",
+        "taste",
+        "tunnel_keys",
+    ):
+        digest.update((root / f"{name}.py").read_bytes())
+    return "dev-" + digest.hexdigest()[:16], schema
+
+
+BUILD, SCHEMA = running_versions()
+API_VERSION = 1
+
+
+def report(library, operations):
+    tmdb = tunnel_keys.tmdb_configuration(timeout=1)
+    with library.connect() as db:
+        automatic = db.execute("SELECT automatic FROM settings WHERE id=1").fetchone()[0]
+        similarity = semantics.readiness(db)
+    return {
+        "application": "media-recs",
+        "build": BUILD,
+        "api_version": API_VERSION,
+        "schema_version": SCHEMA,
+        "media_types": list(get_args(media.MediaType)),
+        "operations": operations,
+        "fields": {
+            "recommend_media": list(MediaRecommendation.model_fields),
+            "recommend_videos": list(Recommendation.model_fields),
+            "edit_media": list(management.AgentChanges.model_fields),
+            "screen": list(media.ScreenMatch.model_fields),
+            "season": list(media.Season.model_fields),
+            "session": list(SessionDetails.model_fields),
+        },
+        "permissions": {
+            "owner_only": [
+                "rating",
+                "favorite",
+                "status",
+                "user_comment",
+                "feedback",
+                "progress",
+                "watched_episodes",
+                "restore",
+                "permanent_delete",
+                "provider_lookup",
+                "manage_similarity",
+            ],
+            "requires_owner_request_and_edit_version": ["edit_media", "recycle_media"],
+        },
+        "providers": {
+            "TMDB": {"configuration": tmdb, "connectivity": "not_verified"},
+            "TVmaze": {"configuration": "not_required", "connectivity": "not_verified"},
+            "Wikidata": {"configuration": "not_required", "connectivity": "not_verified"},
+        },
+        "automatic_metadata": "enabled" if automatic else "disabled",
+        "similarity": similarity,
+    }

@@ -52,6 +52,22 @@ read because it can create a playback row. The owner can clamp stale pages.
 MCP returns an empty page past the end to prevent repeating the last batch.
 Return compact identities and progress to MCP without owner dashboard data.
 
+Register MCP tools with the local `@tool()` decorator in `agents.build_mcp`.
+Use `@tool(mutation=True)` for writes. The declaration drives audit transactions,
+the SDK read-only hint and the operation list in `get_capabilities`. Keep
+argument names and nested field lists aligned with the registered input
+schemas. Expose only the agent models for writes. The tests compare the
+report with `tools/list` and check the expected write boundary.
+
+`capabilities.BUILD` is a short digest of selected MCP sources and the schema
+marker, captured at import. Include new MCP implementation files in the
+digest. Bump `API_VERSION` when the application contract changes independently
+of SQLite. Keep readiness live and bounded. Use only the automatic setting
+and an existence check for local vectors. Check TMDB configuration with the
+local Secret Service metadata query and a one-second timeout. Never return
+helper output, private identifiers, local paths or library records. Never
+fetch a secret, contact a provider or run index maintenance for this read.
+
 Only the owner app mounts management and transfer routes. Never share the
 owner key with an agent. A named credential authenticates MCP and is checked
 again by digest inside the tool transaction. Local shared-key and stdio

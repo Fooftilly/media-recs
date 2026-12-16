@@ -28,6 +28,7 @@ class AccessTests(LibraryCase):
             {
                 "lookup",
                 "lookup_many",
+                "get_capabilities",
                 "get_recommendation_context",
                 "sample_preferences",
                 "create_group",
