@@ -27,6 +27,11 @@ class TransferTests(LibraryCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.db.items()[0]["url"], PAGE)
 
+    def test_direct_csv_import_decodes_array_tags(self):
+        body = dict(format="csv", text='url,tags\nhttps://example.org/test,"[""Alpha"",""Beta""]"')
+        self.owner.post("/import", json=body).raise_for_status()
+        self.assertEqual(self.db.items()[0]["tags"], ["Alpha", "Beta"])
+
     def test_bulk_and_transfer(self):
         self.owner.post(
             "/items", json={"urls": [PAGE, VIDEO], "rating": "like", "tags": ["A", "B"]}

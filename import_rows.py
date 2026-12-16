@@ -197,8 +197,6 @@ def convert(source, entry, index, raw):
     if source.mode == "likes":
         entry["rating"] = "like"
     entry["status"] = entry.get("status") or "pending"
-    if isinstance(entry.get("tags"), str):
-        entry["tags"] = [s.strip() for s in entry["tags"].split(",") if s.strip()]
     identity = entry.setdefault("identity", {})
     for key in IDS:
         if key in entry:
@@ -237,8 +235,8 @@ def parse(source):
                 entry["url"] = entry["url"] or library.WATCH_PREFIX + video
                 if library.normalize(entry["url"]) != (video, "video"):
                     raise ValueError("Check the YouTube ID and URL. They must match.")
-            if not archive and len(entry.get("tags", [])) > 25:
-                raise ValueError("Choose up to 25 tags.")
+            if not archive and "tags" in entry:
+                entry["tags"] = transfer.external_tags(entry["tags"])
             if not entry.get("url") and not entry.get("title"):
                 raise ValueError("Supply a URL or a title and media type.")
             record, kind, key, manual = transfer.prepare_record(entry, source.mode, sessions)
