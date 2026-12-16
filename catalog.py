@@ -13,7 +13,7 @@ from media import READING, MediaFilter, ReviewStatus, ScreenMatch
 from taste import CHOICES
 
 # Agent pages require an explicit owner request. Title-only works skip the link queue.
-AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner'))"
+AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner' AND NOT is_doi_link(url)))"
 
 # Only read queries accept the virtual Ungrouped section.
 GroupScope = int | Literal["ungrouped"] | None
@@ -229,10 +229,12 @@ def criteria(filters, query):
         tests.append(f"""CASE WHEN {SCREEN_WORK} THEN
             screen_language_matches(json_extract(screen,'$.language'),?)
             OR ? IN (SELECT value FROM json_each(screen,'$.language_codes'))
+            WHEN json_type(identity,'$.paper')='object' THEN
+                screen_language_matches(json_extract(identity,'$.paper.language'),?)
             WHEN json_type(identity,'$.book')='object' THEN
                 EXISTS(SELECT 1 FROM json_each(identity,'$.book.languages') WHERE screen_language_matches(value,?))
             ELSE instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1 END""")
-        args.extend([language, language, language, language + "-"])
+        args.extend([language, language, language, language, language + "-"])
     if filters.live_status:
         tests.append(f"json_extract({meta},'$.live_status')=?")
         args.append(filters.live_status)
@@ -246,10 +248,17 @@ def criteria(filters, query):
         tests.append(f"""(channel_key(?)=channel_key({channel_field("channel")})
                        OR ?={channel_field("channel_id")})""")
         args.extend([filters.channel, filters.channel.strip()])
-    field = "created" if filters.date_field == "added" else f"json_extract({meta},'$.published')"
     for op, day in [(">=", filters.since), ("<=", filters.until)]:
         if day:
-            tests.append(f"date({field}){op}?")
+            if filters.date_field == "added":
+                tests.append(f"date(created){op}?")
+            else:
+                # A partial date matches any overlapping day in its month or year.
+                published = "json_extract(identity,'$.paper.published')"
+                tests.append(f"""CASE WHEN json_type(identity,'$.paper')='object'
+                    THEN nullif({published},''){op}substr(?,1,length({published}))
+                    ELSE date(json_extract({meta},'$.published')){op}? END""")
+                args.append(day.isoformat())
             args.append(day.isoformat())
     if query is not None:
         words = search_words(query)
@@ -281,6 +290,7 @@ OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
 WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
     THEN nullif(json_extract(screen,'$.director'),'')
     WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'')
+    WHEN media_type='paper' THEN json_extract(identity,'$.paper.authors[0]')
     WHEN media_type='book' THEN json_extract(identity,'$.book.authors[0]') END)"""
 
 
@@ -493,6 +503,8 @@ def compact(item):
     }
     if item.get("identity"):
         data["identity"] = dict(item["identity"])
+        if paper := item["identity"].get("paper"):
+            data["identity"]["paper"] = {k: v for k, v in paper.items() if k != "abstract"}
         if book := item["identity"].get("book"):
             data["identity"]["book"] = {k: v for k, v in book.items() if k != "description"}
         data["primary_url"] = item["primary_url"]

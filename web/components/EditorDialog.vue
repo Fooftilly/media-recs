@@ -1,4 +1,5 @@
 <script setup>
+import PaperLookup from './PaperLookup.vue'
 import BookLookup from './BookLookup.vue'
 import ImportReview from './ImportReview.vue'
 import IdentityEditor from './IdentityEditor.vue'
@@ -139,6 +140,18 @@ defineExpose({ show })
             /></label>
             <label>Year<input type="number" v-model.number="year" min="1" max="9999" /></label>
           </div>
+          <PaperLookup
+            v-if="
+              (mediaType === 'paper' || identity.paper) && (mode === 'edit' || urls.length <= 1)
+            "
+            :key="'paper-' + generation"
+            :enabled="mediaType === 'paper'"
+            :original="(mode === 'edit' ? selected.url : urls[0]) || ''"
+            v-model="identity"
+            v-model:title="title"
+            v-model:creator="creator"
+            v-model:year="year"
+          />
           <BookLookup
             v-if="(mediaType === 'book' || identity.book) && (mode === 'edit' || urls.length <= 1)"
             :key="'book-' + generation"

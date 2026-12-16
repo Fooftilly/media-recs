@@ -38,6 +38,10 @@ Compare the running build, operations and fields with the client tool list. Refr
 mismatch. Never guess missing fields. Owner provider configuration does not verify connectivity
 or grant lookup permission. Use find_similar only when the local index is ready.
 Check identity and primary_url on get_item. Verify editions and all alternate sources.
+For papers use identity.paper with provider "Crossref", doi, title and verified bibliographic
+fields. Include authors, publication, article_type and published at the known precision.
+Use a separate record for a correction or preprint with its own DOI. Do not supply an abstract
+on new picks. Preserve existing abstracts during authorized edits using get_item.
 For books use identity.book only for verified Open Library data. Include provider "Open Library",
 work_id, title and known authors. Use edition_id for an edition and its ISBN, languages and
 publisher. Supply numeric cover_id only. Retain existing identifiers, match and source links.

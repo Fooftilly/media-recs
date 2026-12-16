@@ -26,7 +26,7 @@ class CapabilityTests(LibraryCase):
         self.assertEqual(info["application"], "media-recs")
         self.assertEqual(info["schema_version"], Path("schema.version").read_text().strip())
         self.assertRegex(info["build"], r"^dev-[0-9a-f]{16}$")
-        self.assertEqual(info["api_version"], 2)
+        self.assertEqual(info["api_version"], 3)
         self.assertEqual(set(info["operations"]), set(tools))
         writes = {
             "recommend_media",
@@ -48,6 +48,9 @@ class CapabilityTests(LibraryCase):
             ("recommend_videos", "Recommendation", "recommend_videos"),
             ("edit_media", "AgentChanges", "edit_media"),
             ("recommend_media", "ScreenMatch", "screen"),
+            ("recommend_media", "PaperMatch", "paper"),
+            ("check_media_candidates", "PaperMatch", "paper"),
+            ("edit_media", "PaperMatch", "paper"),
             ("recommend_media", "BookMatch", "book"),
             ("check_media_candidates", "BookMatch", "book"),
             ("edit_media", "BookMatch", "book"),
@@ -64,7 +67,10 @@ class CapabilityTests(LibraryCase):
         self.assertEqual(
             set(info["providers"]),
             set(schema["ScreenMatch"]["properties"]["provider"]["enum"])
-            | {schema["BookMatch"]["properties"]["provider"]["const"]},
+            | {
+                schema[provider]["properties"]["provider"]["const"]
+                for provider in ("BookMatch", "PaperMatch")
+            },
         )
         self.assertNotIn("watched_episodes", info["fields"]["screen"])
         self.assertIn("permanent_delete", info["permissions"]["owner_only"])

@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from babel import Locale
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from work_identity import Identity
+from work_identity import Identity, is_doi_link
 
 MediaType = Literal[
     "video",
@@ -206,11 +206,13 @@ class OwnerMedia(MatchedMedia):
     screen: ScreenDetails | None = None
 
 
-def classify(value, kind):
+def classify(value, kind, url=None):
     if value:
         return value
     if kind == "work":
         raise ValueError("Choose a media type for an item without a link.")
+    if kind == "page" and is_doi_link(url):
+        return "paper"
     return "video" if kind == "video" else "web"
 
 

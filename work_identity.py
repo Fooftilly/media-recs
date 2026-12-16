@@ -3,6 +3,7 @@
 import json
 import re
 import unicodedata
+from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -51,13 +52,57 @@ def isbn13(raw):
     return stem + digit
 
 
+def is_doi_link(url):
+    if not url or "doi.org" not in url.lower():
+        return False
+    parts = urlsplit(url)
+    return provider_host(parts) in ("doi.org", "dx.doi.org") and parts.path.startswith("/10.")
+
+
 def doi_key(raw):
     value = re.sub(r"^doi:\s*", "", raw, flags=re.I)
-    if re.match(r"^https?://(?:dx\.)?doi\.org/", value, re.I):
-        value = unquote(urlsplit(value).path[1:], errors="strict")
+    if re.match(r"^https?://(?:(?:dx|www)\.)?doi\.org\.?/", value, re.I):
+        path = urlsplit(value).path[1:]
+        if re.search(r"%(?![0-9a-fA-F]{2})", path):
+            raise ValueError("Malformed DOI URL encoding.")
+        value = unquote(path, errors="strict")
     if not re.fullmatch(r"10\.[0-9]{4,9}/[^\s\x00-\x1f\x7f]+", value):
         raise ValueError("Enter a DOI or a doi.org link.")
+    if any(part in (".", "..") for part in value.split("/")) or len(value.lower()) > 512:
+        raise ValueError("Check the DOI suffix and length.")
     return value.lower()
+
+
+class PaperMatch(BaseModel):
+    """Bibliographic snapshot for a single DOI. Links remain in Identity.sources."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    provider: Literal["Crossref"]
+    doi: str = Field(min_length=1, max_length=512)
+    title: str = Field(min_length=1, max_length=500)
+    authors: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=50
+    )
+    publication: str = Field(default="", max_length=300)
+    publisher: str = Field(default="", max_length=200)
+    article_type: str = Field(default="", pattern=r"^([a-z][a-z0-9-]{0,63})?$")
+    published: str = Field(default="", pattern=r"^([0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?)?$")
+    year: int | None = Field(default=None, strict=True, ge=1, le=9999)
+    language: str = Field(default="", pattern=r"^([a-z]{2,3}(-[a-z0-9]{2,8})?)?$")
+    abstract: str = Field(default="", max_length=6000)
+
+    @model_validator(mode="after")
+    def validate_record(self):
+        self.doi = doi_key(self.doi)
+        if self.published:
+            # Check the calendar without assigning a precision the source did not give.
+            stamp = date.fromisoformat(self.published + "-01" * (2 - self.published.count("-")))
+            if self.year and self.year != stamp.year:
+                raise ValueError("Publication date and year disagree.")
+            self.year = stamp.year
+        elif self.year:
+            self.published = f"{self.year:04d}"
+        return self
 
 
 class BookMatch(BaseModel):
@@ -97,6 +142,7 @@ class BookMatch(BaseModel):
 
 class Identity(BaseModel):
     book: BookMatch | None = None
+    paper: PaperMatch | None = None
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     unit: Literal[
         "work", "edition", "version", "release", "album", "track", "series", "episode", "module"
@@ -130,7 +176,7 @@ class Identity(BaseModel):
         return self.model_dump_json(exclude_defaults=True)
 
     def qualifier(self):
-        parts = self.model_dump(exclude={"sources", "book"}, exclude_defaults=True)
+        parts = self.model_dump(exclude={"sources", "book", "paper"}, exclude_defaults=True)
         if self.edition:
             parts["edition"] = " ".join(
                 unicodedata.normalize("NFC", self.edition).casefold().split()
@@ -158,6 +204,10 @@ class Identity(BaseModel):
             "episode": {"tv_show", "podcast"},
             "module": {"course"},
         }
+        if self.paper:
+            if media_type != "paper":
+                raise ValueError("Crossref matches require the paper media type.")
+            self.bind("doi", self.paper.doi)
         if self.book:
             if media_type != "book":
                 raise ValueError("Open Library matches require the book media type.")
@@ -188,12 +238,8 @@ class Identity(BaseModel):
                 imdb = title
             parts = urlsplit(link)
             host = provider_host(parts)
-            if (
-                media_type == "paper"
-                and host in ("doi.org", "dx.doi.org")
-                and parts.path.startswith("/10.")
-            ):
-                self.bind("doi", doi_key(unquote(parts.path[1:], errors="strict")))
+            if media_type == "paper" and is_doi_link(link):
+                self.bind("doi", doi_key("https://doi.org" + parts.path))
             if media_type == "book" and host == "openlibrary.org":
                 if match := re.fullmatch(
                     r"/(books|works)/(OL[1-9][0-9]{0,17}[MW])(?:/.*)?", parts.path
@@ -218,6 +264,10 @@ class Identity(BaseModel):
         if previous is not None and previous.unit != self.unit:
             raise ValueError("Only the owner can change the work unit.")
         old = previous or Identity()
+        if old.paper and not self.paper:
+            raise ValueError("Only the owner can remove the Crossref match.")
+        if self.paper and self.paper.abstract != (old.paper.abstract if old.paper else ""):
+            raise ValueError("Only the owner can change an abstract.")
         if old.book and not self.book:
             raise ValueError("Only the owner can remove the book match.")
         if self.sources[: len(old.sources)] != old.sources or any(

@@ -84,8 +84,9 @@ class MediaRecommendation(Recommendation, media.MatchedMedia):
 
     @property
     def work_creator(self):
-        if not self.creator and self.identity.book and self.identity.book.authors:
-            return self.identity.book.authors[0]
+        record = self.identity.paper or self.identity.book
+        if not self.creator and record and record.authors:
+            return record.authors[0]
         if self.creator or not self.screen:
             return self.creator
         return self.screen.created_by if self.screen.is_tv else self.screen.director
@@ -622,6 +623,7 @@ class Library:
             "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
         db.create_function("work_claims_json", 2, works.claims_json, deterministic=True)
+        db.create_function("is_doi_link", 1, works.is_doi_link, deterministic=True)
         db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
@@ -745,15 +747,16 @@ class Library:
                         raise ValueError(f"Link {index}: {exc}") from None
                 if kind == "page":
                     bind_imdb(screen, key)
+                media_type = media.classify(details.media_type, kind, key)
                 work = works.prepare(
                     work,
-                    media.classify(details.media_type, kind),
+                    media_type,
                     key if kind == "page" else None,
                     screen,
                 )
                 if kind == "work":
                     key = media.work_key(
-                        media.classify(details.media_type, kind),
+                        media_type,
                         title,
                         details.creator,
                         details.release_year,
@@ -804,13 +807,14 @@ class Library:
                             agent,
                             candidate.channel if candidate else None,
                             candidate.channel_id if candidate else None,
-                            media.classify(details.media_type, kind),
+                            media_type,
                             details.creator.strip(),
                             details.release_year,
                             screen.model_dump_json() if screen else "null",
                             work.stored(),
                             "manual"
-                            if kind == "work" or (kind == "page" and source == "agent")
+                            if kind == "work"
+                            or (kind == "page" and (source == "agent" or works.is_doi_link(key)))
                             else "queued",
                         ),
                     )

@@ -3,6 +3,8 @@
 import asyncio
 import json
 import re
+import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 
 import httpx
@@ -60,3 +62,37 @@ async def provider_client():
         raise HTTPException(
             502, "Could not read the metadata provider. Try again or enter details manually."
         ) from exc
+
+
+INTERVAL = 1.05
+
+
+class CatalogClient:
+    """One queue and bounded result cache per owner application."""
+
+    def __init__(self, root):
+        self.root = root
+        self.lock = asyncio.Lock()
+        self.next_request = 0
+        self.cache = OrderedDict()
+
+    async def get(self, client, path, **params):
+        await asyncio.sleep(max(0, self.next_request - time.monotonic()))
+        self.next_request = time.monotonic() + INTERVAL
+        data = await read(client, self.root + path, **params)
+        if not isinstance(data, dict):
+            raise ValueError("Invalid catalog response.")
+        return data
+
+    async def lookup(self, body):
+        key = (type(body), body.model_dump_json())
+        async with provider_client() as client, self.lock:
+            cached = self.cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                self.cache.move_to_end(key)
+                return cached[1]
+            result = await self.fetch(client, body)
+            self.cache[key] = (time.monotonic() + 600, result)
+            if len(self.cache) > 32:
+                self.cache.popitem(last=False)
+            return result

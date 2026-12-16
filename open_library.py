@@ -1,18 +1,14 @@
 """Owner-initiated, low-volume Open Library catalog lookups."""
 
-import asyncio
 import re
-import time
-from collections import OrderedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from provider_http import provider_client, read
+from provider_http import CatalogClient
 from work_identity import BookMatch, isbn13
 
 ROOT = "https://openlibrary.org"
 PAGE = 10
-INTERVAL = 1.05
 
 
 class Search(BaseModel):
@@ -100,37 +96,11 @@ def edition(work, row, expected=""):
     )
 
 
-class Catalog:
-    """One queue and bounded result cache per owner application."""
-
-    def __init__(self):
-        self.lock = asyncio.Lock()
-        self.next_request = 0
-        self.cache = OrderedDict()
-
-    async def get(self, client, path, **params):
-        await asyncio.sleep(max(0, self.next_request - time.monotonic()))
-        self.next_request = time.monotonic() + INTERVAL
-        data = await read(client, ROOT + path, **params)
-        if not isinstance(data, dict):
-            raise ValueError("Invalid catalog response.")
-        return data
-
-    async def lookup(self, body):
-        key = (type(body), body.model_dump_json())
-        async with provider_client() as client, self.lock:
-            cached = self.cache.get(key)
-            if cached and cached[0] > time.monotonic():
-                self.cache.move_to_end(key)
-                return cached[1]
-            if isinstance(body, Search):
-                result = await self.search(client, body)
-            else:
-                result = await self.editions(client, body)
-            self.cache[key] = (time.monotonic() + 600, result)
-            if len(self.cache) > 32:
-                self.cache.popitem(last=False)
-            return result
+class Catalog(CatalogClient):
+    async def fetch(self, client, body):
+        if isinstance(body, Search):
+            return await self.search(client, body)
+        return await self.editions(client, body)
 
     async def search(self, client, body):
         fields = "key,title,author_name,first_publish_year,cover_i"
@@ -199,7 +169,7 @@ class Catalog:
 
 
 def routes(app):
-    catalog = Catalog()
+    catalog = Catalog(ROOT)
 
     @app.post("/books/search")
     async def search(body: Search):
