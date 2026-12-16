@@ -188,7 +188,7 @@ def authenticate(library, header):
 def routes(app, library):
     @app.post("/companion/keys")
     def issue(body: BrowserKey):
-        return access.issue(library, body.name, companion=True, scopes=body.scopes)
+        return access.issue(library, body.name, kind="youtube", scopes=body.scopes)
 
     @app.put("/companion/keys/{key_id}/permissions")
     def permissions(key_id: int, body: Permissions):
@@ -262,7 +262,7 @@ def routes(app, library):
 
     @app.delete("/companion/keys/{key_id}")
     def revoke(key_id: int):
-        access.revoke(library, key_id, companion=True)
+        access.revoke(library, key_id, kind="youtube")
 
     @app.post(SAVE_PATH)
     def save(request: Request, body: Video):

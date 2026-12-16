@@ -128,8 +128,8 @@ class CompanionTests(LibraryCase):
 
         def revoke(library, header):
             name = check(library, header)
-            access.revoke(library, 1, companion=True)
-            access.issue(library, name, companion=True)
+            access.revoke(library, 1, kind="youtube")
+            access.issue(library, name, kind="youtube")
             return name
 
         with patch("companion.authenticate", side_effect=revoke):

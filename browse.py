@@ -186,7 +186,8 @@ def dashboard(db, group_id, blocked, media_type):
         groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
         tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],
         agents=access.list_keys(db),
-        companions=access.list_keys(db, companion=True),
+        companions=access.list_keys(db, kind="youtube"),
+        captures=access.list_keys(db, kind="capture"),
         history=[dict(r) for r in db.execute("SELECT * FROM history ORDER BY id DESC LIMIT 100")],
     )
 

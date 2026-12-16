@@ -18,6 +18,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import access
+import capture
 import companion
 import management
 import owner_backups
@@ -48,12 +49,18 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
             and request.method == "POST"
             and request.url.path in (companion.SAVE_PATH, companion.ACTION_PATH)
         )
+        page_capture = (
+            public_ui and request.method == "POST" and request.url.path == capture.PAGE_PATH
+        )
+        if page_capture and origin is not None and not capture.extension_origin(origin):
+            return JSONResponse({"detail": "Open the capture extension."}, 403)
         installer = (
             public_ui and request.method == "GET" and request.url.path == "/assets/yt-recs.user.js"
         )
         if (
             not installer
             and not browser_save
+            and not page_capture
             and origin
             and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
         ):
@@ -66,7 +73,9 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
         header = request.headers.get("authorization", "")
         actor = None
         if not public:
-            if browser_save:
+            if page_capture:
+                actor = await run_in_threadpool(capture.authenticate, library, header)
+            elif browser_save:
                 actor = await run_in_threadpool(companion.authenticate, library, header)
             elif key and secrets.compare_digest(header.encode(), f"Bearer {key}".encode()):
                 actor = "local"
@@ -116,6 +125,7 @@ def owner_app(db, key, *, pairing=None):
     owner_routes.routes(app, db, thumbnails)
     owner_backups.routes(app, db)
     companion.routes(app, db)
+    capture.routes(app, db, DIST)
     transfer.routes(app, db)
 
     @app.exception_handler(sqlite3.IntegrityError)

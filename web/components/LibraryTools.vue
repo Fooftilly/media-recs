@@ -1,4 +1,5 @@
 <script setup>
+import BrowserCapture from './BrowserCapture.vue'
 import FullBackups from './FullBackups.vue'
 import YouTubeCompanion from './YouTubeCompanion.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
@@ -136,6 +137,7 @@ function importPlaylist() {
     <input type="url" v-model="playlist" required placeholder="Public YouTube playlist URL" />
     <button>Import playlist{{ topic ? ' into ' + topic.name : '' }}</button>
   </form>
+  <BrowserCapture />
   <YouTubeCompanion />
   <h3>Rename or merge tags</h3>
   <form class="actions" @submit.prevent="mergeTags">

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Save to media-recs</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <header><strong>media-recs</strong><button id="forget" hidden>Forget key</button></header>
+    <p id="url"></p>
+    <form id="pair" hidden autocomplete="off">
+      <label>Capture key<input type="password" id="key" required autocomplete="off" /></label>
+      <p>
+        Get a capture key in Library tools. Pairing checks the page URL and title with your local
+        app.
+      </p>
+      <label class="remember"
+        ><input type="checkbox" id="remember" /> Remember this key on this browser</label
+      >
+      <button class="primary">Pair and check page</button>
+    </form>
+    <form id="capture" hidden>
+      <fieldset>
+        <label>Title<input id="title" required maxlength="250" /></label>
+        <div role="group" aria-label="Media type" id="types"></div>
+        <div id="options" hidden>
+          <label>Tags (optional, comma separated)<input id="tags" maxlength="1524" /></label>
+          <div role="group" aria-label="Status" id="statuses"></div>
+        </div>
+      </fieldset>
+    </form>
+    <p role="status" id="message">Reading the active tab…</p>
+    <div id="links"></div>
+    <button id="submit" class="primary" form="capture" hidden>Check page</button>
+  </body>
+</html>

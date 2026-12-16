@@ -251,3 +251,119 @@ test('scoped menus, opt-in playback and queued search saves', async ({ page, req
     .toMatchObject({ action: 'complete', item_id: 7, revision: 4 })
   expect((await calls()).at(-2)).toMatchObject({ action: 'progress', seconds: 37 })
 })
+
+test('active tab capture pairs, checks matches, retries a lost response and respects revocation', async ({
+  page,
+  request,
+  context,
+  baseURL,
+  browserName,
+}) => {
+  const headers = { Authorization: 'Bearer test-owner' }
+  await page.goto('/')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByText('Open library').click()
+  await page.getByText('Library tools', { exact: true }).click()
+  const section = page.getByRole('region', { name: 'Browser capture' })
+  await expect(section.getByRole('link', { name: 'Download extension' })).toHaveAttribute(
+    'href',
+    '/assets/media-capture.zip',
+  )
+  await section.getByLabel('Capture key name').fill('Desktop capture')
+  await section.getByText('Create capture key').click()
+  const token = await section.getByLabel('Capture key', { exact: true }).inputValue()
+  expect(token.startsWith('media-capture.' + new URL(baseURL).port + '.')).toBe(true)
+  await section.getByText('Hide capture key').click()
+
+  // Run the packaged popup against the real test library. Simulate only
+  // the tab, extension storage and extension request origin.
+  let tab = { url: 'https://openlibrary.org/books/OL7373M', title: 'Browser capture fixture' }
+  const popup = await context.newPage()
+  await popup.exposeFunction('activeTab', () => [tab])
+  await popup.addInitScript(() => {
+    window.browser = {
+      tabs: {
+        query: (options) => (options.active && options.currentWindow ? window.activeTab() : []),
+      },
+      storage: {
+        local: {
+          get: (key) => ({ [key]: sessionStorage.getItem(key) }),
+          set: (values) =>
+            Object.entries(values).forEach(([key, value]) => sessionStorage.setItem(key, value)),
+          remove: (key) => sessionStorage.removeItem(key),
+        },
+      },
+    }
+  })
+  const origin =
+    browserName === 'firefox'
+      ? 'moz-extension://1b4cca70-0069-4f94-837a-08367cb61ff1'
+      : 'chrome-extension://' + 'a'.repeat(32)
+  const calls = []
+  let dropReply = true
+  await popup.route('**/capture/page', async (route) => {
+    const req = route.request()
+    expect(req.url()).toBe(baseURL + '/capture/page')
+    const body = req.postDataJSON()
+    calls.push(body)
+    const result = await request.post(req.url(), {
+      headers: { Authorization: req.headers().authorization, Origin: origin },
+      data: body,
+    })
+    if (dropReply && body.action === 'save') {
+      dropReply = false
+      return route.abort()
+    }
+    await route.fulfill({ response: result })
+  })
+  await popup.goto('/assets/capture/popup.html')
+  const key = popup.getByLabel('Capture key', { exact: true })
+  await expect(key).toBeVisible()
+  expect(calls).toEqual([])
+  await key.fill(token)
+  await popup.getByLabel('Remember this key').check()
+  await popup.getByText('Pair and check page').click()
+  const button = (name) => popup.getByRole('button', { name, exact: true })
+  await expect(button('Book')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('Save unrated')).toBeVisible()
+  expect(calls).toEqual([{ action: 'preview', ...tab, media_type: 'book' }])
+  await popup.getByLabel('Tags (optional').fill('Browser, Books')
+  await button('In progress').click()
+  await button('Save unrated').click()
+  await expect(popup.getByRole('status')).toContainText('Nothing was queued')
+  await button('Save unrated').click()
+  await expect(popup.getByRole('status')).toContainText('Already saved')
+  const itemLink = popup.getByRole('link', { name: /Open item/ })
+  const id = Number((await itemLink.getAttribute('href')).split('/').pop())
+  const saved = await (await request.get('/items/' + id, { headers })).json()
+  expect(saved).toMatchObject({
+    rating: null,
+    status: 'in_progress',
+    tags: ['Books', 'Browser'],
+    identity: { openlibrary_edition: 'OL7373M' },
+  })
+  expect(calls).toHaveLength(3)
+  tab = { ...tab, url: 'https://example.org/another-edition' }
+  await popup.reload()
+  await button('Book').click()
+  await button('Check page').click()
+  await expect(button('Save as a separate work')).toBeVisible()
+  await expect(itemLink).toHaveAttribute('href', baseURL + '/#/item/' + id)
+  const before = calls.length
+  tab = { url: 'https://www.youtube.com/watch?v=abcdefghijk', title: 'Video' }
+  await popup.reload()
+  await expect(popup.getByRole('status')).toContainText('YouTube companion')
+  expect(calls).toHaveLength(before)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  await section.getByText('Revoke capture key').click()
+  await expect(section.getByText('Revoke capture key')).toHaveCount(0)
+  tab = { url: 'https://www.themoviedb.org/tv/101', title: 'A series' }
+  await popup.reload()
+  await expect(popup.getByRole('status')).toContainText('Key revoked')
+  await expect(key).toBeVisible()
+  await expect(button('Save unrated')).toHaveCount(0)
+  expect(
+    (await request.post('/bulk', { headers, data: { ids: [id], action: 'delete' } })).ok(),
+  ).toBe(true)
+})
