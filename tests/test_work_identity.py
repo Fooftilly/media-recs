@@ -308,3 +308,48 @@ class WorkTests(LibraryCase):
         self.assertEqual(self.item()["rating"], "neutral")
         self.assertEqual(self.item()["primary_url"], ALT)
         self.assertEqual(len(self.db.items()), 1)
+
+    def test_agent_cannot_change_implicit_unit_on_edit(self):
+        self.add(media_type="music", rating="like")
+        result = self.rpc(
+            "tools/call",
+            name="edit_media",
+            arguments=dict(item_id=1, edit_version=0, changes=dict(identity=dict(unit="track"))),
+        )
+        self.assertTrue(result.get("isError"))
+        self.assertEqual(self.item()["identity"], {})
+        pick = dict(PICK, media_type="music", identity=dict(unit="track"))
+        self.assertTrue(self.call("recommend_media", items=[pick])["result"][0]["inserted"])
+
+    def test_liked_video_import_with_alternate(self):
+        self.add(
+            media_type="video", urls=[VIDEO], identity=dict(sources=[dict(role="other", url=ALT)])
+        )
+        text = self.owner.get("/export/json").text
+        self.owner.post(
+            "/import", json=dict(mode="likes", text=text, format="json")
+        ).raise_for_status()
+        [item] = self.db.items()
+        self.assertEqual(item["rating"], "like")
+        conflict = self.owner.post(
+            "/items",
+            json=dict(
+                media_type="video",
+                urls=["https://youtu.be/ABCDEFGHIJK"],
+                rating="dislike",
+                identity=item["identity"],
+            ),
+        )
+        self.assertEqual(conflict.status_code, 400)
+        self.assertEqual(self.item()["rating"], "like")
+
+    def test_lookup_normalizes_provider_hosts_like_candidate_checks(self):
+        self.add(media_type="paper", identity=dict(doi="10.1234/example"))
+        self.add(identity=dict(isbn="0306406152"))
+        urls = [
+            "https://www.doi.org/10.1234/Example",
+            "https://dx.doi.org./10.1234/example",
+            "https://www.openlibrary.org./isbn/0306406152",
+        ]
+        results = self.call("lookup_many", urls=urls)["result"]
+        self.assertEqual([r["id"] for r in results], [1, 1, 2])

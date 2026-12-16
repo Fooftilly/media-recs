@@ -9,6 +9,10 @@ from urllib.parse import unquote, urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def provider_host(parts):
+    return (parts.hostname or "").lower().rstrip(".").removeprefix("www.")
+
+
 class Source(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     role: Literal["catalog", "publisher", "full_text", "trailer", "other"]
@@ -138,7 +142,7 @@ class Identity(BaseModel):
                     raise ValueError("The IMDb IDs conflict. Review the work.")
                 imdb = title
             parts = urlsplit(link)
-            host = (parts.hostname or "").lower().rstrip(".").removeprefix("www.")
+            host = provider_host(parts)
             if (
                 media_type == "paper"
                 and host in ("doi.org", "dx.doi.org")
@@ -164,6 +168,8 @@ class Identity(BaseModel):
         setattr(self, field, value)
 
     def check_agent(self, previous=None):
+        if previous is not None and previous.unit != self.unit:
+            raise ValueError("Only the owner can change the work unit.")
         old = previous or Identity()
         if self.sources[: len(old.sources)] != old.sources or any(
             s.primary and s not in old.sources for s in self.sources
@@ -227,8 +233,8 @@ def url_owner(db, url):
     row = find(db, ["url:" + url])
     if row:
         return row
-    host = urlsplit(url).hostname
-    if host in ("doi.org", "dx.doi.org", "openlibrary.org", "www.openlibrary.org"):
+    host = provider_host(urlsplit(url))
+    if host in ("doi.org", "dx.doi.org", "openlibrary.org"):
         media_type = "book" if "openlibrary" in host else "paper"
         return find(db, prepare(Identity(), media_type, url, None).keys())
 

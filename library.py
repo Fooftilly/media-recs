@@ -243,6 +243,8 @@ def claimed_item(db, kind, key, work, screen):
     column = IDENTITY_COLUMN[kind]
     if kind != "page":
         matched = db.execute(f"SELECT id FROM items WHERE {column}=?", (key,)).fetchone()
+        if kind == "video" and not matched:
+            raise ValueError("A different item already uses this video's alternate link.")
         if matched and matched[0] != hit[0]:
             raise ValueError("The links belong to different saved items.")
     works.validate_duplicate(db, hit[0], work)

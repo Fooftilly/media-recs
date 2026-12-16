@@ -327,6 +327,8 @@ def apply_records(library, data, mode):
             if claimed_item(db, kind, args["work_key"] or key, record.identity, record.screen):
                 if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")
+                if mode == "likes":
+                    db.execute("UPDATE items SET rating='like' WHERE youtube_id=?", (key,))
                 continue
             for name in ("metadata", "corrections", "feedback", "screen", "progress"):
                 args[name] = json.dumps(args[name], allow_nan=False)

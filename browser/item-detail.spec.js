@@ -328,8 +328,16 @@ test('review sources and combine two copies of one book on a narrow screen', asy
   expect(saved.rating).toBe('like')
   expect(saved.identity.sources).toHaveLength(2)
   const entry = (await (await request.get('/recycle', { headers })).json()).find(
-    (r) => r.action === 'merge',
+    (r) => r.action === 'merge' && r.summary === '#' + other + ' into #' + id,
   )
   expect((await request.post('/recycle/' + entry.id, { headers })).ok()).toBe(true)
+  const restored = await request.get('/items/' + other, { headers })
+  expect(restored.ok()).toBe(true)
+  expect(await restored.json()).toMatchObject({ id: other, rating: 'like' })
+  const kept = await (await request.get('/items/' + id, { headers })).json()
+  expect(kept.rating).toBeNull()
+  expect(kept.identity.sources).toHaveLength(1)
+  expect(kept.identity.sources[0].url).toBe(link)
+  await page.reload()
   await expect(page.getByRole('heading', { name: book.title })).toBeVisible()
 })
