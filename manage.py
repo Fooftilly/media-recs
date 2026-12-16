@@ -14,11 +14,64 @@ from contextlib import closing, contextmanager
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from packaging.requirements import Requirement
 from packaging.version import Version
 
 from access import MCP_PORT, OWNER_PORT, REMOTE_PORT
 from launch_guard import selected_database
 from library import Library, check_schema, prepare_database
+
+
+def python_checks():
+    """Compare this interpreter to the runtime graph without syncing or fetching."""
+    if sys.version_info[:2] != (3, 12):
+        return {"Python": "Expected Python 3.12 · run ./start.py --prepare"}
+    if not shutil.which("uv"):
+        return {"uv": "Missing · install uv and run ./start.py --prepare"}
+    root = Path(__file__).resolve().parent
+    if not (root / "pyproject.toml").is_file() or not (root / "uv.lock").is_file():
+        return {"uv.lock": "Missing · restore pyproject.toml and uv.lock together"}
+    try:
+        pins = subprocess.check_output(
+            [
+                "uv",
+                "export",
+                "--locked",
+                "--offline",
+                "--no-dev",
+                "--no-emit-project",
+                "--no-annotate",
+                "--no-header",
+                "--no-hashes",
+                "--python",
+                sys.executable,
+            ],
+            cwd=root,
+            text=True,
+            timeout=10,
+            stderr=subprocess.PIPE,
+        )
+        checks = {"uv.lock": "Current"}
+        for line in pins.splitlines():
+            requirement = Requirement(line)
+            if requirement.marker and not requirement.marker.evaluate():
+                continue
+            name = requirement.name
+            try:
+                installed = version(name)
+                if Version(installed) in requirement.specifier:
+                    checks[name] = installed
+                else:
+                    checks[name] = (
+                        f"Expected {requirement.specifier}, found {installed} · run ./start.py --prepare"
+                    )
+            except PackageNotFoundError:
+                checks[name] = "Missing · run ./start.py --prepare"
+        return checks
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {
+            "uv.lock": "Expected a current lock · run uv lock --check --offline in the checkout"
+        }
 
 
 def diagnostics(library):
@@ -28,19 +81,7 @@ def diagnostics(library):
         checks["FTS5"] = (
             str(db.execute("SELECT count(*) FROM library_fts").fetchone()[0]) + " indexed"
         )
-    for line in Path(__file__).with_name("requirements.txt").read_text().splitlines():
-        if not line.strip():
-            continue
-        name, want = line.split("==")
-        try:
-            installed = version(name)
-            checks[name] = (
-                installed
-                if Version(installed) == Version(want)
-                else f"Expected {want}, found {installed}"
-            )
-        except PackageNotFoundError:
-            checks[name] = "Missing · install requirements.txt"
+    checks.update(python_checks())
     checks["Vue"] = (
         "Installed"
         if Path(__file__).with_name("dist").joinpath("index.html").is_file()

@@ -7,7 +7,7 @@ bundling pip. Use uv to manage packages in that environment.
 ```sh
 export YT_RECS_DB="$PWD/dev.sqlite3"
 ./start.py --prepare
-uv pip install --python .venv/bin/python -r requirements-dev.txt
+uv sync --locked --inexact
 . .venv/bin/activate
 python app.py
 ```
@@ -15,7 +15,7 @@ python app.py
 The owner process serves the built UI at http://127.0.0.1:8793. In a second
 terminal, run `npm run build -- --watch` and reload after editing Vue files.
 Restart FastAPI for Python changes. For MCP use the guided ChatGPT launcher or a separate client as described in
-the README. Deploy the Python modules, requirements and built `dist/` together.
+the README. Deploy the Python modules, `pyproject.toml`, `uv.lock` and built `dist/` together.
 Node runs yt-dlp scripts. Vite and the browser test tools are build-time dependencies.
 
 ## Responsibilities
@@ -153,6 +153,29 @@ Browser credentials use a youtube: prefix on the stored digest so the MCP
 lookup cannot match them. Both types share the credential name constraint
 and the backup restore cleanup. The browser test uses a local YouTube
 fixture, a simulated userscript API and the real disposable owner app.
+
+### Python setup and updates
+
+Declare Python dependencies only in `pyproject.toml`. Keep runtime pins in
+`project.dependencies` and development tools in `dependency-groups.dev`.
+The project runs from the checkout. CI uses uv 0.11.33 and Python 3.12.
+The universal `uv.lock` records versions, platform markers and SHA-256
+hashes of releases. Keep the lock in Git. The launcher syncs the runtime
+group with `--locked --no-dev --inexact` to preserve developer tools.
+CI syncs the full graph into a clean environment. It also checks a fresh
+runtime installation with only cached downloads.
+
+To update a package, change its pin if it is direct, then run
+`uv lock --upgrade-package NAME`. Inspect the lock diff for unrelated
+changes. Run `uv sync --locked` in a dedicated development environment
+and run the checks below. Commit the manifest and lock together. Keep
+upgrades separate from feature changes. Dependabot checks the uv project
+weekly and groups the YouTube packages.
+
+`manage.py doctor` uses an offline locked export to select runtime pins
+for the current interpreter. It compares installed distribution versions,
+including indirect dependencies. Installation verifies artifact hashes.
+Diagnostics do not fetch packages or modify the environment.
 
 The launcher uses the Python standard library before the virtual environment
 exists. Setup commands, launcher self-updates and the owner server share
@@ -568,6 +591,8 @@ state in the component, submit through the shared request lifecycle and
 cover success, stale data and errors.
 
 ```sh
+uv lock --check --offline
+uv sync --locked --check --offline
 uv pip check --python .venv/bin/python
 ruff check .
 ruff format --check .
