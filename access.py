@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 from contextvars import ContextVar
 from functools import wraps
+from typing import Literal
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -27,6 +28,11 @@ def digest(token):
 
 # MCP accepts only bare SHA-256 digests. Browser saves use a separate namespace.
 COMPANION_PREFIX = "youtube:"
+KeyKind = Literal["agent", "youtube", "capture"]
+PREFIX = {"agent": "", "youtube": COMPANION_PREFIX, "capture": "capture:"}
+BROWSER_TOKENS = {"youtube": "yt-recs", "capture": "media-capture"}
+# Agent digests contain no colon. Keep each browser namespace separate.
+KEY_NAMESPACE = "substr(digest,1,instr(digest,':'))"
 
 
 def install_browser(db):
@@ -38,45 +44,45 @@ def install_browser(db):
         seconds INTEGER NOT NULL, revision INTEGER NOT NULL)""")
 
 
-def issue(library, name, *, companion=False, scopes=()):
+def issue(library, name, *, kind: KeyKind = "agent", scopes=()):
     name = name.strip()
     if not 1 <= len(name) <= 80 or name.casefold() in {"stdio", "local"}:
         raise ValueError("Choose a unique key name (1–80 characters, excluding stdio and local).")
     token = secrets.token_urlsafe(32)
-    if companion:
-        token = f"yt-recs.{OWNER_PORT}.{token}"
-    stored = (COMPANION_PREFIX if companion else "") + digest(token)
+    if kind in BROWSER_TOKENS:
+        token = f"{BROWSER_TOKENS[kind]}.{OWNER_PORT}.{token}"
+    stored = PREFIX[kind] + digest(token)
     with library.connect() as db:
         key = db.execute(
             "INSERT INTO credentials(name,digest) VALUES(?,?)", (name, stored)
         ).lastrowid
-        if companion:
+        if kind == "youtube":
             db.executemany(
                 "INSERT INTO browser_grants VALUES(?,?)", [(key, s) for s in set(scopes)]
             )
     return {"name": name, "token": token}
 
 
-def companion_name(db, header):
-    if not header.startswith("Bearer yt-recs."):
+def companion_name(db, header, *, kind="youtube"):
+    if not header.startswith(f"Bearer {BROWSER_TOKENS[kind]}."):
         return None
     row = db.execute(
         "SELECT name FROM credentials WHERE digest=?",
-        (COMPANION_PREFIX + digest(header[7:]),),
+        (PREFIX[kind] + digest(header[7:]),),
     ).fetchone()
     return row[0] if row else None
 
 
-def list_keys(db, *, companion=False):
+def list_keys(db, *, kind: KeyKind = "agent"):
     keys = [
         dict(row)
         for row in db.execute(
-            "SELECT id,name,created FROM credentials WHERE (instr(digest,?)=1)=? ORDER BY name",
-            (COMPANION_PREFIX, companion),
+            f"SELECT id,name,created FROM credentials WHERE {KEY_NAMESPACE}=? ORDER BY name",
+            (PREFIX[kind],),
         )
     ]
 
-    if companion:
+    if kind == "youtube":
         grants = {}
         for key, scope in db.execute(
             "SELECT credential_id,scope FROM browser_grants ORDER BY scope"
@@ -87,10 +93,10 @@ def list_keys(db, *, companion=False):
     return keys
 
 
-def revoke(library, key_id, *, companion=False):
+def revoke(library, key_id, *, kind: KeyKind = "agent"):
     library.owner_change(
-        "DELETE FROM credentials WHERE id=? AND (instr(digest,?)=1)=?",
-        (key_id, COMPANION_PREFIX, companion),
+        f"DELETE FROM credentials WHERE id=? AND {KEY_NAMESPACE}=?",
+        (key_id, PREFIX[kind]),
     )
 
 

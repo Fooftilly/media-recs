@@ -27,6 +27,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | chatgpt_setup.py | Optional tunnel-client installation, guided prompts, stdio configuration and polling checks |
 | app.py | Loopback listeners, authentication middleware, static assets, error responses and worker lifetime |
 | owner_routes.py, management.py | Owner HTTP inputs and shared owner operations such as bulk edits and settings |
+| capture.py, web/public/assets/capture | Active-tab WebExtension, isolated capture keys, match checks and owner saves |
 | companion.py, web/public/assets/yt-recs.user.js | Owner-managed browser keys and explicit saves from YouTube |
 | agents.py, access.py | Official MCP SDK tools, identity, named credentials and audit outcomes |
 | work_identity.py, work_merge.py | Identity validation, indexed source claims, owner merge review and undo |
@@ -89,6 +90,25 @@ under a lock. Do not use forwarded headers. The authenticated tab uses the
 normal owner lifecycle. Never pass the code or owner key to the opener,
 launcher preferences, tunnel, MCP or companion. Test with disposable
 libraries, isolated desktop directories and simulated browser openers.
+
+The general capture extension uses a toolbar popup instead of the YouTube
+userscript. It needs no all-sites script, background worker or history
+permission. Keep the public ZIP allowlist in capture.py in sync with the
+extension files in dist/assets/capture. Never package a credential.
+The capture: digest prefix shares the credentials table and backup cleanup.
+Only the owner can issue or revoke a key. The key grants POST /capture/page
+on the owner listener only. Accept extension origins or no Origin, reject
+ordinary web origins and do not enable CORS. Verify the capture digest again
+inside the write transaction. Record the operation and outcome without the
+URL, title, tags or token.
+
+Preview and save share URL normalization, work claims and screen checks.
+Only direct TMDB movie and TV title pages match by namespace and ID.
+Offer up to three same-type title matches for review. A separate save must
+confirm the current candidates. Recheck matches under the write lock.
+Always use the shared owner insert with skip_known. Apply optional tags
+and initial status only on insertion. Recognition or retry must never
+modify feedback, original sources, group membership or recommendation data.
 
 Only the owner may replace the grants of an existing browser key. Compare
 the previous grants under the write lock and reject stale edits. The
@@ -506,7 +526,7 @@ npm run build
 python manage.py doctor
 python -m unittest -v
 npm test
-npx playwright install --with-deps --only-shell chromium firefox
+npx playwright install --with-deps chromium firefox
 npm run browser
 ```
 
@@ -523,6 +543,10 @@ The axe checks use WCAG 2.0–2.2 A/AA and best-practice rules, without
 rule exclusions; reduced motion avoids scanning in-progress reveal animations.
 The keyboard and target-size assertions are separate from axe.
 These automated checks do not prove WCAG conformance or screen reader behavior.
+The capture popup tests simulate activeTab, storage and the extension origin
+on both engines. A separate Linux Chromium test loads the built extension
+and checks storage and loopback requests from the real extension origin.
+It requires full Playwright Chromium in addition to the headless shell.
 The YouTube companion uses local fixtures with simulated userscript APIs,
 not a live YouTube or userscript-manager integration.
 Use `npx prettier --write web browser *.config.js` and `ruff format .` to

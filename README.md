@@ -452,6 +452,55 @@ directory you own. SQLite restore verifies a timestamped copy of the current dat
 named credentials from a temporary copy and validates that copy before
 replacing the live database. Issue new named agent and browser keys after restoring. Keep backups outside the checkout.
 
+## Save the active browser tab
+
+Keep media-recs running on the same computer. This optional WebExtension
+saves regular HTTP and HTTPS pages. It needs no catalog account or API key.
+
+1. In **Library tools → Browser capture**, download and unzip the extension.
+   Keep the folder. This is an unsigned development build.
+   - **Firefox** — Open `about:debugging#/runtime/this-firefox`. Select
+     **Load Temporary Add-on** and choose `manifest.json`. Repeat after
+     restarting Firefox.
+   - **Chromium** — Open `chrome://extensions`, enable **Developer mode**
+     and select **Load unpacked**. Choose the folder.
+2. Create a named **capture key** in Browser capture. On a public page,
+   open **Save to media-recs** from the extensions menu or toolbar. Paste
+   the capture key and select **Pair and check page**. Use a different key
+   per browser. **Remember this key** saves it in local extension storage.
+   Otherwise it lasts only until you close the popup.
+3. Check the type and title. Detection uses the address and tab title.
+   Book catalogs, DOI resolvers, IMDb, TMDB, music services and course sites
+   have shortcuts. Other pages default to Article. Correct the type if
+   needed and check the page again. Optionally enter comma-separated tags
+   and a status, then select **Save unrated**. New items default to Pending.
+4. For a saved URL, alternate source or known provider ID, open the existing
+   item. Its feedback, tags and recommendation history stay unchanged.
+   If only the title and type match, review the suggested records. Use
+   **Sources and duplicates** in the app to attach another link to the same
+   work. Choose **Save as a separate work** only for a distinct item.
+
+**Privacy and permissions.** The toolbar action reads the active tab's
+URL and title. Opening a paired popup sends both to the local app, including
+query strings and fragments. Avoid private links and links with access
+tokens. Saved URLs are available to library readers and exports. The
+normal automatic metadata setting applies after a save. The extension has
+no background tasks, content scripts or history permission. The host grant
+covers HTTP on 127.0.0.1. The key selects the local port and permits only
+page checks and new captures. Use the separate companion on YouTube.
+
+**Recovery.** If there is no reply, start the app, check loopback permission
+and retry. A retry checks for an existing item even if the previous reply was
+lost. There is no offline queue. **Forget key** removes the local copy.
+Use **Revoke capture key** in the app to disconnect that browser. Pair again
+after revocation, a port change or a full backup restore. To update the
+extension, replace the extracted files and reload it in the browser.
+
+For restricted pages, private URLs or browsers that disallow unpacked
+extensions, use **Add media**. Paste a public link or enter a title and
+media type. **Identity and alternate sources** accepts identifiers such
+as an ISBN or DOI. No page access is needed for manual entry.
+
 ## Save a video directly from YouTube
 
 If your script manager installs media-recs alongside the earlier yt-recs
@@ -1098,8 +1147,8 @@ owner browser or owner key is outside this permission boundary.
 
 Run `python -m unittest` in the virtual environment. Tests use temporary
 databases and exercise the owner API, metadata worker and MCP over HTTP.
-Run `npm test` for Vue components and request state. Install Chromium with
-`npx playwright install --with-deps --only-shell chromium` and run
+Run `npm test` for Vue components and request state. Install the browsers with
+`npx playwright install --with-deps chromium firefox` and run
 `npm run browser` to test the built interface against FastAPI.
 Use `python manage.py doctor` to check SQLite, FTS5, pinned dependencies,
 Vue and the Node runtime. yt-dlp uses the local Node runtime with pinned

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "version": "1.0.0",
+  "name": "Save to media-recs",
+  "description": "Check and save the active page in your local media library.",
+  "browser_specific_settings": { "gecko": { "id": "media-capture@media-recs.local" } },
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": {
+    "default_title": "Save to media-recs",
+    "default_popup": "popup.html"
+  }
+}
