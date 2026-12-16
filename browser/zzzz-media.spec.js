@@ -723,3 +723,79 @@ test('favorites, targeted feedback and scoped preferences stay independent', asy
   await page.getByText('Save profile').click()
   await expect(page.getByText('Taste profile saved')).toBeVisible()
 })
+
+test('review an Open Library edition and remove the match without losing the owner title', async ({
+  page,
+}) => {
+  const work = {
+    provider: 'Open Library',
+    work_id: 'OL125W',
+    title: 'Network Almanac',
+    authors: ['Amy East'],
+    year: 1984,
+  }
+  const book = {
+    ...work,
+    edition_id: 'OL34M',
+    year: 1999,
+    isbn: '9780306406157',
+    languages: ['en'],
+    publisher: 'Research Books',
+  }
+  const searches = []
+  await page.route('**/books/search', (route) => {
+    const body = route.request().postDataJSON()
+    searches.push(body)
+    return route.fulfill({
+      json: {
+        matches: body.isbn
+          ? [book]
+          : [work, { ...work, work_id: 'OL136W', authors: ['Another writer'] }],
+      },
+    })
+  })
+  await page.route('**/books/editions', (route) =>
+    route.fulfill({ json: { work, matches: [book], more: false } }),
+  )
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto('/')
+  await page.getByLabel('Owner key').fill('test-owner')
+  await page.getByRole('button', { name: 'Open library', exact: true }).click()
+  await page.locator('header').getByText('Add media').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.media-picker summary').click()
+  await dialog.getByRole('button', { name: 'Book', exact: true }).click()
+  await dialog.getByLabel('Title or topic').fill('My library title')
+  const open = dialog.getByText('Find a book on Open Library')
+  await open.click()
+  await dialog.getByLabel('Book search title').fill('Network Almanac')
+  await dialog.getByLabel('Book author').fill('East')
+  expect(searches).toEqual([])
+  await dialog.getByText('Search Open Library', { exact: true }).click()
+  await expect(dialog.getByText('Another writer')).toBeVisible()
+  await dialog.getByText('Review work and editions · OL125W').click()
+  await expect(dialog.getByText(/ISBN 9780306406157/)).toBeVisible()
+  expect(await dialog.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(360)
+  await dialog.getByText('Use edition OL34M').click()
+  await expect(dialog.getByLabel('Title or topic')).toHaveValue('My library title')
+  await expect(dialog.getByLabel('Year', { exact: true })).toHaveValue('1999')
+  await dialog.getByText('Save work').click()
+  const card = page.locator('article').filter({ hasText: 'My library title' })
+  await expect(card.locator('.byline')).toContainText('Book · Amy East · 1999')
+  await card.locator('.metadata summary').first().click()
+  await expect(card.getByRole('link', { name: 'OL34M' })).toHaveAttribute(
+    'href',
+    'https://openlibrary.org/books/OL34M',
+  )
+  await card.getByRole('button', { name: 'Edit title and metadata', exact: true }).click()
+  await open.click()
+  await dialog.getByLabel('Search by ISBN', { exact: true }).fill('0306406152')
+  await dialog.getByText('Find edition by ISBN').click()
+  await dialog.getByText('Use edition OL34M').click()
+  expect(searches).toEqual([{ title: 'Network Almanac', author: 'East' }, { isbn: '0306406152' }])
+  await dialog.getByText('Remove book match').click()
+  await dialog.getByText('Save details').click()
+  await expect(dialog).not.toBeVisible()
+  await expect(card.getByRole('link', { name: 'OL34M' })).toHaveCount(0)
+  await expect(card.locator('.byline')).toContainText('Book · Amy East · 1999')
+})

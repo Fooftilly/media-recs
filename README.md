@@ -216,6 +216,40 @@ and prerequisites for courses. Earlier feedback stays editable if you change
 the media type. A dislike with **Weak acting** does not count as a dislike
 of the topic. Treat small counts as examples, not general preferences.
 
+## Look up a book
+
+Choose **Book** when adding or editing a single item. A title is enough
+to save a book offline. To use the optional catalog, open **Find a book
+on Open Library**. Check the search fields before sending them. They can
+start with the title, author or ISBN from the editor.
+
+- Search by title, author or both. Check the author and work ID when titles
+  match. Select **Review work and editions** to see the work description
+  and browse ten editions per page. Choose **Use work** for the work as a
+  whole. For a translation or a specific printing, check the language,
+  publisher, year and edition ID before selecting it.
+- **Find edition by ISBN** checks the ISBN against individual editions.
+  ISBN-10 and its ISBN-13 equivalent refer to the same book. Results can
+  be incomplete. If a match is missing or uncertain, enter details manually.
+- Selection fills empty library fields. Save to keep the match. Open
+  **Metadata** to see the catalog entry and attribution. The library
+  title, creator, year and linked page corrections stay separate. Search
+  again to update catalog data. Refreshing the original page leaves it alone.
+  **Remove book match** clears the catalog snapshot and cover. Saved IDs
+  and library fields remain. Review identifiers before switching editions.
+- Search sends the chosen terms to Open Library. Reviewing an edition can
+  send the work or edition ID. Explicit requests work even if automatic
+  requests are off. Covers load only when automatic requests are enabled.
+  They use numeric cover IDs. The library does not scrape Open Library pages.
+  No key is needed. A missing cover leaves the normal book placeholder.
+
+This integration is for individual lookups. The app limits catalog requests
+to one per second per owner server and caches results in memory for ten
+minutes. See the [API guidelines](https://openlibrary.org/developers/api),
+[cover guidance](https://openlibrary.org/dev/docs/api/covers) and
+[licensing notes](https://openlibrary.org/developers/licensing).
+Rights in individual contributions and images can vary.
+
 ## Identify a work and its sources
 
 Use **Identity and alternate sources** when adding or editing one item.
@@ -766,7 +800,7 @@ test a provider connection or rebuild the similarity index.
   the version in the MCP initialization response. To compare a checkout,
   run `.venv/bin/python -c "import capabilities; print(capabilities.BUILD)"`
   from its root. Restart the running server after an update.
-- `api_version` is the application contract revision, currently 1.
+- `api_version` is the application contract revision, currently 2.
   `schema_version` identifies the SQLite format the process expects.
   Neither value is the negotiated MCP protocol version.
 - Compare `operations`, `media_types` and `fields` with the client's cached
@@ -774,10 +808,10 @@ test a provider connection or rebuild the similarity index.
   tools and reconnect. Check `tools/list` for required fields and constraints.
   The report lists accepted field names and the owner-only actions. It does
   not grant additional permissions.
-- `providers` describes owner screen lookups. TMDB configuration is
+- `providers` describes owner book and screen lookups. TMDB configuration is
   `configured` for one saved entry, even when locked, `not_configured` for
   none, `ambiguous` for several, and `unavailable` if the local check fails.
-  TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
+  Open Library, TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
   Agents can submit verified screen metadata without a local provider key.
 - `automatic_metadata` reflects the owner's automatic requests setting.
   `similarity` is `disabled` until the owner opts in. It reports `stale`
@@ -817,6 +851,17 @@ Use `get_item` to inspect `identity` and `primary_url`. On an authorized
 Preserve existing fields and source order. You can fill missing IDs and
 append sources. Only the owner can replace IDs, choose a primary, remove
 links or merge items. A duplicate recommendation leaves feedback unchanged.
+
+### Book metadata from agents
+
+Use the same verified `identity.book` in candidate checks and recommendations.
+Set `provider` to `Open Library`, give the `work_id` and `title`, and include
+known `authors`, `year`, `description` and numeric `cover_id`. A specific
+edition needs `edition_id` to include an `isbn`, `publisher` or `languages`
+array of lowercase codes. Keep the identifiers consistent with source links.
+MCP checks the data locally. It cannot query the catalog. On an authorized
+edit, preserve the full identity and match from `get_item`. Compact results
+omit the description. Only the owner can remove a match.
 
 ### Screen metadata from agents
 

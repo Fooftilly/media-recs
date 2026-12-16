@@ -229,8 +229,10 @@ def criteria(filters, query):
         tests.append(f"""CASE WHEN {SCREEN_WORK} THEN
             screen_language_matches(json_extract(screen,'$.language'),?)
             OR ? IN (SELECT value FROM json_each(screen,'$.language_codes'))
+            WHEN json_type(identity,'$.book')='object' THEN
+                EXISTS(SELECT 1 FROM json_each(identity,'$.book.languages') WHERE screen_language_matches(value,?))
             ELSE instr(replace(fold(trim(json_extract({meta},'$.language'))),'_','-')||'-',?)=1 END""")
-        args.extend([language, language, language + "-"])
+        args.extend([language, language, language, language + "-"])
     if filters.live_status:
         tests.append(f"json_extract({meta},'$.live_status')=?")
         args.append(filters.live_status)
@@ -278,7 +280,8 @@ def publisher_field(field: Literal["channel", "channel_id"]):
 OWNER_CREDIT = "CASE WHEN channel_key(creator) != '' THEN creator END"
 WORK_CREDIT = f"""coalesce({OWNER_CREDIT}, CASE WHEN media_type IN ('film','documentary')
     THEN nullif(json_extract(screen,'$.director'),'')
-    WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'') END)"""
+    WHEN media_type='tv_show' THEN nullif(json_extract(screen,'$.created_by'),'')
+    WHEN media_type='book' THEN json_extract(identity,'$.book.authors[0]') END)"""
 
 
 def channel_field(field: Literal["channel", "channel_id"]):
@@ -489,7 +492,9 @@ def compact(item):
         )
     }
     if item.get("identity"):
-        data["identity"] = item["identity"]
+        data["identity"] = dict(item["identity"])
+        if book := item["identity"].get("book"):
+            data["identity"]["book"] = {k: v for k, v in book.items() if k != "description"}
         data["primary_url"] = item["primary_url"]
     if item.get("screen"):
         data["screen"] = {

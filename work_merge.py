@@ -89,6 +89,10 @@ def plan(db, keep, drop):
     for name in ("isbn", "doi", "openlibrary_edition", "openlibrary_work"):
         if value := getattr(second, name):
             first.bind(name, value)
+    if second.book:
+        if first.book and first.book != second.book:
+            raise ValueError("Review conflicting Open Library matches before merging.")
+        first.book = second.book
     if b["url"]:
         first.sources.append(works.Source(url=b["url"], role="other"))
     first.sources.extend(s.model_copy(update={"primary": False}) for s in second.sources)

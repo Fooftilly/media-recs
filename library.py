@@ -84,6 +84,8 @@ class MediaRecommendation(Recommendation, media.MatchedMedia):
 
     @property
     def work_creator(self):
+        if not self.creator and self.identity.book and self.identity.book.authors:
+            return self.identity.book.authors[0]
         if self.creator or not self.screen:
             return self.creator
         return self.screen.created_by if self.screen.is_tv else self.screen.director

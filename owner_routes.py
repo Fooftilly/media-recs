@@ -9,6 +9,7 @@ import access
 import discovery
 import launch_guard
 import management
+import open_library
 import organizer
 import reports
 import screen_metadata
@@ -65,6 +66,7 @@ class Feedback(BaseModel):
 def routes(app, db, thumbnails):
     organizer.routes(app, db)
     work_merge.routes(app, db)
+    open_library.routes(app)
     app.get("/screen/providers")(screen_metadata.providers)
     app.post("/screen/search")(screen_metadata.lookup)
     app.post("/screen/tmdb")(tmdb.details)

@@ -1,10 +1,11 @@
 """The complete agent interface. No generic database operations."""
 
+import json
 from inspect import signature
 from typing import Annotated
 
 from mcp.server import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 
 import capabilities
@@ -37,6 +38,9 @@ Compare the running build, operations and fields with the client tool list. Refr
 mismatch. Never guess missing fields. Owner provider configuration does not verify connectivity
 or grant lookup permission. Use find_similar only when the local index is ready.
 Check identity and primary_url on get_item. Verify editions and all alternate sources.
+For books use identity.book only for verified Open Library data. Include provider "Open Library",
+work_id, title and known authors. Use edition_id for an edition and its ISBN, languages and
+publisher. Supply numeric cover_id only. Retain existing identifiers, match and source links.
 Use identity.sources for additional links to the same work. Supply a complete identity on edit.
 Never merge records, replace identifiers, remove sources or choose the preferred link.
 Only edit or recycle an existing entry at the owner's request. Read get_item first and use its
@@ -172,11 +176,16 @@ def build_mcp(library: Library):
         return register
 
     @tool()
-    def get_capabilities() -> dict[str, object]:
+    def get_capabilities() -> CallToolResult:
         """Check running tools, accepted fields, permissions and local readiness offline.
         No provider is contacted. Configured does not imply usable or connected.
         """
-        return capabilities.report(library, operations)
+        report = capabilities.report(library, operations)
+        # Keep both representations complete without indenting a second copy on the wire.
+        return CallToolResult(
+            structuredContent=report,
+            content=[TextContent(type="text", text=json.dumps(report, separators=(",", ":")))],
+        )
 
     @tool()
     def get_recommendation_context(

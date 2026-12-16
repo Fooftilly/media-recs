@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import json
 import re
+import time
+from collections import OrderedDict
 from urllib.parse import quote
 
 import httpx
@@ -34,11 +36,13 @@ def poster_url(screen):
 def eligible_image(library, item_id):
     with library.connect() as db:
         row = db.execute(
-            """SELECT youtube_id,screen FROM items WHERE id=?
+            """SELECT youtube_id,screen,json_extract(identity,'$.book.cover_id') FROM items WHERE id=?
                AND (SELECT automatic FROM settings WHERE id=1)""",
             (item_id,),
         ).fetchone()
     if row:
+        if type(row[2]) is int and 0 < row[2] <= 2147483647:
+            return f"https://covers.openlibrary.org/b/id/{row[2]}-M.jpg?default=false"
         if saved := json.loads(row["screen"]):
             saved.pop("watched_episodes", None)
             if url := poster_url(ScreenMatch.model_validate(saved)):
@@ -51,6 +55,7 @@ def eligible_image(library, item_id):
 class Thumbnails:
     def __init__(self, library):
         self.library = library
+        self.covers = OrderedDict()
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
         self.client = httpx.AsyncClient(
             headers={
@@ -69,7 +74,17 @@ class Thumbnails:
                 url = await asyncio.to_thread(eligible_image, self.library, item_id)
                 if not url:
                     return None
-                return await self._download(url)
+                if not url.startswith("https://covers.openlibrary.org/"):
+                    return await self._download(url)
+                cached = self.covers.get(url)
+                if cached and cached[0] > time.monotonic():
+                    self.covers.move_to_end(url)
+                    return cached[1]
+                result = await self._download(url)
+                self.covers[url] = (time.monotonic() + 600, result)
+                if len(self.covers) > 32:
+                    self.covers.popitem(last=False)
+                return result
         except (TimeoutError, httpx.HTTPError, OSError) as exc:
             raise ThumbnailUnavailable from exc
 
