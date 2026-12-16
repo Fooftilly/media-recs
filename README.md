@@ -46,14 +46,14 @@ installing it for the first time.
 
 ## Before updating an existing library
 
-This development build changes the SQLite schema to media-recs-core-29 for reading and course progress. The app still uses
+This development build changes the SQLite schema to media-recs-core-30 for automatic local similarity updates. The app still uses
 `YT_RECS_DB`, `~/.yt-recs` and `~/.config/yt-recs` for local paths. The archive
 format identifier remains `yt-recs/1`. First use the previous build
 to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-./start.py --update --database "$HOME/.yt-recs/media-library-29.sqlite3" --remember
+./start.py --update --database "$HOME/.yt-recs/media-library-30.sqlite3" --remember
 ```
 
 The launcher remembers the new path. In the new empty library choose
@@ -381,7 +381,7 @@ do not change the archive.
   the selected file in a temporary library. Review its format and item count.
   Choose **Import file** to confirm replacement using the validated contents.
   This clears the queue, playback positions, saved views, recycle entries,
-  recommendation evidence and similarity index. It keeps local settings,
+  recommendation evidence and similarity index. It turns similarity off. It keeps other local settings,
   credentials and operation history. It resumes manually queued lookups even
   if automatic requests are paused. Ordinary imports do not resume them.
   Back up first. Internal item and group
@@ -667,9 +667,11 @@ test a provider connection or rebuild the similarity index.
   TVmaze and Wikidata need no key. Connectivity is always `not_verified`.
   Agents can submit verified screen metadata without a local provider key.
 - `automatic_metadata` reflects the owner's automatic requests setting.
-  `similarity` is `disabled` without an index, `empty` after a build without
-  vectors, `stale` when outdated vectors remain, or `ready` for a current
-  index with vectors. A particular item may still have no matches.
+  `similarity` is `disabled` until the owner opts in. It reports `stale`
+  while awaiting a refresh, `building` during a refresh and `error` while
+  waiting to retry a failure. A current index is `empty` without vectors or
+  `ready` with vectors. Only call `find_similar` when ready. A particular
+  item may still have no matches.
 
 ### Check candidates without saving
 
@@ -1102,9 +1104,26 @@ The card shows the reason and available evidence. These are assistant
 attributions. Older picks have no backfilled citations. Evaluation compares
 likes among rated picks after at least three ratings per group.
 
-Similarity is off until you build the index under Discovery. It uses local
-term co-occurrence embeddings and cosine similarity across all media types.
-Terms with no common words can match if other saved items connect them.
-Sparse libraries may have few results. Rebuild after changing the corpus.
-Find similar and the read-only find_similar MCP tool use this same index.
-Disable and erase index deletes vectors. No downloads or remote inference.
+### Local similarity
+
+Similarity starts off. Choose **Discovery → Similarity → Build local index**
+to enable it. While the owner app runs, it combines pending changes into
+background rebuilds after a short pause in editing. Results stay hidden
+until a build finishes without further changes to indexed content.
+It resumes pending work after a restart. Pausing network
+requests does not pause this local work. No model download or external
+service is required.
+
+The index uses titles, effective creator or channel credits, topic tags,
+descriptions, screen titles, genres and overviews. It omits ratings, comments,
+feedback, transcripts and recommendation reasons. Related subjects can match
+across media types when other saved items connect them. A small library may
+have few matches. A match says nothing about whether you liked the item.
+
+**Find similar** and the read-only `find_similar` MCP tool share this index
+and apply current exclusion rules. They return no matches during refresh.
+Discovery shows the current state and retries failures automatically after
+30 seconds. Use **Rebuild** to request an immediate retry. **Disable and erase
+index** cancels pending work and deletes the stored vectors. Replacing the
+library from a portable archive also disables similarity. A full SQLite
+backup retains the index and your choice.

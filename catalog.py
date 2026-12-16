@@ -419,6 +419,35 @@ def saved_exclusion(
     )
 
 
+def saved_eligibility(db):
+    """Apply live exclusions before ranking related works or learning paths."""
+    policy = [rule for rule in rules(db) if rule["preference"] == "exclude"]
+
+    if not policy:
+        return "1"
+
+    def eligible(video, url, title, reason, meta, credits, tags, groups, match_topics):
+        return not saved_exclusion(
+            policy,
+            video,
+            title,
+            reason,
+            json.loads(meta),
+            json.loads(credits),
+            json.loads(tags),
+            json.loads(groups),
+            site=source_site(video, url),
+            match_topics=json.loads(match_topics),
+        )
+
+    db.create_function("saved_eligible", 9, eligible, deterministic=True)
+    return f"""saved_eligible(youtube_id,url,title,reason,json_patch(metadata,corrections),
+                   json_array(channel_hint,channel_id_hint,{WORK_CREDIT}),
+                   (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
+                   (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
+                    WHERE item_id=items.id), {SCREEN_TOPICS_SQL})"""
+
+
 def compact(item):
     data = {
         key: item[key]

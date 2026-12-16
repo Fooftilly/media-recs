@@ -24,12 +24,15 @@ class Controls(BaseModel):
 def install(db):
     db.execute("""CREATE TABLE discovery(
         id INTEGER PRIMARY KEY CHECK(id=1), controls TEXT DEFAULT '{}',
-        revision INTEGER DEFAULT 0, indexed TEXT, generation INTEGER DEFAULT 0)""")
+        revision INTEGER DEFAULT 0, indexed TEXT, generation INTEGER DEFAULT 0,
+        maintenance TEXT NOT NULL DEFAULT 'disabled'
+            CHECK(maintenance IN ('disabled','stale','building','current','error')),
+        wake_at INTEGER NOT NULL DEFAULT 0)""")
     db.execute("INSERT INTO discovery(id) VALUES(1)")
     db.execute("""CREATE TABLE evidence(
         item_id INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE,
         likes TEXT, favorites TEXT, preferences TEXT, strategy TEXT)""")
-    db.execute("""CREATE TRIGGER discovery_change AFTER UPDATE OF controls,indexed ON discovery
+    db.execute("""CREATE TRIGGER discovery_change AFTER UPDATE OF controls,indexed,maintenance ON discovery
         BEGIN UPDATE runtime SET overview_version=overview_version+1; END""")
     semantics.install(db)
 
@@ -306,24 +309,7 @@ def path_stage(title, feedback):
 
 
 def learning_path(library, db, topic):
-    policy = [rule for rule in catalog.rules(db) if rule["preference"] == "exclude"]
-
-    def eligible(video, url, title, reason, meta, credits, tags, groups, match_topics):
-        return not catalog.saved_exclusion(
-            policy,
-            video,
-            title,
-            reason,
-            json.loads(meta),
-            json.loads(credits),
-            json.loads(tags),
-            json.loads(groups),
-            site=catalog.source_site(video, url),
-            match_topics=json.loads(match_topics),
-        )
-
     db.create_function("path_stage", 2, path_stage, deterministic=True)
-    db.create_function("path_eligible", 9, eligible, deterministic=True)
     # Rank eligible rows once. A rare or absent stage must not force repeated
     # searches or full hydration of every matching item.
     matches = db.execute(
@@ -335,17 +321,13 @@ def learning_path(library, db, topic):
               AND coalesce(rating,'')!='dislike'
               AND (instr(fold(title||' '||coalesce(json_extract(json_patch(metadata,corrections),'$.title'),'')),:term)
                 OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term)))
-              AND (:unrestricted OR path_eligible(youtube_id,url,title,reason,json_patch(metadata,corrections),
-                   json_array(channel_hint,channel_id_hint,{catalog.WORK_CREDIT}),
-                   (SELECT json_group_array(name) FROM item_tags WHERE item_id=items.id),
-                   (SELECT json_group_array(name) FROM memberships JOIN topics ON topics.id=group_id
-                    WHERE item_id=items.id), {catalog.SCREEN_TOPICS_SQL}))
+              AND {catalog.saved_eligibility(db)}
         ), ranked AS (
             SELECT id,stage,row_number() OVER (
                 PARTITION BY stage ORDER BY pending DESC,favorite DESC,liked DESC,id DESC
             ) AS position FROM candidates
         ) SELECT id,stage FROM ranked WHERE position<=5 ORDER BY stage,position""",
-        {"term": topic.casefold(), "unrestricted": not policy},
+        {"term": topic.casefold()},
     ).fetchall()
     if not matches:
         return []
@@ -390,7 +372,11 @@ def routes(app, library):
             return learning_path(library, db, topic.strip()) if topic.strip() else []
 
     @app.post("/similarity")
-    def build():
+    def build(background: bool = False):
+        if background:
+            with library.transaction() as db:
+                semantics.schedule(db)
+                return semantics.status(db)
         return semantics.build(library)
 
     @app.delete("/similarity")

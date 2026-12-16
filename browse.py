@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 
 import access
 import organizer
+import semantics
 from catalog import (
     AUTOMATIC_METADATA,
     BLOCKED_VIDEO,
@@ -127,6 +128,11 @@ def queue(db):
     state = dict(
         db.execute("SELECT active,metadata_version,overview_version FROM runtime").fetchone()
     )
+    state["index_pending"] = bool(
+        db.execute("SELECT maintenance IN ('stale','building','error') FROM discovery").fetchone()[
+            0
+        ]
+    )
     state["queue"] = dict(
         db.execute("SELECT metadata_status,count(*) FROM items GROUP BY metadata_status")
     )
@@ -234,7 +240,7 @@ def browse(library, params, *, overview):
         ):
             rows[row[0]].update(later=True, later_previous=bool(row[1]), later_next=bool(row[2]))
         result = dict(items=[rows[i] for i in ids], page=page, total=total, **queue(db))
-        result["similarity"] = bool(db.execute("SELECT indexed FROM discovery").fetchone()[0])
+        result["similarity"] = semantics.readiness(db) == "ready"
         if overview:
             result.update(dashboard(db, params.group_id, params.blocked, params.media_type))
         return result
