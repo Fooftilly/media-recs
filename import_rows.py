@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import re
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -80,18 +81,17 @@ def read(source):
     headers = []
     archive = None
     if source.format == "links":
-        rows = [
-            {
-                "url": s.strip(),
-                "media_type": source.media_type,
-                "rating": source.rating,
-                "tags": source.tags,
-            }
-            for s in text.splitlines()
-            if s.strip()
-        ]
-        if len(rows) > 200:
-            raise ValueError("Paste at most 200 links.")
+        rows = []
+        # Iterate over splitlines() boundaries without allocating every line.
+        for match in re.finditer(r"[^\r\n\v\f\x1c-\x1e\x85\u2028\u2029]+", text):
+            url = match[0].strip()
+            if not url:
+                continue
+            if len(rows) == 200:
+                raise ValueError("Paste at most 200 links.")
+            rows.append(
+                dict(url=url, media_type=source.media_type, rating=source.rating, tags=source.tags)
+            )
     elif source.format == "csv":
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         headers = next(reader, [])
@@ -153,7 +153,7 @@ def reject_number(value):
 
 
 def external(row, columns):
-    lower = {k.strip().casefold(): v for k, v in row.items()}
+    lower = {k.strip().casefold(): v for k, v in row.items() if v is not None}
     if columns:
         fields = {field: row[col] for field, col in columns.items() if col}
     else:

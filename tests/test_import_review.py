@@ -252,3 +252,29 @@ class ImportReviewTests(LibraryCase):
         self.assertEqual([r["state"] for r in report["rows"]], ["conflict", "known"])
         self.assertEqual(self.commit(source, report, [2]).status_code, 400)
         self.assertEqual(len(self.db.items()), 2)
+
+    def test_null_optional_json_fields_preserve_defaults_and_corrections(self):
+        values = dict(title=None, creator=None, comment=None, tags=None)
+        source = dict(
+            format="json",
+            text=json.dumps([dict(url=PAGE, **values), dict(url=VIDEO, **values)]),
+            edits={"2": {"tags": "Mapped, Study", "title": "Video"}},
+        )
+        report = self.review(source)
+        self.assertEqual(report["counts"], dict(new=2))
+        self.commit(source, report, [1, 2]).raise_for_status()
+        corrected, empty = self.db.items()
+        self.assertEqual(
+            (empty["title"], empty["creator"], empty["user_comment"], empty["tags"]),
+            ("", "", "", []),
+        )
+        self.assertEqual((corrected["title"], corrected["tags"]), ("Video", ["Mapped", "Study"]))
+
+    def test_paste_limit_counts_nonempty_lines_across_line_endings(self):
+        links = " \n\r\n".join(f"https://example.org/{n}" for n in range(199))
+        source = dict(format="links", text=links + "\u2028" + VIDEO + "\n\n")
+        self.assertEqual(self.review(source)["counts"], dict(new=200))
+        source["text"] += (PAGE + "\n") * 10000
+        result = self.owner.post("/import/review", json=source)
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("200 links", result.json()["detail"])
