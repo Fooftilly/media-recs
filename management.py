@@ -7,6 +7,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 import media
+import work_identity as works
 from catalog import validate_corrections
 from library import (
     Group,
@@ -125,6 +126,8 @@ def bulk(library, body: Bulk):
 
 
 def edit(library, item_id: int, body: Edit):
+    if "identity" in body.model_fields_set and body.edit_version is None:
+        raise ValueError("Review the current item before changing its identity.")
     with library.transaction() as db:
         write_details(db, item_id, body)
 
@@ -133,7 +136,7 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
     validate_corrections(body.corrections)
     check_version(db, item_id, body.edit_version)
     row = db.execute(
-        "SELECT kind,media_type,title,creator,release_year,screen,url,progress,work_key FROM items WHERE id=?",
+        "SELECT kind,media_type,title,creator,release_year,screen,url,progress,work_key,identity FROM items WHERE id=?",
         (item_id,),
     ).fetchone()
     media_type = body.media_type or row["media_type"]
@@ -145,6 +148,15 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
     if "screen" not in body.model_fields_set and media_type == row["media_type"]:
         screen = previous
     bind_imdb(screen, row["url"])
+    previous_identity = works.Identity.model_validate_json(row["identity"])
+    work = works.prepare(
+        body.identity if "identity" in body.model_fields_set else previous_identity,
+        media_type,
+        row["url"],
+        screen,
+    )
+    if works.find(db, work.keys(), item_id):
+        raise ValueError("A source or identifier belongs to another item. Review duplicates first.")
     if check_new_matches and screen:
         current = screen_claims(previous, row["url"])
         restored = screen_claims(screen, row["url"])
@@ -162,7 +174,9 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
         raise ValueError("Use episode controls to change progress.")
     title = body.title.strip()
     key = (
-        media.work_key(media_type, title, creator, year, screen) if row["kind"] == "work" else None
+        media.work_key(media_type, title, creator, year, screen, work)
+        if row["kind"] == "work"
+        else None
     )
     if row["progress"] != "null":
         # URL and YouTube IDs cannot change. Guard the owner-supplied work details too.
@@ -172,13 +186,13 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
             else (media_type, title, creator, year)
             != (row["media_type"], row["title"], row["creator"], row["release_year"])
         )
-        if changed:
+        if changed or previous_identity.qualifier() != work.qualifier():
             raise ValueError(
                 "Reset reading or course progress before changing the work or edition."
             )
     try:
         db.execute(
-            "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=? WHERE id=?",
+            "UPDATE items SET title=?,corrections=?,media_type=?,creator=?,release_year=?,work_key=?,screen=?,identity=? WHERE id=?",
             (
                 title,
                 json.dumps(body.corrections),
@@ -187,6 +201,7 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
                 year,
                 key,
                 screen.model_dump_json() if screen else "null",
+                work.stored(),
                 item_id,
             ),
         )
@@ -296,6 +311,7 @@ def mark_episodes(library, item_id, change):
 
 
 class AgentChanges(media.MediaFields):
+    identity: works.Identity | None = None
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title: str | None = Field(default=None, min_length=1, max_length=250)
     screen: media.ScreenMatch | None = None
@@ -303,13 +319,14 @@ class AgentChanges(media.MediaFields):
 
 def agent_details(db, item_id):
     row = db.execute(
-        "SELECT title,media_type,creator,release_year,screen,corrections FROM items WHERE id=?",
+        "SELECT title,media_type,creator,release_year,screen,identity,corrections FROM items WHERE id=?",
         (item_id,),
     ).fetchone()
     if not row:
         raise ValueError("This item no longer exists.")
     fields = dict(row)
     fields["corrections"] = json.loads(fields["corrections"])
+    fields["identity"] = json.loads(fields["identity"])
     # Normalize missing optional fields without ever recording owner progress.
     if screen := json.loads(fields["screen"]):
         fields["screen"] = media.ScreenDetails.model_validate(screen).model_dump(
@@ -377,6 +394,14 @@ def edit_media(library, item_id, version, changes, agent):
             corrections=before["corrections"],
             edit_version=version,
         )
+        if "identity" in patch:
+            if changes.identity is None:
+                raise ValueError("Supply a work identity.")
+            changes.identity.check_agent(works.Identity.model_validate(before["identity"]))
+            from catalog import rules
+
+            if works.source_block(rules(db), changes.identity):
+                raise ValueError("Excluded site")
         data.update(patch)
         body = Edit.model_validate(data)
         write_details(db, item_id, body)

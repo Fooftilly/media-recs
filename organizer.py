@@ -117,10 +117,10 @@ def remember(db, action, summary, data):
     )
     # Deleted items stay until the owner restores or purges them. Agent edits
     # cannot evict undo records for owner actions.
-    if action not in ("delete", "agent delete"):
+    if action not in ("delete", "agent delete", "merge"):
         db.execute(
             """DELETE FROM recycle WHERE id IN (SELECT id FROM recycle
-            WHERE action NOT IN ('delete','agent delete') AND (action='agent edit')=? ORDER BY id DESC LIMIT -1 OFFSET 50)""",
+            WHERE action NOT IN ('delete','agent delete','merge') AND (action='agent edit')=? ORDER BY id DESC LIMIT -1 OFFSET 50)""",
             (action == "agent edit",),
         )
     return record.lastrowid
@@ -158,7 +158,7 @@ def capture(db, action, ids):
     fields = {
         "rate": "rating",
         "favorite": "favorite",
-        "progress": "media_type,title,creator,release_year,url,youtube_id,status,progress",
+        "progress": "media_type,title,creator,release_year,url,youtube_id,status,progress,json_remove(identity,'$.sources') AS qualifier",
         "episodes": """media_type,status,json_extract(screen,'$.provider') provider,
             json_extract(screen,'$.tmdb_type') namespace,json_extract(screen,'$.source_id') source_id,
             coalesce(json_extract(screen,'$.watched_episodes'),'[]') watched""",
@@ -259,6 +259,11 @@ def undo(db, key):
         raise ValueError("That change is no longer available.")
     action, raw = row
     data = json.loads(raw)
+    if action == "merge":
+        from work_merge import undo as undo_merge
+
+        data = undo_merge(db, data)
+        action = "delete"
     if action in ("delete", "agent delete", "delete group"):
         # Only use schema-derived columns, never identifiers from imported data.
         for table in (

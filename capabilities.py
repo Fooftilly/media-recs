@@ -9,6 +9,7 @@ import management
 import media
 import semantics
 import tunnel_keys
+import work_identity
 from library import MediaRecommendation, Recommendation
 from sessions import SessionDetails
 
@@ -39,6 +40,7 @@ def running_versions():
         "sessions",
         "taste",
         "tunnel_keys",
+        "work_identity",
     ):
         digest.update((root / f"{name}.py").read_bytes())
     return "dev-" + digest.hexdigest()[:16], schema
@@ -64,6 +66,8 @@ def report(library, operations):
             "recommend_media": list(MediaRecommendation.model_fields),
             "recommend_videos": list(Recommendation.model_fields),
             "edit_media": list(management.AgentChanges.model_fields),
+            "identity": list(work_identity.Identity.model_fields),
+            "source": list(work_identity.Source.model_fields),
             "screen": list(media.ScreenMatch.model_fields),
             "season": list(media.Season.model_fields),
             "session": list(SessionDetails.model_fields),
@@ -81,6 +85,9 @@ def report(library, operations):
                 "permanent_delete",
                 "provider_lookup",
                 "manage_similarity",
+                "merge_items",
+                "remove_source",
+                "choose_primary_source",
             ],
             "requires_owner_request_and_edit_version": ["edit_media", "recycle_media"],
         },

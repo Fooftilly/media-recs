@@ -47,7 +47,7 @@ const issues = {
 function remove(entry) {
   if (
     confirm(
-      ['delete', 'agent delete'].includes(entry.action)
+      ['delete', 'agent delete', 'merge'].includes(entry.action)
         ? 'Permanently delete ' + entry.summary + '?'
         : 'Permanently remove this undo record?',
     )
@@ -93,7 +93,11 @@ function changeTag(drop) {
       <span>{{ entry.action }} · {{ entry.summary }} · {{ entry.created }} UTC</span>
       <button @click="ui.changeRecycle(entry.id, 'POST')">Undo</button>
       <button class="danger" @click="remove(entry)">
-        {{ ['delete', 'agent delete'].includes(entry.action) ? 'Delete permanently' : 'Forget' }}
+        {{
+          ['delete', 'agent delete', 'merge'].includes(entry.action)
+            ? 'Delete permanently'
+            : 'Forget'
+        }}
       </button>
     </div>
     <p v-if="!data.length">No more changes.</p>
