@@ -29,6 +29,82 @@ class SimilarityTests(LibraryCase):
         with self.db.connect() as db:
             db.execute("UPDATE discovery SET wake_at=0 WHERE maintenance='stale'")
 
+    def test_catalog_coauthors_drive_matches_and_invalidation(self):
+        book = dict(
+            provider="Open Library", work_id="OL10W", title="Polar", authors=["Glacier", "Quasar"]
+        )
+        paper = dict(
+            provider="Crossref", doi="10.1234/example", title="Orbit", authors=["Solar", "Quasar"]
+        )
+        self.add("Polar", identity={"book": book})
+        self.add("Orbit", "paper", identity={"paper": paper})
+        self.add("Other")
+        self.owner.put("/items/3/comment", json={"user_comment": "Quasar"}).raise_for_status()
+
+        def check(expected):
+            self.owner.post("/similarity").raise_for_status()
+            self.assertEqual(self.matches(), expected)
+            result = self.owner.get("/similarity/1").raise_for_status().json()
+            self.assertEqual([i["id"] for i in result["items"]], expected)
+
+        def authors(item_id, kind, names):
+            row = self.call("get_item", item_id=item_id)
+            identity = row["identity"]
+            identity[kind]["authors"] = names
+            self.owner.put(
+                f"/items/{item_id}/details",
+                json=dict(
+                    title=row["title"],
+                    corrections={},
+                    identity=identity,
+                    edit_version=row["edit_version"],
+                ),
+            ).raise_for_status()
+            self.assertEqual(self.state(), "stale")
+            self.assertEqual(self.matches(), [])
+
+        check([2])
+        for name, count in (("Glacier", 1), ("Solar", 1), ("Quasar", 0)):
+            self.assertEqual(
+                self.owner.get("/page", params=dict(channel=name)).json()["total"], count
+            )
+        authors(1, "book", ["Glacier"])
+        check([])
+        authors(1, "book", ["Glacier", "Nebula"])
+        check([])
+        authors(2, "paper", ["Solar", "Nebula"])
+        check([2])
+        authors(2, "paper", ["Solar"])
+        check([])
+
+    def test_author_list_shares_one_field_budget(self):
+        paper = dict(
+            provider="Crossref",
+            doi="10.1234/limited",
+            title="First",
+            authors=["alpha beta gamma delta"] * 39 + ["alpha beta gamma Visible", "Beyond"],
+        )
+        self.add("First", "paper", identity={"paper": paper})
+        self.add("Visible")
+        self.add("Beyond")
+        semantics.build(self.db)
+        self.assertEqual(self.matches(), [2])
+
+    def test_new_projection_invalidates_persisted_index_once(self):
+        self.add("Polar")
+        semantics.build(self.db)
+        with self.db.connect() as db:
+            db.execute("DROP TRIGGER embed_items_UPDATE")
+            db.execute(
+                "CREATE TRIGGER embed_items_UPDATE AFTER UPDATE ON items BEGIN SELECT 1; END"
+            )
+        reopened = Library(self.db.path)
+        self.assertEqual(self.state(), "stale")
+        self.finish_quiet_period()
+        self.assertEqual(semantics.refresh(reopened)["state"], "ready")
+        Library(self.db.path)
+        self.assertEqual(self.state(), "ready")
+
     def test_edit_bursts_defer_work_and_preserve_error_retry(self):
         self.add("Original")
         semantics.build(self.db)
