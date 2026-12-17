@@ -473,7 +473,10 @@ Merge requires the digest of both reviewed snapshots. Recompute the plan
 in one write transaction and keep both snapshots in a merge receipt until
 owner undo or purge. Undo checks fields and relationships before releasing
 claims and restoring the second record. Never discard a recommendation or
-a referenced evidence item. Merge receipts are local to full backups.
+a referenced evidence item. Check likes and favorites in live evidence
+and all recoverable deletion records during both review and confirmation.
+Compare structured fields as decoded values. Keep raw snapshots for stale
+review checks and undo. Merge receipts are local to full backups.
 
 Schema media-recs-core-30 added discovery.maintenance and discovery.wake_at.
 The maintenance state records the owner's choice even if the library has
@@ -665,6 +668,9 @@ Compare its saved URL, YouTube ID, screen identities and title-only work key
 during candidate preview and save. Use the same matching rules as active items.
 Keep undo histories for agent edits and
 other owner actions separate. Page through the combined history 50 at a time.
+When undoing a group deletion, restore surviving IDs only. Require the
+owner to restore recoverable members first, including items held in merge
+receipts. A new item with the same URL cannot inherit the old membership.
 The recycle record and original mutation share a transaction. Restore uses
 schema-derived field lists and checks current values before reverting edits.
 Tag and membership records contain only changed keys. Compare surviving

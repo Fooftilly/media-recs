@@ -73,8 +73,17 @@ def plan(db, keep, drop):
     if b["source"] != "owner" or b["agent"] or b["reason"] or drop["evidence"]:
         raise ValueError("Keep the recommended item. Separate recommendations cannot merge.")
     if db.execute(
-        """SELECT 1 FROM evidence
-       WHERE ? IN (SELECT value FROM json_each(likes) UNION ALL SELECT value FROM json_each(favorites)) LIMIT 1""",
+        """WITH citations(likes, favorites) AS (
+               SELECT likes, favorites FROM evidence
+               UNION ALL
+               SELECT json_extract(e.value, '$.likes'), json_extract(e.value, '$.favorites')
+               FROM recycle AS r, json_each(r.data, '$.evidence') AS e
+               WHERE r.action IN ('delete', 'agent delete')
+           )
+           SELECT 1 FROM citations WHERE ? IN (
+               SELECT value FROM json_each(likes)
+               UNION ALL SELECT value FROM json_each(favorites)
+           ) LIMIT 1""",
         (b["id"],),
     ).fetchone():
         raise ValueError("Keep the item cited as recommendation evidence.")
@@ -117,9 +126,16 @@ def plan(db, keep, drop):
         ("progress", "null"),
         ("screen", "null"),
     ):
-        if a[field] != blank and b[field] != blank and a[field] != b[field]:
+        left, right = a[field], b[field]
+        if field in ("feedback", "progress", "screen"):
+            # Interactive saves and portable restores use different JSON formatting.
+            left, right = json.loads(left), json.loads(right)
+            empty = json.loads(blank)
+        else:
+            empty = blank
+        if left != empty and right != empty and left != right:
             raise ValueError(f"Conflicting {field.replace('_', ' ')}. Review both items first.")
-        changes[field] = b[field] if a[field] == blank else a[field]
+        changes[field] = b[field] if left == empty else a[field]
     screen = (
         media.ScreenDetails.model_validate_json(changes["screen"])
         if changes["screen"] != "null"

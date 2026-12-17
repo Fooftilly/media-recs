@@ -253,6 +253,34 @@ def record_edit(db, action, ids, *, views=None, agent=None):
                 receipt["undo_id"] = undo_id
 
 
+def surviving_memberships(db, memberships):
+    """Ignore only permanently missing IDs. A recoverable member must return first."""
+    from management import StaleEdit
+
+    members = {row["item_id"] for row in memberships}
+    live = {
+        row[0]
+        for row in db.execute(
+            "SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(members)),),
+        )
+    }
+    missing = members - live
+    if (
+        missing
+        and db.execute(
+            """SELECT 1 FROM recycle AS r,
+            json_each(r.data, CASE r.action WHEN 'merge' THEN '$.drop.items' ELSE '$.items' END) AS item
+            WHERE r.action IN ('delete', 'agent delete', 'merge')
+              AND json_extract(item.value, '$.id') IN (SELECT value FROM json_each(?))
+            LIMIT 1""",
+            (json.dumps(list(missing)),),
+        ).fetchone()
+    ):
+        raise StaleEdit("Restore the missing group members or undo their merges first.")
+    return [row for row in memberships if row["item_id"] in live]
+
+
 def undo(db, key):
     row = db.execute("SELECT action,data FROM recycle WHERE id=?", (key,)).fetchone()
     if not row:
@@ -264,6 +292,8 @@ def undo(db, key):
 
         data = undo_merge(db, data)
         action = "delete"
+    if action == "delete group":
+        data["memberships"] = surviving_memberships(db, data["memberships"])
     if action in ("delete", "agent delete", "delete group"):
         # Only use schema-derived columns, never identifiers from imported data.
         for table in (
