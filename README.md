@@ -554,7 +554,9 @@ at once. Pasted links have a separate 200-link limit.
   the URL or YouTube video ID, title, creator, year, media type, rating,
   completion status, tags, comment and edition details. Books can use ISBN
   and Open Library IDs. Papers can use a DOI. Supply a title and type for
-  items without links. Use comma-separated tags or a JSON array of strings.
+  items without links. Use up to 25 comma-separated tags or a JSON array
+  of strings. Literal labels such as `[Old] Classics` are valid. In a CSV file,
+  write two tags as `"[""Books"",""History""]"` and no tags as `[]`.
 - Under **Map type, rating and status values**, assign external values to
   library choices. For example, map five stars to Like or Unrated. Numeric
   scales have no automatic rating conversion. Missing ratings stay unrated.
@@ -575,6 +577,13 @@ at once. Pasted links have a separate 200-link limit.
   if automatic requests are paused. Ordinary imports do not resume them.
   Back up first. Internal item and group
   IDs may change. The web form accepts up to 50 million text characters.
+
+Page URLs must fit 2,083 characters after encoding. For an older export
+with a longer address, keep the original. Edit a copy of the JSON export
+and replace the affected item's `url` with a verified shorter link to the
+same page. Never cut an address to fit. For CSV, edit the URL in the
+item's JSON `data` cell, or export JSON from the original library. Use
+**Preview archive** and check the item count before replacing anything.
 
 For larger portable exports, stop all listeners and stdio clients. Use
 `python manage.py restore-archive ~/media-recs.json --replace` with a trusted

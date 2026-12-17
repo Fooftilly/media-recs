@@ -157,6 +157,25 @@ def external_url(lower):
     return lower.get("url") or lower.get("titleurl") or (WATCH_PREFIX + video if video else "")
 
 
+def external_tags(value):
+    """Parse external cells only. Portable archives already contain tag lists."""
+    if isinstance(value, str):
+        if value.lstrip().startswith("["):
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError) as exc:
+                # A closed label such as [Old] Classics can start a plain tag list.
+                if not re.match(r"""\[[^\[\],"'{}]+\]""", value.lstrip()):
+                    raise ValueError("Check the JSON array in Tags.") from exc
+        if isinstance(value, str):
+            value = [tag.strip() for tag in value.split(",") if tag.strip()]
+    if not isinstance(value, list) or not all(isinstance(tag, str) for tag in value):
+        raise ValueError("Use a JSON array of strings for Tags.")
+    if len(value) > 25:
+        raise ValueError("Choose up to 25 tags.")
+    return value
+
+
 def parse(text, fmt, mode):
     text = text.lstrip("\ufeff")
     if fmt == "json":
@@ -185,7 +204,7 @@ def parse(text, fmt, mode):
             raise TypeError("Expected link records.")
         lower = {str(k).strip().lower(): v for k, v in row.items()}
         url = external_url(lower)
-        tags = lower.get("tags") or []
+        tags = lower.get("tags")
         items.append(
             {
                 "url": url or (None if lower.get("media_type") else ""),
@@ -194,7 +213,7 @@ def parse(text, fmt, mode):
                 "release_year": lower.get("release_year") or None,
                 "title": lower.get("title") or "",
                 "rating": lower.get("rating") or None,
-                "tags": tags.split(",") if isinstance(tags, str) else tags,
+                "tags": external_tags(tags) if tags is not None else [],
                 "user_comment": lower.get("user_comment") or lower.get("comment") or "",
                 "status": lower.get("status") or "pending",
             }

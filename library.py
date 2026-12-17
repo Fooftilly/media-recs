@@ -120,7 +120,10 @@ def normalize(raw: str) -> tuple[str, str]:
         "www.youtube-nocookie.com",
         "youtube-nocookie.com",
     }:
-        return str(parsed), "page"
+        page = str(parsed)
+        if len(page) > 2083:
+            raise ValueError("The encoded URL exceeds 2,083 characters. Use a shorter link.")
+        return page, "page"
     # Check the original path before URL normalization can collapse segments.
     parts = urlsplit(raw)
     if not parts.netloc or parsed.port != (443 if parsed.scheme == "https" else 80):

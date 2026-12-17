@@ -180,7 +180,7 @@ test('review CSV imports, map feedback and repair a row on mobile', async ({ pag
     name: 'outside.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from(
-      'Website,Name,Kind,Stars,Read\nhttps://example.org/outside,Mapper fixture A,book,5,Yes\ninvalid,Mapper fixture B,book,,Yes\nhttps://example.org/unused,Mapper fixture C,book,,Yes',
+      'Website,Name,Kind,Stars,Read,Tags\nhttps://example.org/outside,Mapper fixture A,book,5,Yes,"[""Books"",""History""]"\ninvalid,Mapper fixture B,book,,Yes,[]\nhttps://example.org/unused,Mapper fixture C,book,,Yes,',
     ),
   })
   await button('Preview file').click()
@@ -212,11 +212,13 @@ test('review CSV imports, map feedback and repair a row on mobile', async ({ pag
   const items = await query()
   expect(items).toHaveLength(2)
   expect(items.find((i) => i.title === 'Mapper fixture A')).toMatchObject({
+    tags: ['Books', 'History'],
     rating: 'like',
     status: 'watched',
     media_type: 'book',
   })
   expect(items.find((i) => i.title === 'Mapper fixture B')).toMatchObject({
+    tags: [],
     rating: null,
     url: 'https://example.org/repaired',
   })

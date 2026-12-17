@@ -41,8 +41,6 @@ class Source(BaseModel):
             raise ValueError(
                 "Save a YouTube video as its own item to preserve playback and channel rules."
             )
-        if len(url) > 2083:
-            raise ValueError("Normalized link too long.")
         return url
 
 

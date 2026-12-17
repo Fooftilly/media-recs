@@ -1,8 +1,11 @@
+import csv
+import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
 
+import library
 from tests.support import PAGE, PICK, VIDEO, WATCH, LibraryCase
 
 CSV = """Address,Name,Author,Published,Format,Stars,Read,Labels,Code
@@ -41,6 +44,89 @@ class ImportReviewTests(LibraryCase):
         return self.owner.post(
             "/import/commit", json=dict(source=source, review=report["review"], selected=selected)
         )
+
+    def test_csv_tag_arrays_review_commit_and_repair(self):
+        for header, columns in (("tags", {}), ("Subjects", {"tags": "Subjects"})):
+            with self.subTest(header=header):
+                out = io.StringIO()
+                writer = csv.writer(out)
+                writer.writerow(["url", header])
+                base = f"https://example.org/{header}/"
+                for i, tags in enumerate(
+                    (
+                        ' ["Books","History"] ',
+                        "[]",
+                        "A, B",
+                        '["Bad",3]',
+                        '["A,B"]',
+                        "[broken",
+                        json.dumps(["X"] * 26),
+                        '[""]',
+                    )
+                ):
+                    writer.writerow([base + str(i), tags])
+                source = dict(format="csv", text=out.getvalue(), columns=columns)
+                report = self.review(source)
+                self.assertEqual(
+                    [row["state"] for row in report["rows"]], ["new"] * 3 + ["invalid"] * 5
+                )
+                self.assertEqual(report["rows"][0]["fields"]["tags"], "Books, History")
+                self.assertEqual(report["rows"][3]["fields"]["url"], base + "3")
+                self.assertEqual(report["rows"][5]["fields"]["tags"], "[broken")
+                self.assertEqual(self.commit(source, report, [1, 4]).status_code, 400)
+                fixed = dict(source, edits={"4": {"tags": '["Fixed"]'}})
+                self.commit(fixed, self.review(fixed), [1, 2, 3, 4]).raise_for_status()
+                for i, tags in enumerate((["Books", "History"], [], ["A", "B"], ["Fixed"])):
+                    self.assertEqual(self.db.items(url=base + str(i))[0]["tags"], tags)
+
+    def test_literal_bracket_tags_still_split_without_accepting_broken_arrays(self):
+        source = dict(
+            format="csv",
+            text=(
+                "url,tags\n"
+                'https://example.org/books,"[Old] Classics, Sci-Fi"\n'
+                "https://example.org/new,[New]\n"
+                'https://example.org/bad,"[""Books"",]"\n'
+                "https://example.org/unclosed,[broken\n"
+            ),
+        )
+        report = self.review(source)
+        self.assertEqual(
+            [row["state"] for row in report["rows"]], ["new", "new", "invalid", "invalid"]
+        )
+        self.commit(source, report, [1, 2]).raise_for_status()
+        new, old = self.db.items()
+        self.assertEqual(new["tags"], ["[New]"])
+        self.assertCountEqual(old["tags"], ["[Old] Classics", "Sci-Fi"])
+
+    def test_encoded_page_url_boundaries_and_archive_roundtrip(self):
+        urls = ["https://example.org/" + suffix + "界" * 229 for suffix in ("xx", "?q")]
+        for url in urls:
+            self.assertEqual(len(library.normalize(url)[0]), 2083)
+            oversized = url + "x"
+            result = self.owner.post("/items", json=dict(urls=[PAGE, oversized]))
+            self.assertEqual(result.status_code, 400)
+            self.assertIn("2,083", result.json()["detail"])
+            self.assertFalse(self.db.items(url=PAGE))
+            source = dict(format="links", text=PAGE + "\n" + oversized)
+            report = self.review(source)
+            self.assertEqual(report["rows"][1]["state"], "invalid")
+            self.assertIn("2,083", report["rows"][1]["message"])
+            self.assertEqual(self.commit(source, report, [1, 2]).status_code, 400)
+            self.assertFalse(self.db.items(url=PAGE))
+        self.owner.post("/items", json=dict(urls=urls[:1], rating="like")).raise_for_status()
+        source = dict(format="links", text=urls[1], rating="neutral")
+        self.commit(source, self.review(source), [1]).raise_for_status()
+        expected = self.owner.get("/export/json").json()["items"]
+        self.assertEqual([i["rating"] for i in expected], ["like", "neutral"])
+        self.assertEqual([i["url"] for i in expected], [library.normalize(url)[0] for url in urls])
+        for fmt in ("json", "csv"):
+            body = dict(mode="restore", format=fmt, text=self.owner.get("/export/" + fmt).text)
+            self.assertEqual(
+                self.owner.post("/import/preview", json=body).raise_for_status().json()["items"], 2
+            )
+            self.owner.post("/import", json=body).raise_for_status()
+            self.assertEqual(self.owner.get("/export/json").json()["items"], expected)
 
     def test_mapped_csv_corrections_and_selected_commit(self):
         check = self.review(SOURCE)
