@@ -1,25 +1,35 @@
-"""Owner-only, bounded thumbnail requests to fixed provider image hosts."""
+"""Owner-only, bounded thumbnail requests to provider image hosts and saved page previews."""
 
 import asyncio
 import hashlib
 import json
 import re
+import socket
 import time
 from collections import OrderedDict
-from urllib.parse import quote
+from contextlib import asynccontextmanager
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
+from library import normalize
 from media import ScreenMatch
+from metadata import check_port, check_public
 from musicbrainz import UUID, MusicMatch
 
 MAX_CONCURRENT = 4
 DEADLINE = 5.0
 MAX_BYTES = 512 * 1024
+# Never add SVG. Page previews come from arbitrary sites.
+PREVIEW_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
 
 
 class ThumbnailUnavailable(Exception):
     """A later attempt may succeed."""
+
+
+class PagePreview(str):
+    """An address chosen by a saved page or an imported archive, not by this app."""
 
 
 def poster_url(screen):
@@ -53,7 +63,8 @@ def eligible_image(library, item_id):
     with library.connect() as db:
         row = db.execute(
             """SELECT youtube_id,screen,json_extract(identity,'$.book.cover_id'),
-                      json_extract(identity,'$.music') FROM items WHERE id=?
+                      json_extract(identity,'$.music'),url,
+                      json_extract(metadata,'$.thumbnail') FROM items WHERE id=?
                AND (SELECT automatic FROM settings WHERE id=1)""",
             (item_id,),
         ).fetchone()
@@ -68,7 +79,15 @@ def eligible_image(library, item_id):
                 return url
         if re.fullmatch(r"[a-zA-Z0-9_-]{11}", row[0] or ""):
             return f"https://i.ytimg.com/vi/{row[0]}/mqdefault.jpg"
+        if row[4] and isinstance(row[5], str):
+            return PagePreview(row[5])
     return None
+
+
+def provider_types(url):
+    if url.startswith("https://upload.wikimedia.org/"):
+        return {"image/jpeg", "image/png"}
+    return {"image/jpeg"}
 
 
 class Thumbnails:
@@ -78,6 +97,7 @@ class Thumbnails:
         self.artwork = asyncio.Lock()
         self.artwork_pause = 0
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
+        self.tls = httpx.create_ssl_context()
         self.client = httpx.AsyncClient(
             headers={
                 "Accept-Encoding": "identity",
@@ -102,6 +122,8 @@ class Thumbnails:
                         return await self._cover(url, item_id)
                 if url.startswith("https://covers.openlibrary.org/"):
                     return await self._cover(url)
+                if isinstance(url, PagePreview):
+                    return await self._cover(url, item_id)
                 return await self._download(url)
         except (TimeoutError, httpx.HTTPError, OSError) as exc:
             raise ThumbnailUnavailable from exc
@@ -113,6 +135,8 @@ class Thumbnails:
             return cached[1]
         if item_id is None:
             result = await self._download(url)
+        elif isinstance(url, PagePreview):
+            result = await self._preview(item_id, url)
         else:
             if time.monotonic() < self.artwork_pause:
                 raise ThumbnailUnavailable
@@ -131,7 +155,7 @@ class Thumbnails:
                 if response.status_code in (429, 503):
                     self.artwork_pause = time.monotonic() + 60
                 if not response.is_redirect:
-                    return await self._image(response, url)
+                    return await self._image(response, provider_types(url))
                 target = response.headers.get("location", "")
             match = ARCHIVE_IMAGE.fullmatch(target)
             if not match or (release and match[1] != release):
@@ -142,22 +166,77 @@ class Thumbnails:
             url = target.replace("http://", "https://", 1)
         return None
 
+    async def _preview(self, item_id, original):
+        """Apply the page lookup checks to every hop and connect to the checked address."""
+        url = str(original)
+        # A client of its own keeps cookies and connections from outliving one image.
+        async with httpx.AsyncClient(
+            headers={"Accept-Encoding": "identity", "User-Agent": "media-recs/1"},
+            follow_redirects=False,
+            trust_env=False,
+            verify=self.tls,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        ) as client:
+            for _ in range(4):
+                try:
+                    url, kind = normalize(url)
+                    parts = urlsplit(url)
+                    check_port(parts)
+                    if kind != "page":
+                        return None
+                    addresses = await asyncio.get_running_loop().getaddrinfo(
+                        parts.hostname,
+                        443 if parts.scheme == "https" else 80,
+                        type=socket.SOCK_STREAM,
+                    )
+                    check_public(addresses)
+                except ValueError:
+                    return None
+                # Pause or a changed item can arrive while DNS or a redirect is pending.
+                if original != await asyncio.to_thread(eligible_image, self.library, item_id):
+                    raise ThumbnailUnavailable
+                async with self._open(client, parts, addresses) as response:
+                    if not response.is_redirect:
+                        return await self._image(response, PREVIEW_TYPES)
+                    url = urljoin(url, response.headers.get("location", ""))
+        return None
+
+    @asynccontextmanager
+    async def _open(self, client, parts, addresses):
+        failed = None
+        for address in dict.fromkeys(entry[4][0] for entry in addresses):
+            try:
+                # Pin the checked address. Keep the hostname for Host and the TLS certificate.
+                response = await client.send(
+                    client.build_request(
+                        "GET",
+                        httpx.URL(parts.geturl()).copy_with(host=address),
+                        headers={"Host": parts.netloc},
+                        extensions={"sni_hostname": parts.hostname},
+                    ),
+                    stream=True,
+                )
+            except httpx.ConnectError as exc:
+                failed = exc
+                continue
+            try:
+                yield response
+            finally:
+                await response.aclose()
+            return
+        raise failed or ThumbnailUnavailable
+
     async def _download(self, url):
         async with self.client.stream("GET", url) as response:
-            return await self._image(response, url)
+            return await self._image(response, provider_types(url))
 
-    async def _image(self, response, url):
+    async def _image(self, response, types):
         if response.status_code in (408, 429) or response.status_code >= 500:
             raise ThumbnailUnavailable
+        kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
         if (
             response.status_code != 200
-            or (
-                response.headers.get("content-type") != "image/jpeg"
-                and not (
-                    url.startswith("https://upload.wikimedia.org/")
-                    and response.headers.get("content-type") == "image/png"
-                )
-            )
+            or kind not in types
             or response.headers.get("content-encoding", "identity") != "identity"
         ):
             return None
@@ -166,4 +245,4 @@ class Thumbnails:
             if len(data) + len(chunk) > MAX_BYTES:
                 return None
             data.extend(chunk)
-        return (response.headers["content-type"], bytes(data)) if data else None
+        return (kind, bytes(data)) if data else None

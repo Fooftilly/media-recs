@@ -1,10 +1,12 @@
 import asyncio
+import json
+import socket
 from unittest.mock import patch
 
 import httpx
 
 import thumbnails
-from tests.support import PICK, LibraryCase
+from tests.support import PAGE, PICK, LibraryCase
 
 PATH = "/items/1/thumbnail"
 
@@ -136,3 +138,132 @@ class ThumbnailTests(LibraryCase):
                 self.assertEqual(self.send.await_count, thumbnails.MAX_CONCURRENT)
 
         asyncio.run(exercise())
+
+
+class PagePreviewTests(LibraryCase):
+    IMAGE = "https://images.example.org/cover.jpg"
+
+    def setUp(self):
+        super().setUp()
+        self.owner.post("/items", json={"urls": [PAGE]}).raise_for_status()
+        self.preview(self.IMAGE)
+        self.send = self.enterContext(patch("httpx.AsyncHTTPTransport.handle_async_request"))
+        self.send.return_value = jpeg()
+        self.addresses = {}
+        self.enterContext(patch("thumbnails.socket.getaddrinfo", side_effect=self.resolve))
+
+    def preview(self, url):
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET metadata=? WHERE id=1", (json.dumps({"thumbnail": url}),))
+
+    def resolve(self, host, port, *args, **kwargs):
+        found = self.addresses.get(host, ["93.184.215.14"])
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in found]
+
+    def redirect(self, location):
+        return httpx.Response(302, headers={"Location": location, "Set-Cookie": "id=1"})
+
+    def test_preview_uses_the_checked_address_and_allowed_types(self):
+        response = self.owner.get(PATH)
+        self.assertEqual((response.status_code, response.content), (200, b"jpeg"))
+        request = self.send.await_args.args[0]
+        self.assertEqual(str(request.url), "https://93.184.215.14/cover.jpg")
+        self.assertEqual(request.headers["Host"], "images.example.org")
+        self.assertEqual(request.extensions["sni_hostname"], "images.example.org")
+        for name in ("Authorization", "Referer", "Cookie"):
+            self.assertNotIn(name, request.headers)
+        # The same image is not requested again, unless requests were paused.
+        self.assertEqual(self.owner.get(PATH).status_code, 200)
+        self.send.assert_awaited_once()
+        self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
+        self.assertEqual(self.owner.get(PATH).status_code, 204)
+        self.owner.patch("/settings", json={"automatic": True}).raise_for_status()
+        for number, (kind, status) in enumerate(
+            {
+                "image/webp": 200,
+                "image/png; charset=binary": 200,
+                "image/svg+xml": 204,
+                "text/html": 204,
+            }.items()
+        ):
+            self.preview(f"{self.IMAGE}?{number}")
+            self.send.return_value = httpx.Response(
+                200, headers={"Content-Type": kind}, stream=httpx.ByteStream(b"data")
+            )
+            response = self.owner.get(PATH)
+            self.assertEqual(response.status_code, status, kind)
+            if status == 200:
+                self.assertEqual(response.headers["content-type"], kind.split(";")[0])
+        self.preview(self.IMAGE + "?large")
+        self.send.return_value = jpeg(b"x" * (thumbnails.MAX_BYTES + 1))
+        self.assertEqual(self.owner.get(PATH).status_code, 204)
+
+    def test_preview_refuses_local_and_unusual_addresses_after_redirects(self):
+        self.addresses = {
+            "local.example.org": ["127.0.0.1"],
+            "mixed.example.org": ["93.184.215.14", "10.0.0.5"],
+            "127.0.0.1": ["127.0.0.1"],
+            "169.254.169.254": ["169.254.169.254"],
+        }
+        refused = (
+            "https://local.example.org/a.jpg",
+            "https://mixed.example.org/a.jpg",
+            "http://127.0.0.1/a.jpg",
+            "http://169.254.169.254/latest",
+            "https://images.example.org:8443/a.jpg",
+            "file:///etc/passwd",
+        )
+        for url in refused:
+            self.preview(url)
+            self.assertEqual(self.owner.get(PATH).status_code, 204, url)
+        self.send.assert_not_called()
+        for number, url in enumerate(refused):
+            self.preview(f"{self.IMAGE}?{number}")
+            self.send.reset_mock()
+            self.send.side_effect = [self.redirect(url), jpeg()]
+            self.assertEqual(self.owner.get(PATH).status_code, 204, url)
+            self.send.assert_awaited_once()
+
+    def test_preview_follows_three_redirects_and_a_working_address(self):
+        self.addresses["images.example.org"] = ["93.184.215.14", "93.184.215.15"]
+        self.send.side_effect = [
+            httpx.ConnectError("down"),
+            self.redirect("/moved.jpg"),
+            httpx.ConnectError("down"),
+            self.redirect("https://cdn.example.net/moved.jpg"),
+            self.redirect("/final.jpg"),
+            jpeg(),
+        ]
+        self.assertEqual(self.owner.get(PATH).content, b"jpeg")
+        self.assertEqual(
+            [str(call.args[0].url) for call in self.send.await_args_list],
+            [
+                "https://93.184.215.14/cover.jpg",
+                "https://93.184.215.15/cover.jpg",
+                "https://93.184.215.14/moved.jpg",
+                "https://93.184.215.15/moved.jpg",
+                "https://93.184.215.14/moved.jpg",
+                "https://93.184.215.14/final.jpg",
+            ],
+        )
+        self.preview(self.IMAGE + "?loop")
+        self.send.reset_mock()
+        self.send.side_effect = lambda request: self.redirect("/again")
+        self.addresses.clear()
+        self.assertEqual(self.owner.get(PATH).status_code, 204)
+        self.assertEqual(self.send.await_count, 4)
+
+    def test_pausing_stops_a_preview_between_redirects(self):
+        def pause(request):
+            self.owner.patch("/settings", json={"automatic": False}).raise_for_status()
+            return self.redirect("/moved.jpg")
+
+        self.send.side_effect = pause
+        self.assertEqual(self.owner.get(PATH).status_code, 503)
+        self.send.assert_awaited_once()
+
+    def test_items_without_a_preview_keep_their_tile(self):
+        for value in (None, "", 5, "not a link"):
+            self.preview(value)
+            self.assertEqual(self.owner.get(PATH).status_code, 204)
+        self.send.assert_not_called()

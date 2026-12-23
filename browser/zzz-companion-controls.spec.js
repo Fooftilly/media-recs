@@ -1406,3 +1406,100 @@ test('revoking status on a paired key reveals controls for a cached rated video'
   await expect.poll(() => page.evaluate(() => window.store['optIns:initial'].status)).toBe(false)
   await expect(host).toBeVisible()
 })
+
+const feedCard = (id, inside = '', query = '') =>
+  `<ytd-rich-item-renderer style="display:block;width:320px">${inside}
+    <a id="thumbnail" href="/watch?v=${id}${query}" style="display:block;height:60px"></a>
+    <h3><a href="/watch?v=${id}${query}">Talk ${id}</a></h3></ytd-rich-item-renderer>`
+
+for (const [name, route] of [
+  ['home', ''],
+  ['subscriptions', 'feed/subscriptions'],
+]) {
+  test(`the ${name} feed gets buttons for videos only and follows recycled cards`, async ({
+    page,
+    request,
+  }) => {
+    await fixture(page, request, route, {}, () => ({ inserted: true }))
+    const html =
+      feedCard(second) +
+      feedCard('ytAdvert001', '<ytd-ad-slot-renderer></ytd-ad-slot-renderer>') +
+      feedCard('ytMixture01', '', '&list=RDytMixture01&start_radio=1') +
+      feedCard(
+        'ytPlaylst01',
+        '<yt-collection-thumbnail-view-model></yt-collection-thumbnail-view-model>',
+      ) +
+      feedCard('ytPosting01', '<ytd-post-renderer></ytd-post-renderer>') +
+      '<ytd-rich-item-renderer><a href="/@lab">A channel</a></ytd-rich-item-renderer>'
+    await page.evaluate((html) => {
+      document.querySelector('ytd-video-renderer').outerHTML = `<div id="feed">${html}</div>`
+    }, html)
+    const buttons = page.locator('.yt-recs-card')
+    await expect(buttons).toHaveCount(1)
+    await expect(buttons).toHaveAttribute('data-id', second)
+    await page.locator('#thumbnail').first().hover()
+    await buttons.click()
+    await expect(buttons).toHaveAccessibleName('✓ Saved to media-recs')
+    // YouTube reuses the card for another video, then for an advert.
+    await page.evaluate((id) => {
+      for (const link of document.querySelectorAll('#feed > :first-child a'))
+        link.href = '/watch?v=' + id
+    }, first)
+    await expect(buttons).toHaveAttribute('data-id', first)
+    await expect(buttons).toHaveAccessibleName('Save to media-recs')
+    await page.evaluate(() =>
+      document
+        .querySelector('#feed > :first-child')
+        .prepend(document.createElement('ytd-ad-slot-renderer')),
+    )
+    await expect(buttons).toHaveCount(0)
+    expect(await page.evaluate(() => window.sent.map((item) => item.video_id))).toEqual([second])
+  })
+}
+
+test('a long feed checks changed cards only and catches up after a video', async ({
+  page,
+  request,
+}) => {
+  await fixture(page, request, '')
+  const ids = Array.from({ length: 600 }, (_, n) => 'ytFeed' + String(n).padStart(5, '0'))
+  await page.evaluate(
+    (html) => {
+      document.querySelector('ytd-video-renderer').outerHTML = `<div id="feed">${html}</div>`
+    },
+    ids.map((id) => feedCard(id)).join(''),
+  )
+  const buttons = page.locator('.yt-recs-card')
+  await expect(buttons).toHaveCount(600)
+  // Placing the buttons changes the page too. Wait for that last small scan.
+  await page.waitForTimeout(1200)
+  await page.evaluate(() => {
+    window.checked = new Set()
+    const find = Element.prototype.querySelector
+    Element.prototype.querySelector = function (selector) {
+      if (this.matches('ytd-rich-item-renderer')) window.checked.add(this)
+      return find.call(this, selector)
+    }
+  })
+  await page.evaluate(
+    (html) => document.querySelector('#feed').insertAdjacentHTML('beforeend', html),
+    feedCard(second),
+  )
+  await expect(buttons).toHaveCount(601)
+  await page.waitForTimeout(1200)
+  expect(await page.evaluate(() => window.checked.size)).toBe(1)
+  // The feed changes while a video is open. The script skips it there and catches up on return.
+  await navigate(page, first)
+  await page.evaluate(() => {
+    for (const link of document.querySelectorAll('#feed > :first-child a'))
+      link.href = '/watch?v=ytChanged01'
+  })
+  await page.waitForTimeout(700)
+  await expect(buttons.first()).toHaveAttribute('data-id', ids[0])
+  await page.evaluate(() => {
+    history.pushState({}, '', '/')
+    window.dispatchEvent(new Event('yt-navigate-finish'))
+    document.querySelector('#feed > :last-child').remove()
+  })
+  await expect(buttons.first()).toHaveAttribute('data-id', 'ytChanged01')
+})

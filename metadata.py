@@ -227,6 +227,18 @@ class PageHead(HTMLParser):
             "published": first("article:published_time", "datepublished", "date", "datetime"),
         }
 
+    def image(self, base):
+        """Keep a web address only. The thumbnail service checks it again before use."""
+        for key in ("og:image", "og:image:url", "og:image:secure_url", "twitter:image"):
+            if key in self.values:
+                try:
+                    url, kind = normalize(urljoin(base, self.values[key]))
+                except ValueError:
+                    continue
+                if kind == "page":
+                    return url
+        return None
+
 
 class DeclaredCharset(HTMLParser):
     """Find the first charset declared in either meta form."""
@@ -267,17 +279,25 @@ def decode_page(body, charset):
         return body.decode("utf-8", errors="replace")
 
 
-def public_connection(parts):
+def check_port(parts):
     if parts.port is not None and parts.port != (443 if parts.scheme == "https" else 80):
         raise ValueError("Nonstandard web port")
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    connection = cls(parts.hostname, timeout=8)
-    # Pin the validated address while retaining the hostname for Host and TLS.
-    addresses = socket.getaddrinfo(parts.hostname, connection.port, type=socket.SOCK_STREAM)
+
+
+def check_public(addresses):
     for _, _, _, _, address in addresses:
         ip = ipaddress.ip_address(address[0])
         if not ip.is_global or ip.is_multicast or ip.is_reserved:
             raise ValueError("Only public web addresses can be fetched")
+
+
+def public_connection(parts):
+    check_port(parts)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = cls(parts.hostname, timeout=8)
+    # Pin the validated address while retaining the hostname for Host and TLS.
+    addresses = socket.getaddrinfo(parts.hostname, connection.port, type=socket.SOCK_STREAM)
+    check_public(addresses)
 
     def connect(_endpoint, timeout, source_address):
         last = OSError("No address available")
@@ -339,7 +359,7 @@ def page_metadata(url):
                 fields = parser.fields()
                 if not any(fields.values()):
                     raise ValueError("No article fields")
-                return fields
+                return fields | {"thumbnail": parser.image(url)}
         finally:
             conn.close()
     raise ValueError("Too many redirects")
