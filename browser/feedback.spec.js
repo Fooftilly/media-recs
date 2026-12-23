@@ -297,6 +297,81 @@ test('background changes leave a scrolled item page where it is', async ({ page,
   expect(await page.evaluate(() => window.scrollY)).toBe(600)
 })
 
+test('a card moved with the keyboard stays in view, but a scrolled page stays put', async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const ids = await add(request, { urls: links('move-focus', 10) })
+  for (const id of ids) {
+    const queued = await request.post('/later/' + id, { headers, data: { action: 'add' } })
+    expect(queued.ok()).toBe(true)
+  }
+  await login(page)
+  await page.getByRole('navigation', { name: 'Continue' }).getByText('Save for later').click()
+  await page.getByRole('searchbox').fill('/move-focus/')
+  await page.getByRole('button', { name: 'List view' }).click()
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(10)
+  const press = async (id, name, place) => {
+    await page.keyboard.press('Enter')
+    await expect(cards.nth(place)).toHaveAttribute('data-item', id)
+    const control = page
+      .locator('article[data-item="' + id + '"]')
+      .getByRole('button', { name, exact: true })
+    await expect(control).toBeFocused()
+    // Browsers round scroll positions, so allow a fraction of a pixel.
+    await expect(control).toBeInViewport({ ratio: 0.95 })
+  }
+  const first = await cards.first().getAttribute('data-item')
+  await cards.first().getByRole('button', { name: 'Down', exact: true }).focus()
+  for (const place of [1, 2, 3, 4]) await press(first, 'Down', place)
+  const last = await cards.last().getAttribute('data-item')
+  await cards.last().getByRole('button', { name: 'Up', exact: true }).focus()
+  for (const place of [8, 7, 6]) await press(last, 'Up', place)
+
+  // A control that was already off screen does not pull the page back.
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(page.locator(':focus')).not.toBeInViewport()
+  await page.keyboard.press('Enter')
+  await expect(cards.nth(5)).toHaveAttribute('data-item', last)
+  await expect(cards.nth(5).getByRole('button', { name: 'Up', exact: true })).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})
+
+test('a failed save returns focus and repeated Escape keeps the draft', async ({
+  page,
+  request,
+}) => {
+  await add(request, { urls: links('failed-save', 1) })
+  await login(page)
+  await page.getByRole('searchbox').fill('/failed-save/')
+  await page.getByRole('button', { name: 'Add comment' }).click()
+  const dialog = page.getByRole('dialog')
+  const field = dialog.getByLabel('What should')
+  let prompts = 0
+  page.on('dialog', (d) => {
+    prompts++
+    return d.dismiss()
+  })
+  await page.route('**/items/*/comment', (route) =>
+    route.fulfill({ status: 409, json: { detail: 'This item changed.' } }),
+  )
+  await field.fill('Keep this draft')
+  const save = dialog.getByRole('button', { name: 'Save comment' })
+  await save.click()
+  await expect(dialog.getByRole('alert')).toContainText('This item changed.')
+  await expect(save).toBeFocused()
+  // Focus can also leave the dialog, for example after a click on the page behind it.
+  await page.evaluate(() => document.activeElement.blur())
+  for (let n = 1; n <= 5; n++) {
+    await page.keyboard.press('Escape')
+    await expect.poll(() => prompts).toBe(n)
+    await expect(dialog).toBeVisible()
+    await expect(field).toHaveValue('Keep this draft')
+  }
+})
+
 test('an unfinished duration range is explained beside the fields', async ({ page }) => {
   await login(page)
   await page.getByRole('button', { name: 'Filters', exact: true }).click()

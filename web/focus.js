@@ -5,6 +5,11 @@ export function createFocusReturn() {
 
   const name = (element) => element.getAttribute('aria-label') || element.textContent.trim()
 
+  function inView(element) {
+    const { top, bottom, height } = element.getBoundingClientRect()
+    return height > 0 && bottom > 0 && top < window.innerHeight
+  }
+
   function capture() {
     const target = document.activeElement
     // Keep an earlier target while a second refresh starts before focus could return.
@@ -15,13 +20,14 @@ export function createFocusReturn() {
       target,
       source,
       label: source && name(source),
+      visible: !!source && inView(source),
       card,
       item: card?.dataset.item,
       index: card ? [...card.parentElement.children].indexOf(card) : -1,
     }
   }
 
-  const usable = (element) => element?.isConnected && !element.disabled
+  const usable = (element) => element?.isConnected && !element.matches(':disabled')
 
   function find({ target, source, label, card, item, index }) {
     if (usable(target) && !target.closest('dialog:not([open])')) return target
@@ -42,17 +48,20 @@ export function createFocusReturn() {
 
   function restore() {
     if (!pending) return
+    // A failed save keeps its dialog open. Wait until its fields are enabled again.
+    if (pending.target.closest('dialog[open]') && !usable(pending.target)) return
     const found = find(pending)
     const element = found || document.querySelector('main')
     if (!element || element.closest('[inert]')) return
     const moved = document.activeElement && document.activeElement !== document.body
-    const { item } = pending
+    const { item, visible } = pending
     const replaced = item && found && found.closest('article')?.dataset.item !== item
     pending = null
     if (moved) return
     element.focus({ preventScroll: true })
-    // Follow focus only to another card. A reload must not move a page the owner scrolled.
-    if (replaced) found.scrollIntoView?.({ block: 'nearest' })
+    // Follow focus to another card, or to a control that the change moved out of view.
+    // Never move a page that the owner had already scrolled away from the control.
+    if (replaced || (visible && found)) found.scrollIntoView?.({ block: 'nearest' })
   }
 
   return {

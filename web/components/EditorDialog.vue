@@ -12,7 +12,7 @@ import MetadataEditor from './MetadataEditor.vue'
 import { X } from '@lucide/vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary, ratings } from '../useLibrary'
-import { computed, ref, toRefs } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
 import { useEditor } from '../useEditor'
 const ui = useLibrary()
 const { error } = toRefs(ui)
@@ -90,11 +90,18 @@ function dismiss() {
   if (!changed() || confirm('Discard your unsaved changes?')) dialog.value.close()
 }
 // Browsers can close a dialog on a repeated Escape without a cancelable event.
+// Focus can be on the page body, so listen on the document while the dialog is open.
 function dismissOnEscape(event) {
+  if (event.key !== 'Escape' || !dialog.value?.open) return
   if (event.defaultPrevented || event.isComposing) return
   event.preventDefault()
   dismiss()
 }
+onMounted(() => document.addEventListener('keydown', dismissOnEscape))
+onBeforeUnmount(() => document.removeEventListener('keydown', dismissOnEscape))
+watch(saving, (busy) => {
+  if (!busy) nextTick(() => ui.focus?.restore())
+})
 defineExpose({ show })
 </script>
 <template>
@@ -103,7 +110,6 @@ defineExpose({ show })
     :class="{ details: mode === 'edit' || !!batch }"
     aria-labelledby="editor-heading"
     @cancel.prevent="dismiss"
-    @keydown.esc="dismissOnEscape"
     @close="resetDialog"
   >
     <template v-if="batch">
