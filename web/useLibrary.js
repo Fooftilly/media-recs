@@ -196,6 +196,9 @@ export function createLibrary(router) {
       }
       const { token } = await request(key, '/browsers', 'POST')
       rememberKey(token)
+      // Firefox shows the stored key to other tabs only after this task ends.
+      // Keep the lock until then, or the next tab finds no key and adds another.
+      await new Promise((resolve) => setTimeout(resolve))
       return token
     })
   async function signIn(remember) {
