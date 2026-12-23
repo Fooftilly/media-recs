@@ -150,8 +150,13 @@ def plan(db, keep, drop):
             raise ValueError("Reset progress before changing the work or edition.")
     if screen:
         changes["screen"] = screen.model_dump_json()
+    # Keep the latest completion when both records have one.
+    dates = [row["finished"] for row in (a, b) if row["finished"]]
     changes.update(
-        favorite=max(a["favorite"], b["favorite"]), identity=work.stored(), work_key=None
+        finished=max(dates, default=None),
+        favorite=max(a["favorite"], b["favorite"]),
+        identity=work.stored(),
+        work_key=None,
     )
     if a["kind"] == "work":
         changes["work_key"] = media.work_key(
@@ -174,6 +179,7 @@ MERGED_FIELDS = (
     "user_comment",
     "feedback",
     "status",
+    "finished",
     "progress",
     "screen",
     "favorite",

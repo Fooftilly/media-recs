@@ -440,7 +440,7 @@ def check_schema(db):
             "SELECT items.identity,work_claims.claim,work_claims.item_id FROM items,work_claims LIMIT 0"
         )
         db.execute("""SELECT items.youtube_id, items.screen, items.progress, items.media_type, items.creator, items.release_year, items.work_key, items.user_comment, items.favorite, items.feedback, items.revision, taste.data, taste.revision,
-                      items.session_id, recommendation_sessions.mode, items.status, items.corrections, items.transcript, items.agent,
+                      items.session_id, recommendation_sessions.mode, items.status, items.finished, items.corrections, items.transcript, items.agent,
                       items.edit_version, rules.rule_key, runtime.claim_until, runtime.metadata_version, runtime.overview_version,
                       runtime.epoch, credentials.digest, library_fts.content
                       FROM items, rules, runtime, credentials, library_fts, taste, recommendation_sessions LIMIT 0""")
@@ -496,6 +496,7 @@ def initialize(db):
         favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
         feedback TEXT NOT NULL DEFAULT '[]',
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','watched','dismissed')),
+        finished TEXT CHECK(finished IS NULL OR (status='watched' AND finished IS date(finished))),
         agent TEXT,
         session_id INTEGER REFERENCES recommendation_sessions(id)
             CHECK(session_id IS NULL OR (source='agent' AND kind!='work')),
@@ -541,7 +542,7 @@ def initialize(db):
     db.execute("CREATE INDEX by_tag ON item_tags(tag_key,item_id)")
     db.execute("CREATE INDEX by_date ON items(created,id)")
     db.execute("CREATE INDEX queue_state ON items(metadata_status)")
-    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript
+    db.execute("""CREATE TRIGGER edited AFTER UPDATE OF rating,favorite,status,finished,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript
         ON items BEGIN UPDATE items SET edit_version=old.edit_version+1 WHERE id=new.id; END""")
     db.execute("CREATE INDEX by_source_date ON items(source,created,id)")
     works.install(db)
@@ -898,7 +899,7 @@ class Library:
             "*"
             if full
             else """id,edit_version,youtube_id,url,kind,media_type,screen,identity,progress,creator,release_year,title,reason,source,rating,favorite,created,
-            feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,agent,session_id,channel_hint,
+            feedback,metadata,metadata_status,last_attempt,refreshed_at,user_comment,status,finished,agent,session_id,channel_hint,
             channel_id_hint,corrections,failure,has_transcript(transcript) AS has_transcript"""
         )
         projection += f", {catalog.WORK_CREDIT} AS work_credit"

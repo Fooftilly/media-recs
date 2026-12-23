@@ -7,7 +7,7 @@ import math
 import re
 import sys
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
@@ -59,6 +59,7 @@ class Record(media.OwnerMedia):
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] = ""
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: media.ReviewStatus = "pending"
+    finished: date | None = None
     progress: media.WorkProgress | None = None
     source: Literal["owner", "agent"] = "owner"
     favorite: bool = Field(default=False, strict=True)
@@ -279,6 +280,8 @@ def prepare_record(entry, mode, batches):
     record.identity = works.prepare(
         record.identity, record.media_type, key if kind == "page" else None, record.screen
     )
+    if record.finished and record.status != "watched":
+        raise ValueError("Only completed items have a finished date.")
     if record.progress:
         record.progress.check_type(record.media_type)
     if mode == "likes" and kind != "video":
@@ -367,6 +370,7 @@ def apply_records(library, data, mode):
                 url=key if kind == "page" else None,
             )
             args["identity"] = record.identity.stored()
+            args["finished"] = record.finished and record.finished.isoformat()
             if claimed_item(db, kind, args["work_key"] or key, record.identity, record.screen):
                 if mode == "restore":
                     raise ValueError("Duplicate entry in archive.")

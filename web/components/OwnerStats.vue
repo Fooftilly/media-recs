@@ -23,6 +23,7 @@ const sections = computed(() =>
       key: 'items',
     },
     { title: 'Added by month · UTC', rows: data.value.months, key: 'items' },
+    { title: 'Finished by month', rows: data.value.finished, key: 'items' },
     { title: 'Most liked creators', rows: data.value.creators, key: 'liked' },
     { title: 'Most liked tags', rows: data.value.tags, key: 'liked' },
   ].map((section) => ({
@@ -36,7 +37,7 @@ const sections = computed(() =>
     <h2>Your library</h2>
     <p>
       Everything you saved, including agent picks · {{ ui.topicLabel || 'All topics' }} · Based on
-      date added. Library search and other filters do not apply.
+      date added, except the finished months. Library search and other filters do not apply.
     </p>
     <p v-if="error" role="alert">{{ error }} <button @click="ui.refreshVersion++">Retry</button></p>
     <p v-else-if="!data" role="status">Loading your library…</p>
@@ -58,7 +59,9 @@ const sections = computed(() =>
       <div class="sections">
         <div v-for="{ title, rows, key, top } in sections" :key="title">
           <h3>{{ title }}</h3>
-          <p v-if="!rows.length">No liked items yet.</p>
+          <p v-if="!rows.length">
+            {{ key === 'liked' ? 'No liked items yet.' : 'No finished dates in this period.' }}
+          </p>
           <ul v-else>
             <li v-for="row in rows" :key="row.bucket">
               <span class="label">{{ row.label }}</span>

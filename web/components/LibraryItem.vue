@@ -12,6 +12,7 @@ import RatingControls from './RatingControls.vue'
 import BlockSource from './BlockSource.vue'
 import WorkProgress from './WorkProgress.vue'
 import EpisodeTracker from './EpisodeTracker.vue'
+import FinishedDate from './FinishedDate.vue'
 import ItemMetadata from './ItemMetadata.vue'
 const ui = useLibrary()
 const { info } = toRefs(ui)
@@ -245,6 +246,7 @@ function drop(e) {
             </label>
             <button @click="show('topic')"><Plus />New group</button>
           </div>
+          <FinishedDate v-if="item.status === 'watched'" :item="item" />
           <ItemMetadata :item="item" />
           <details
             v-if="

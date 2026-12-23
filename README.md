@@ -46,14 +46,14 @@ installing it for the first time.
 
 ## Before updating an existing library
 
-This development build changes the SQLite schema to media-recs-core-31 for work identities and sources. The app still uses
+This development build changes the SQLite schema to media-recs-core-32 for finished dates. The app still uses
 `YT_RECS_DB`, `~/.yt-recs` and `~/.config/yt-recs` for local paths. The archive
 format identifier remains `yt-recs/1`. First use the previous build
 to export JSON or CSV from **Library tools**. Stop the old launcher. Keep the
 original database. Choose a new, unused path for this build, for example:
 
 ```sh
-./start.py --update --database "$HOME/.yt-recs/media-library-31.sqlite3" --remember
+./start.py --update --database "$HOME/.yt-recs/media-library-32.sqlite3" --remember
 ```
 
 The launcher remembers the new path. In the new empty library choose
@@ -467,7 +467,13 @@ history. Use a full backup to preserve it.
 - Use **pending**, **in progress**, **watched** and **dismissed** independently of the
   rating. Choose **In progress** under Continue to resume books, papers, series or
   other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
-  **Statistics** starts with your whole library: media types, months, ratings,
+- Marking an item watched, read, listened or completed records the date. Correct
+  or clear it under **More actions → Finished on**. The app keeps one date, so
+  finishing a work again after another status replaces it. Choosing another
+  status removes it, and **Undo** brings it back. Items that you completed before
+  this version have an unknown date. Sort by **Finished**, or choose **Finished**
+  as the date in **Filters** to see what you finished in a year.
+- **Statistics** starts with your whole library: media types, months, ratings,
   status, and the creators and tags you like most. The period and topic apply to
   this section and to the recommendation report below it. That report shows like
   rate among rated agent picks and the share
@@ -1222,7 +1228,7 @@ as `sample_preferences`. Dates are inclusive. Omit unused fields.
 }
 ```
 
-`date_field` defaults to `added`. The storage `kind` is `video` for YouTube,
+`date_field` defaults to `added`. Use `finished` for the day the owner completed a work. The storage `kind` is `video` for YouTube,
 `page` for other URLs and `work` for entries without a URL. Filter by
 `media_type` independently. Values are `video`, `film`, `documentary`, `tv_show`,
 `book`, `paper`, `article`, `online_text`, `music`, `course`, `podcast`, `web`

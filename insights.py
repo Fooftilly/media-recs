@@ -41,7 +41,7 @@ def outcomes(row):
     return result
 
 
-def report_scope(db, report):
+def report_scope(db, report, *, dated="created"):
     tests, args = criteria(Filters(channel=report.channel), None)
     scope, values = group_scope(report.group_id)
     tests.extend(scope)
@@ -50,9 +50,10 @@ def report_scope(db, report):
         tests.append("id IN (SELECT item_id FROM item_tags WHERE tag_key=?)")
         args.append(tag_name(report.tag).casefold())
     if report.days is not None:
-        tests.append("created >= ?")
-        cutoff = db.execute("SELECT datetime('now', ?)", (f"-{report.days} days",)).fetchone()[0]
-        args.append(cutoff)
+        # Creation times are UTC. Finished dates are days on the owner's calendar.
+        now = "datetime('now',?)" if dated == "created" else "date('now','localtime',?)"
+        tests.append(f"{dated} >= ?")
+        args.append(db.execute(f"SELECT {now}", (f"-{report.days} days",)).fetchone()[0])
     return tests, args
 
 
@@ -65,6 +66,17 @@ def library_stats(db, params):
     """Count every saved item. Recommendation outcomes stay in their own report."""
     tests, args = report_scope(db, Report(**params.model_dump()))
     where = " WHERE " + " AND ".join(tests) if tests else ""
+    # A finished work can be older than the period, so this list has its own dates.
+    done, done_args = report_scope(db, Report(**params.model_dump()), dated="finished")
+    finished = [
+        dict(row)
+        for row in db.execute(
+            f"""SELECT substr(finished,1,7) AS bucket, substr(finished,1,7) AS label,
+            count(*) AS items FROM items WHERE {" AND ".join(["finished IS NOT NULL", *done])}
+            GROUP BY bucket ORDER BY bucket DESC LIMIT 12""",
+            done_args,
+        )
+    ]
     totals = db.execute(
         f"""SELECT count(*) AS items, count(*) FILTER(WHERE source='owner') AS added_by_owner,
             count(*) FILTER(WHERE rating='like') AS liked,
@@ -98,6 +110,7 @@ def library_stats(db, params):
         "months": ranked(
             "substr(created,1,7)", "substr(created,1,7)", order="bucket DESC", limit=12
         ),
+        "finished": finished,
         "creators": ranked(
             CHANNEL_IDENTITY, f"coalesce(min({name}),min({channel_field('channel_id')}))", **liked
         ),

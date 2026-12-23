@@ -113,7 +113,7 @@ function bulk() {
           {{ name }}
         </option>
         <option value="Channel">{{ creditLabel(ui.filters.media_type) }}</option>
-        <option v-for="name in ['Rating', 'Shortest', 'Longest', 'Random']" :key="name">
+        <option v-for="name in ['Rating', 'Shortest', 'Longest', 'Finished', 'Random']" :key="name">
           {{ name }}
         </option>
       </select></label

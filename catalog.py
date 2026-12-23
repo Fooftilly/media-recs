@@ -21,6 +21,15 @@ AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner' AND NOT m
 GroupScope = int | Literal["ungrouped"] | None
 
 
+def set_status(db, item, status):
+    """Date a completion once, on the owner's calendar. Any other status has no date."""
+    return db.execute(
+        """UPDATE items SET status=:status, finished=CASE WHEN :status!='watched' THEN NULL
+           WHEN status='watched' THEN finished ELSE date('now','localtime') END WHERE id=:id""",
+        {"id": item, "status": status},
+    )
+
+
 def source_name(youtube_id, url):
     """Group lookups by the site that answers them. Also a deterministic SQL function."""
     if youtube_id:
@@ -41,7 +50,7 @@ class Filters(BaseModel):
     channel: str | None = None
     since: date | None = None
     until: date | None = None
-    date_field: Literal["added", "published"] = "added"
+    date_field: Literal["added", "published", "finished"] = "added"
     group_id: GroupScope = None
     tag: str | None = None
     tags_all: str = Field(default="", max_length=1525)
@@ -119,7 +128,7 @@ def install(db):
         "taste": ["UPDATE"],
         "items": [
             "INSERT",
-            "UPDATE OF rating,favorite,status,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript,created",
+            "UPDATE OF rating,favorite,status,finished,progress,title,media_type,screen,identity,creator,release_year,user_comment,feedback,corrections,transcript,created",
             "DELETE",
         ],
         **{
@@ -332,6 +341,8 @@ def criteria(filters, query):
         if day:
             if filters.date_field == "added":
                 tests.append(f"date(created){op}?")
+            elif filters.date_field == "finished":
+                tests.append(f"finished{op}?")
             else:
                 # A partial date matches any overlapping day in its month or year.
                 tests.append(f"""CASE WHEN {WORK_DATE} IS NOT NULL
@@ -569,6 +580,7 @@ def compact(item):
             "rating",
             "favorite",
             "status",
+            "finished",
             "tags",
             "groups",
             "user_comment",

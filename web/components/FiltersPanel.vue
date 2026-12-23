@@ -6,6 +6,9 @@ import LanguageFilter from './LanguageFilter.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 const ui = useLibrary()
 const { filters } = toRefs(ui)
+const dateLabel = computed(
+  () => ({ published: 'Published', finished: 'Finished' })[filters.value.date_field] || 'Added',
+)
 const reasons = computed(() =>
   [
     ...new Set(
@@ -124,23 +127,15 @@ function reset() {
     label="Date"
     show-label
     :model-value="filters.date_field || ''"
-    :options="[{ id: '', label: 'Added' }, 'published']"
+    :options="[{ id: '', label: 'Added' }, 'published', 'finished']"
     @update:model-value="filters.date_field = $event"
   />
   <div class="grid">
     <label>All tags<input v-model="filters.tags_all" placeholder="Comma separated" /></label>
     <label>Any tag<input v-model="filters.tags_any" placeholder="Comma separated" /></label>
     <label>Exclude tags<input v-model="filters.tags_none" placeholder="Comma separated" /></label>
-    <label
-      >{{ filters.date_field === 'published' ? 'Published' : 'Added' }} from<input
-        type="date"
-        v-model="filters.since"
-    /></label>
-    <label
-      >{{ filters.date_field === 'published' ? 'Published' : 'Added' }} through<input
-        type="date"
-        v-model="filters.until"
-    /></label>
+    <label>{{ dateLabel }} from<input type="date" v-model="filters.since" /></label>
+    <label>{{ dateLabel }} through<input type="date" v-model="filters.until" /></label>
   </div>
   <div class="grid">
     <label v-for="(label, field) in { min: 'Min minutes', max: 'Max minutes' }" :key="field"
