@@ -30,6 +30,20 @@ class CaptureTests(LibraryCase):
             PATH, headers=self.headers, json=PAGE_DATA | dict(action=action) | data
         )
 
+    def test_captures_are_not_reported_as_mcp_calls(self):
+        def last():
+            return self.owner.get("/connection").json()["last_operation"]
+
+        self.post("preview").raise_for_status()
+        self.post().raise_for_status()
+        self.assertIsNone(last())
+        self.call("list_groups")
+        self.post(url=PAGE + "/next", title="Another reading").raise_for_status()
+        self.assertEqual(last()["operation"], "list_groups")
+        # The same prefixes must never hide a real tool.
+        for tool in self.rpc("tools/list")["tools"]:
+            self.assertFalse(tool["name"].startswith(("browser_", "capture_")), tool["name"])
+
     def test_capture_key_scope_origins_and_revocation(self):
         for origin in (
             "https://example.org",
