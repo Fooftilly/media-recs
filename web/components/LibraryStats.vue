@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { mediaLabels } from '../media'
 import { useLibrary } from '../useLibrary'
 import ChoiceButtons from './ChoiceButtons.vue'
+import OwnerStats from './OwnerStats.vue'
 
 const ui = useLibrary()
 const breakdown = ref('channel')
@@ -63,11 +64,6 @@ watch(
 )
 </script>
 <template>
-  <h2>Recommendation insights</h2>
-  <p>
-    Saved agent picks · {{ ui.topicLabel || 'All topics' }} · Based on date added. Library search
-    and other filters do not apply.
-  </p>
   <ChoiceButtons
     label="Period"
     show-label
@@ -78,6 +74,12 @@ watch(
       { id: 90, label: '90 days' },
     ]"
   />
+  <OwnerStats :days="days" />
+  <h2>Recommendation insights</h2>
+  <p>
+    Saved agent picks · {{ ui.topicLabel || 'All topics' }} · Based on date added. Library search
+    and other filters do not apply.
+  </p>
   <ChoiceButtons
     label="Compare"
     show-label
@@ -137,12 +139,6 @@ watch(
       >
     </div>
   </template>
-  <h3>Entire library</h3>
-  <p>
-    {{ ui.info.stats.total }} items · {{ ui.info.stats.rated }} rated ·
-    {{ ui.info.stats.favorites }} favorites · {{ ui.info.stats.in_progress }} in progress ·
-    {{ ui.info.stats.watched }} completed · {{ ui.info.stats.dismissed }} dismissed
-  </p>
 </template>
 <style scoped>
 .metric {
@@ -180,7 +176,7 @@ watch(
   background: var(--surface);
 }
 .track div {
-  background: #116448;
+  background: var(--good);
 }
 @media (max-width: 740px) {
   .comparison {

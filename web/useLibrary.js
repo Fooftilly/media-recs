@@ -49,6 +49,7 @@ export function activeFilters(filters) {
 
 export function pageQuery(ui, page = ui.page, span = ui.span) {
   const params = new URLSearchParams({ page, size: ui.batchSize, sort: ui.sort })
+  if (ui.sort === 'Random') params.set('seed', ui.seed)
   if (span > 1) params.set('span', span)
   if (ui.filter !== 'all') params.set('rating', ui.filter === 'pending' ? 'unrated' : ui.filter)
   for (const [k, v] of Object.entries({
@@ -95,6 +96,7 @@ function initialState(route) {
     page: 1,
     size: 25,
     sort: 'Newest',
+    seed: 0,
   }
 }
 
@@ -286,7 +288,7 @@ export function createLibrary(router) {
     }, 180)
   }
   watch(
-    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.browsing],
+    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.seed, ui.browsing],
     () => {
       // The notice described the view that the owner just left.
       ui.hidden = null
@@ -334,12 +336,20 @@ export function applyPageFilters(ui, filters) {
 }
 
 export function applyView(ui, spec) {
-  const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
+  const {
+    query = '',
+    rating = 'all',
+    group_id = null,
+    sort = 'Newest',
+    seed = 0,
+    ...filters
+  } = spec
   Object.assign(ui, {
     query,
     filter: rating === 'unrated' ? 'pending' : rating,
     group: group_id,
     sort,
+    seed,
     filters,
     panel: '',
     page: 1,

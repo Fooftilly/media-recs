@@ -20,7 +20,7 @@ import tmdb
 import work_merge
 from browse import Browse, browse, hidden, queue
 from catalog import SAVED_TITLE, WORK_CREDIT, Rule, same_titles
-from insights import Report, recommendation_stats
+from insights import LibraryReport, Report, library_stats, recommendation_stats
 from library import Group, tag_name, upsert_rule
 from management import (
     Bulk,
@@ -216,6 +216,11 @@ def routes(app, db, thumbnails):
         ids: Annotated[list[Annotated[int, Field(gt=0, lt=2**63)]], Body(max_length=5000)],
     ):
         return hidden(db, params, ids)
+
+    @app.get("/insights/library")
+    def library_insights(params: Annotated[LibraryReport, Query()]):
+        with db.transaction(write=False) as conn:
+            return library_stats(conn, params)
 
     @app.get("/insights")
     def insights(params: Annotated[Report, Query()]):

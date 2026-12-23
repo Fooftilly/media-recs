@@ -451,7 +451,7 @@ button.filters[aria-pressed='true'] {
   font-size: 13px;
 }
 /* Without a sort order, selection takes its place at the end of the row. */
-.toolbar .select-page:not(.sort + *) {
+.toolbar .select-page:not(.sort ~ *) {
   margin-left: auto;
 }
 .panel {

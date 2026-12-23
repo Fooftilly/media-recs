@@ -41,9 +41,8 @@ def outcomes(row):
     return result
 
 
-def recommendation_stats(db, report):
+def report_scope(db, report):
     tests, args = criteria(Filters(channel=report.channel), None)
-    tests.append("items.source='agent'")
     scope, values = group_scope(report.group_id)
     tests.extend(scope)
     args.extend(values)
@@ -54,6 +53,66 @@ def recommendation_stats(db, report):
         tests.append("created >= ?")
         cutoff = db.execute("SELECT datetime('now', ?)", (f"-{report.days} days",)).fetchone()[0]
         args.append(cutoff)
+    return tests, args
+
+
+class LibraryReport(BaseModel):
+    group_id: GroupScope = None
+    days: int | None = Field(default=None, ge=1, le=3650)
+
+
+def library_stats(db, params):
+    """Count every saved item. Recommendation outcomes stay in their own report."""
+    tests, args = report_scope(db, Report(**params.model_dump()))
+    where = " WHERE " + " AND ".join(tests) if tests else ""
+    totals = db.execute(
+        f"""SELECT count(*) AS items, count(*) FILTER(WHERE source='owner') AS added_by_owner,
+            count(*) FILTER(WHERE rating='like') AS liked,
+            count(*) FILTER(WHERE rating='neutral') AS neutral,
+            count(*) FILTER(WHERE rating='dislike') AS disliked,
+            count(*) FILTER(WHERE rating IS NULL) AS unrated,
+            count(*) FILTER(WHERE favorite) AS favorites,
+            count(*) FILTER(WHERE status='pending') AS pending,
+            count(*) FILTER(WHERE status='in_progress') AS in_progress,
+            count(*) FILTER(WHERE status='watched') AS completed,
+            count(*) FILTER(WHERE status='dismissed') AS dismissed FROM items{where}""",
+        args,
+    ).fetchone()
+
+    def ranked(key, label, *, source="items", having="", order="items DESC,bucket", limit=10):
+        return [
+            dict(row)
+            for row in db.execute(
+                f"""SELECT {key} AS bucket, {label} AS label, count(*) AS items,
+                count(*) FILTER(WHERE rating='like') AS liked FROM {source}{where}
+                GROUP BY bucket {having} ORDER BY {order} LIMIT ?""",
+                [*args, limit],
+            )
+        ]
+
+    liked = dict(having="HAVING liked>0 AND bucket!='name:'", order="liked DESC,items DESC,bucket")
+    name = channel_field("channel")
+    return {
+        "totals": dict(totals),
+        "media": ranked("media_type", "media_type", limit=20),
+        "months": ranked(
+            "substr(created,1,7)", "substr(created,1,7)", order="bucket DESC", limit=12
+        ),
+        "creators": ranked(
+            CHANNEL_IDENTITY, f"coalesce(min({name}),min({channel_field('channel_id')}))", **liked
+        ),
+        "tags": ranked(
+            "tag_key",
+            "min(name)",
+            source="items JOIN item_tags ON items.id=item_tags.item_id",
+            **liked,
+        ),
+    }
+
+
+def recommendation_stats(db, report):
+    tests, args = report_scope(db, report)
+    tests.append("items.source='agent'")
     where = " WHERE " + " AND ".join(tests)
     totals = db.execute(f"SELECT {COUNTS} FROM items" + where, args).fetchone()
     source = "items"

@@ -1,5 +1,6 @@
 """Catalog schema, full-text projection and explicit recommendation policy."""
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -211,6 +212,10 @@ def matches_search(text, query):
 # Owner corrections and typed titles win over page metadata and catalog matches.
 SAVED_TITLE = """coalesce(nullif(trim(title),''),json_extract(corrections,'$.title'),
     json_extract(metadata,'$.title'),json_extract(screen,'$.title'))"""
+
+
+def shuffle(seed, item):
+    return hashlib.blake2b(f"{seed}:{item}".encode(), digest_size=8).digest()
 
 
 def title_key(title):

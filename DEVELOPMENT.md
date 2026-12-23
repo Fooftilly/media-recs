@@ -35,7 +35,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | sessions.py | Batch details, indexed session history, portable session validation and ID remapping |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
-| insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
+| insights.py | On-demand GET /insights, GET /insights/library for the owner's own totals, and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
@@ -655,6 +655,9 @@ Requesting the limited entry again or retrying all failures ends the pause.
   page and overview. Route downloads through the same session API. Capture
   it before asynchronous file reads so imports cannot switch credentials.
   Ignore stale responses, including late authentication failures.
+- Random sorting hashes the item ID with the owner's seed, so pages neither
+  repeat nor skip items. Saved views keep the seed. There is no "recently
+  changed" order because items do not store a modification time.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
 
