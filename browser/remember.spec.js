@@ -151,28 +151,29 @@ test('locking without a server still forgets the key and says it was not revoked
 const works = async (token) =>
   (await fetch(home + '/library', { headers: { Authorization: 'Bearer ' + token } })).status === 200
 
-for (const { name, first, closed } of [
-  { name: 'the owner key, with the remembered tab closed', first: false, closed: true },
-  { name: 'the owner key, with the remembered tab open', first: false, closed: false },
-  { name: 'an older remembered key, with the newer tab closed', first: true, closed: true },
-  { name: 'an older remembered key, with the newer tab open', first: true, closed: false },
-]) {
+const browsers = async (token) => {
+  const reply = await fetch(home + '/library', { headers: { Authorization: 'Bearer ' + token } })
+  return (await reply.json()).browsers.length
+}
+async function signInAgain(page) {
+  await keyField(page).fill('first-key')
+  await page.getByLabel('Remember this browser').check()
+  await page.getByRole('button', { name: 'Open library' }).click()
+}
+
+for (const closed of [true, false]) {
+  const state = closed ? 'closed' : 'open'
   test(
-    'locking revokes every key of the browser from a tab with ' + name,
+    'locking a tab with the owner key revokes the remembered key, with its tab ' + state,
     async ({ page, context }) => {
-      // Open both forms first, so that the second tab does not find the key of the first.
+      // Open both forms first, so that the first tab does not find the key of the second.
       const second = await context.newPage()
       await second.goto(home + '/')
-      await signIn(page, { remember: first })
-      const [older] = await stored(page)
-      await second.getByLabel('Owner key').fill('first-key')
-      await second.getByLabel('Remember this browser').check()
-      await second.getByRole('button', { name: 'Open library' }).click()
+      await signIn(page, { remember: false })
+      await signInAgain(second)
       await expect(library(second)).toBeVisible()
-      const tokens = (await stored(second))[0].split(' ')
-      expect(tokens).toHaveLength(first ? 2 : 1)
-      if (first) expect(tokens[1]).toBe(older)
-      for (const token of tokens) expect(await works(token)).toBe(true)
+      const [token] = await stored(second)
+      expect(await works(token)).toBe(true)
       if (closed) await second.close()
 
       await page.getByLabel('Lock library').click()
@@ -182,10 +183,54 @@ for (const { name, first, closed } of [
         expect(await stored(tab)).toEqual([null, null])
       }
       await expect(page.getByRole('alert')).toHaveCount(0)
-      for (const token of tokens) expect(await works(token)).toBe(false)
+      expect(await works(token)).toBe(false)
     },
   )
 }
+
+test('tabs that remember the browser share one key, and revoking it asks for the owner key again', async ({
+  page,
+  context,
+}) => {
+  const second = await context.newPage()
+  await page.goto(home + '/')
+  await second.goto(home + '/')
+  await Promise.all([signInAgain(page), signInAgain(second)])
+  await expect(library(page)).toBeVisible()
+  await expect(library(second)).toBeVisible()
+  const [token] = await stored(page)
+  expect((await stored(second))[0]).toBe(token)
+  expect(await browsers('first-key')).toBe(1)
+
+  second.on('dialog', (dialog) => dialog.accept())
+  await second.getByRole('button', { name: 'Library tools' }).click()
+  const section = second.getByRole('region', { name: 'Remembered browsers' })
+  await section.getByRole('button', { name: /^Revoke/ }).click()
+  await expect(second.getByRole('alert')).toContainText('no longer remembered')
+  for (const tab of [second, page, await context.newPage()]) {
+    await tab.goto(home + '/')
+    await tab.reload()
+    await expect(keyField(tab)).toHaveValue('')
+  }
+  expect(await works(token)).toBe(false)
+})
+
+test('a new sign-in replaces a stored key that no longer works, but checks the owner key', async ({
+  page,
+}) => {
+  await page.goto(home + '/')
+  await page.evaluate(() => localStorage.setItem('media-recs-owner', 'media-owner.revoked'))
+  await keyField(page).fill('wrong')
+  await page.getByLabel('Remember this browser').check()
+  await page.getByRole('button', { name: 'Open library' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await signInAgain(page)
+  await expect(library(page)).toBeVisible()
+  const [token] = await stored(page)
+  expect(token).not.toBe('media-owner.revoked')
+  expect(await works(token)).toBe(true)
+  expect(await browsers('first-key')).toBe(1)
+})
 
 test('locking also ends a tab that failed to load, but not a key being typed', async ({
   page,

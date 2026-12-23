@@ -8,6 +8,7 @@ import {
   forgetKey,
   holdsKey,
   isRemembered,
+  rememberedKey,
   rememberKey,
   savedKey,
   saveLockWarning,
@@ -158,8 +159,8 @@ export function createLibrary(router) {
       await ui.api(path, method, body)
       ui.notice = 'Changes saved'
     })
-  // Locking ends the session in every tab and revokes every key this browser holds,
-  // because another tab may have remembered it with a different key.
+  // Locking ends the session in every tab and revokes the key this browser remembers,
+  // even if this tab signed in with another one.
   async function lock() {
     const keys = forgetAllKeys(ui.ownerKey)
     ui.locking = true
@@ -176,16 +177,31 @@ export function createLibrary(router) {
       )
     location.reload()
   }
+  // A browser has one key, which its tabs share. Two tabs can sign in at the same time.
+  const rememberBrowser = (key) =>
+    navigator.locks.request('media-recs-remember', async () => {
+      const held = rememberedKey()
+      if (held) {
+        await request(key, '/queue')
+        try {
+          await request(held, '/queue')
+          return held
+        } catch (error) {
+          // Replace a key that was revoked or expired.
+          if (error.status !== 401) throw error
+        }
+      }
+      const { token } = await request(key, '/browsers', 'POST')
+      rememberKey(token)
+      return token
+    })
   async function signIn(remember) {
-    // Each request adds a key, so a double click must not send a second one.
     if (ui.remembering) return
     if (remember && !isRemembered(ui.ownerKey)) {
       ui.error = ''
       ui.remembering = true
       try {
-        const { token } = await request(ui.ownerKey, '/browsers', 'POST')
-        ui.ownerKey = token
-        rememberKey(token)
+        ui.ownerKey = await rememberBrowser(ui.ownerKey)
       } catch (error) {
         ui.error = error.message
         return

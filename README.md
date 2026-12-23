@@ -173,9 +173,9 @@ tabs and after restarts without the owner key. It is off by default. The
 browser gets a key of its own and keeps it in local storage. The database
 stores only a digest. A remembered browser cannot add another one. See and
 revoke these browsers in **Library tools → Remembered browsers**. **Lock
-library** also revokes every key that this browser holds, whichever tab you
-lock. If the app is not running at that moment, the browser still forgets its
-keys and tells you that they were not revoked. Restoring a full backup removes all remembered browsers.
+library** also revokes the key of this browser, whichever tab you lock. If
+the app is not running at that moment, the browser still forgets its key and
+tells you that it was not revoked. Restoring a full backup removes all remembered browsers.
 
 Two risks come with this option:
 
