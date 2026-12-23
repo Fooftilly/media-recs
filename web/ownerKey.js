@@ -3,17 +3,32 @@ const stored = 'media-recs-owner'
 const failed = 'media-recs-lock'
 
 export const isRemembered = (key) => key.startsWith('media-owner.')
-export const savedKey = () => localStorage.getItem(stored) || sessionStorage.getItem('owner') || ''
+// Tabs that signed in separately each add a key. Keep them all, newest first, so locking
+// can revoke every one.
+const rememberedKeys = () => (localStorage.getItem(stored) || '').split(' ').filter(Boolean)
+export const savedKey = () => rememberedKeys()[0] || sessionStorage.getItem('owner') || ''
+// A key that someone is still typing is not held yet.
+export const holdsKey = (key) =>
+  isRemembered(key) || (key && sessionStorage.getItem('owner') === key)
 export function keepKey(key) {
   if (!isRemembered(key)) sessionStorage.setItem('owner', key)
 }
 export function rememberKey(key) {
-  localStorage.setItem(stored, key)
+  localStorage.setItem(stored, [key, ...rememberedKeys()].join(' '))
 }
 export function forgetKey(key) {
   sessionStorage.removeItem('owner')
-  // Another tab may have signed in again with a newer key.
-  if (localStorage.getItem(stored) === key) localStorage.removeItem(stored)
+  // Another tab may use a different key.
+  const rest = rememberedKeys().filter((other) => other !== key)
+  if (rest.length) localStorage.setItem(stored, rest.join(' '))
+  else localStorage.removeItem(stored)
+}
+// Returns the keys that still have to be revoked.
+export function forgetAllKeys(key) {
+  const keys = new Set([key, ...rememberedKeys()].filter(isRemembered))
+  sessionStorage.removeItem('owner')
+  localStorage.removeItem(stored)
+  return [...keys]
 }
 
 // Locking reloads the page to clear its memory. Carry one message across.

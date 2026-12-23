@@ -148,6 +148,111 @@ test('locking without a server still forgets the key and says it was not revoked
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
+const works = async (token) =>
+  (await fetch(home + '/library', { headers: { Authorization: 'Bearer ' + token } })).status === 200
+
+for (const { name, first, closed } of [
+  { name: 'the owner key, with the remembered tab closed', first: false, closed: true },
+  { name: 'the owner key, with the remembered tab open', first: false, closed: false },
+  { name: 'an older remembered key, with the newer tab closed', first: true, closed: true },
+  { name: 'an older remembered key, with the newer tab open', first: true, closed: false },
+]) {
+  test(
+    'locking revokes every key of the browser from a tab with ' + name,
+    async ({ page, context }) => {
+      // Open both forms first, so that the second tab does not find the key of the first.
+      const second = await context.newPage()
+      await second.goto(home + '/')
+      await signIn(page, { remember: first })
+      const [older] = await stored(page)
+      await second.getByLabel('Owner key').fill('first-key')
+      await second.getByLabel('Remember this browser').check()
+      await second.getByRole('button', { name: 'Open library' }).click()
+      await expect(library(second)).toBeVisible()
+      const tokens = (await stored(second))[0].split(' ')
+      expect(tokens).toHaveLength(first ? 2 : 1)
+      if (first) expect(tokens[1]).toBe(older)
+      for (const token of tokens) expect(await works(token)).toBe(true)
+      if (closed) await second.close()
+
+      await page.getByLabel('Lock library').click()
+      for (const tab of closed ? [page] : [page, second]) {
+        await expect(keyField(tab)).toBeEnabled()
+        await expect(keyField(tab)).toHaveValue('')
+        expect(await stored(tab)).toEqual([null, null])
+      }
+      await expect(page.getByRole('alert')).toHaveCount(0)
+      for (const token of tokens) expect(await works(token)).toBe(false)
+    },
+  )
+}
+
+test('locking also ends a tab that failed to load, but not a key being typed', async ({
+  page,
+  context,
+}) => {
+  await signIn(page, { remember: false })
+  const [failed, typing] = [await context.newPage(), await context.newPage()]
+  await signIn(failed, { remember: false })
+  await failed.route('**/library?*', (route) =>
+    route.fulfill({ status: 503, json: { detail: 'The library is busy. Try again.' } }),
+  )
+  await failed.reload()
+  await expect(failed.getByRole('alert')).toContainText('busy')
+  expect(await stored(failed)).toEqual([null, 'first-key'])
+  await typing.goto(home + '/')
+  await keyField(typing).fill('first-k')
+
+  await page.getByLabel('Lock library').click()
+  await expect(keyField(failed)).toHaveValue('')
+  await expect(failed.getByRole('alert')).toHaveCount(0)
+  expect(await stored(failed)).toEqual([null, null])
+  await failed.unroute('**/library?*')
+  await failed.reload()
+  await expect(keyField(failed)).toHaveValue('')
+  await expect(keyField(typing)).toHaveValue('first-k')
+})
+
+for (const [name, submit] of [
+  ['double click', (page) => page.getByRole('button', { name: 'Open library' }).dblclick()],
+  [
+    'double Enter',
+    async (page) => {
+      await keyField(page).focus()
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+    },
+  ],
+]) {
+  test('a ' + name + ' remembers the browser once', async ({ page }) => {
+    let added = 0
+    await page.route('**/browsers', async (route) => {
+      added++
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await route.continue()
+    })
+    await page.goto(home + '/')
+    await keyField(page).fill('first-key')
+    await page.getByLabel('Remember this browser').check()
+    await submit(page)
+    await expect(library(page)).toBeVisible()
+    expect(added).toBe(1)
+    await page.getByRole('button', { name: 'Library tools' }).click()
+    const section = page.getByRole('region', { name: 'Remembered browsers' })
+    await expect(section.getByRole('button', { name: /^Revoke/ })).toHaveCount(1)
+  })
+}
+
+test('a wrong key keeps the focus in the form', async ({ page }) => {
+  await page.goto(home + '/')
+  await keyField(page).fill('wrong')
+  await page.getByLabel('Remember this browser').check()
+  await keyField(page).press('Enter')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(keyField(page)).toBeEnabled()
+  await expect(keyField(page)).toBeFocused()
+})
+
 test('desktop pairing can remember the browser', async ({ page }) => {
   await page.route('**/pair', (route) => route.fulfill({ json: { key: 'first-key' } }))
   await page.goto(home + '/#/pair')

@@ -4,7 +4,9 @@ import { completedLabel } from './media'
 import { bindNavigation, resumeBrowse, scope } from './navigation'
 import { request, sessionApi } from './api'
 import {
+  forgetAllKeys,
   forgetKey,
+  holdsKey,
   isRemembered,
   rememberKey,
   savedKey,
@@ -99,6 +101,7 @@ export function createLibrary(router) {
     ...initialState(router?.currentRoute.value),
     ownerKey: savedKey(),
     locking: false,
+    remembering: false,
     error: takeLockWarning(),
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
@@ -155,30 +158,30 @@ export function createLibrary(router) {
       await ui.api(path, method, body)
       ui.notice = 'Changes saved'
     })
-  // Locking ends the session in every tab of this browser.
+  // Locking ends the session in every tab and revokes every key this browser holds,
+  // because another tab may have remembered it with a different key.
   async function lock() {
-    const key = ui.ownerKey
+    const keys = forgetAllKeys(ui.ownerKey)
     ui.locking = true
     ui.ownerKey = ''
     channel?.postMessage('locked')
-    if (isRemembered(key)) {
-      try {
-        await request(key, '/browsers/current', 'DELETE', undefined, {
-          signal: AbortSignal.timeout(5000),
-        })
-      } catch (error) {
-        // An unknown key was already revoked.
-        if (error.status !== 401)
-          saveLockWarning(
-            'Library locked and the key removed from this browser. The app did not confirm that it was revoked. After you sign in, revoke this browser in Library tools.',
-          )
-      }
-    }
+    const signal = AbortSignal.timeout(5000)
+    const results = await Promise.allSettled(
+      keys.map((key) => request(key, '/browsers/current', 'DELETE', undefined, { signal })),
+    )
+    // An unknown key was already revoked.
+    if (results.some(({ reason }) => reason && reason.status !== 401))
+      saveLockWarning(
+        'Library locked and the key removed from this browser. The app did not confirm that it was revoked. After you sign in, revoke this browser in Library tools.',
+      )
     location.reload()
   }
   async function signIn(remember) {
+    // Each request adds a key, so a double click must not send a second one.
+    if (ui.remembering) return
     if (remember && !isRemembered(ui.ownerKey)) {
       ui.error = ''
+      ui.remembering = true
       try {
         const { token } = await request(ui.ownerKey, '/browsers', 'POST')
         ui.ownerKey = token
@@ -186,6 +189,8 @@ export function createLibrary(router) {
       } catch (error) {
         ui.error = error.message
         return
+      } finally {
+        ui.remembering = false
       }
     }
     return refresh()
@@ -290,7 +295,8 @@ export function createLibrary(router) {
     channel = new BroadcastChannel('media-recs')
     channel.onmessage = ({ data }) => {
       if (data !== 'locked') return sync()
-      if (!ui.open) return
+      // A tab that is loading, or failed to load, already holds a key.
+      if (!ui.open && !holdsKey(ui.ownerKey)) return
       ui.ownerKey = ''
       location.reload()
     }

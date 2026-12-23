@@ -100,7 +100,9 @@ A remembered browser gets its own key with the owner: digest prefix. Accept
 it only on the owner listener and check it on every request. It expires 90
 days after creation. Issue one only to a session with the startup key, never
 to another remembered browser. Keep it in local storage, not in a cookie,
-because browsers send cookies for 127.0.0.1 to every port. Report a busy
+because browsers send cookies for 127.0.0.1 to every port. Two open tabs can
+each add a key, so local storage holds a list and locking revokes all of it.
+Report a busy
 database as 503, since a 401 makes the browser forget its key. Without this
 option a new tab asks for the key again on purpose. If open tabs answered
 requests for the startup key, a program that took the port of a stopped app

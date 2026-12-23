@@ -15,7 +15,7 @@ function revoke(browser) {
     <p>
       These browsers open your library without the owner key. Each one stops working 90 days after
       you added it. To add one, choose <strong>Remember this browser</strong> when you sign in.
-      <strong>Lock library</strong> revokes the current one.
+      <strong>Lock library</strong> revokes the one you are using.
     </p>
     <p v-if="!ui.info.browsers?.length">No remembered browsers.</p>
     <div v-for="browser in ui.info.browsers" :key="browser.id" class="actions">
