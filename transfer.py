@@ -9,11 +9,11 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 import media
 import work_identity as works
@@ -56,14 +56,14 @@ class Playlist(BaseModel):
 
 class Record(media.OwnerMedia):
     url: str | None
-    title: str = Field(default="", max_length=250)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] = ""
     rating: Literal["like", "dislike", "neutral"] | None = None
     status: media.ReviewStatus = "pending"
     progress: media.WorkProgress | None = None
     source: Literal["owner", "agent"] = "owner"
     favorite: bool = Field(default=False, strict=True)
     feedback: Reasons = Field(default_factory=list)
-    user_comment: str = Field(default="", max_length=2000)
+    user_comment: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
     reason: str = Field(default="", max_length=600)
     tags: list[str] = []
     groups: list[str] = []

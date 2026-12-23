@@ -7,10 +7,10 @@ from threading import Lock, Thread
 import uvicorn
 from fastapi.responses import JSONResponse
 
-from access import OWNER_PORT
+from access import OWNER_PORT, local_origin
 from desktop import open_browser
 
-ORIGIN = "http://127.0.0.1" + (f":{OWNER_PORT}" if OWNER_PORT != 80 else "")
+ORIGIN = local_origin(OWNER_PORT)
 URL = ORIGIN + "/#/pair"
 
 
