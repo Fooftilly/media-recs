@@ -215,6 +215,7 @@ def dashboard(db, group_id, blocked, media_type):
         agents=access.list_keys(db),
         companions=access.list_keys(db, kind="youtube"),
         captures=access.list_keys(db, kind="capture"),
+        browsers=access.list_browsers(db),
         history=[dict(r) for r in db.execute("SELECT * FROM history ORDER BY id DESC LIMIT 100")],
     )
 

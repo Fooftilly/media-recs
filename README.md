@@ -162,10 +162,27 @@ python app.py
 
 Open [your library](http://127.0.0.1:8793). Paste the owner key from
 the terminal. It changes when the server restarts. The browser keeps it
-in session storage. Use **Lock library** to clear it from the current tab.
+in session storage, so each new tab asks for it. Use **Lock library** to
+clear it from every open tab.
 Locking the library, changing keys or receiving an authentication failure
 clears selections, unsaved drafts and cached links in that tab. Select
 links again after signing in. Keep this key private.
+
+Choose **Remember this browser for 90 days** to open the library in new
+tabs and after restarts without the owner key. It is off by default. The
+browser gets a key of its own and keeps it in local storage. The database
+stores only a digest. A remembered browser cannot add another one. See and
+revoke these browsers in **Library tools → Remembered browsers**. **Lock
+library** also revokes the key of this browser, whichever tab you lock. If
+the app is not running at that moment, the browser still forgets its key and
+tells you that it was not revoked. Restoring a full backup removes all remembered browsers.
+
+Two risks come with this option:
+
+- Anyone who can use your unlocked browser profile can open the library. Do
+  not use it on a shared account.
+- While the app is stopped, another program on your computer could take its
+  port and serve a page that reads the stored key.
 
 - **Add media** accepts up to 200 URLs, one per line. Saves are Unrated
   by default. Choose a rating explicitly to log feedback for the batch.
