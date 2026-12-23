@@ -63,7 +63,12 @@ function membership(item, group, event) {
 }
 function remove(item) {
   if (confirm('Move this item to the recycle bin?\n' + (item.url || item.title)))
-    ui.recycleItems([item.id], { [item.id]: item.edit_version })
+    ui.recycleItems(
+      [item.id],
+      { [item.id]: item.edit_version },
+      // Leave the page of an item that no longer exists, also in the browser history.
+      props.detail ? () => ui.returnToLibrary(false, { replace: true }) : undefined,
+    )
 }
 function later(action) {
   ui.change('/later/' + props.item.id, 'POST', { action, media_type: ui.filters.media_type })

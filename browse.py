@@ -234,6 +234,18 @@ def item_window(library, db, params, *, owner):
     return rows, ids, page, total
 
 
+def hidden(library, params, ids):
+    """Return the given items that no page of this view would show."""
+    with library.transaction(write=False) as db:
+        clause, args = conditions(params)
+        rows = db.execute(
+            f"""SELECT id FROM items WHERE id NOT IN (SELECT id FROM items{clause})
+            AND id IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            (*args, json.dumps(ids)),
+        )
+        return [row[0] for row in rows]
+
+
 def browse(library, params, *, overview):
     with library.transaction(write=False) as db:
         rows, ids, page, total = item_window(library, db, params, owner=True)

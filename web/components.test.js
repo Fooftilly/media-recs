@@ -721,3 +721,15 @@ test('book sorting and bulk completion keep the shared API values', async () => 
   )
   wrapper.unmount()
 })
+
+test('the metadata queue names a paused source and when it resumes', () => {
+  const until = Date.UTC(2030, 0, 2, 12) / 1000
+  const info = { queue: {}, stats: { total: 2 }, due: 1, paused: { 'youtube.com': until } }
+  const panel = render(MetadataQueue, reactive({ info, settings: {}, change: vi.fn() }))
+  expect(panel.text()).toContain('youtube.com is limiting requests')
+  expect(panel.text()).toContain(new Date(until * 1000).toLocaleString())
+  info.paused = {}
+  expect(
+    render(MetadataQueue, reactive({ info, settings: {}, change: vi.fn() })).text(),
+  ).not.toContain('limiting')
+})

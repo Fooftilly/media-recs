@@ -43,6 +43,7 @@ const {
   urls,
   submit,
   show,
+  changed,
 } = useEditor(ui, dialog)
 const feedbackOptions = computed(() => {
   const specific = ui.info.media_feedback?.[selected.value?.media_type]
@@ -79,12 +80,20 @@ function saveDraft() {
   }
   dialog.value.scrollTop = 0
 }
-function finishBatch() {
+function finishBatch(result) {
   ui.page = 1
-  if (target.value !== null || ui.group !== 'ungrouped') ui.group = target.value
-  ui.filter = 'all'
-  ui.query = ''
   dialog.value.close()
+  ui.reportHidden(result.ids)
+}
+function dismiss() {
+  if (saving.value || ui.writing) return
+  if (!changed() || confirm('Discard your unsaved changes?')) dialog.value.close()
+}
+// Browsers can close a dialog on a repeated Escape without a cancelable event.
+function dismissOnEscape(event) {
+  if (event.defaultPrevented || event.isComposing) return
+  event.preventDefault()
+  dismiss()
 }
 defineExpose({ show })
 </script>
@@ -93,7 +102,8 @@ defineExpose({ show })
     ref="dialog"
     :class="{ details: mode === 'edit' || !!batch }"
     aria-labelledby="editor-heading"
-    @cancel="(saving || ui.writing) && $event.preventDefault()"
+    @cancel.prevent="dismiss"
+    @keydown.esc="dismissOnEscape"
     @close="resetDialog"
   >
     <template v-if="batch">
@@ -103,7 +113,7 @@ defineExpose({ show })
     </template>
     <form v-else @submit.prevent="saveDraft">
       <fieldset :disabled="saving">
-        <button type="button" class="icon close" aria-label="Close dialog" @click="dialog.close()">
+        <button type="button" class="icon close" aria-label="Close dialog" @click="dismiss">
           <X />
         </button>
         <template v-if="mode === 'edit'">
@@ -278,7 +288,7 @@ defineExpose({ show })
         </TagInput>
         <p role="alert" v-if="error">{{ error }}</p>
         <div class="actions">
-          <button type="button" @click="dialog.close()">Cancel</button>
+          <button type="button" @click="dismiss">Cancel</button>
           <button class="primary" :disabled="saving || (mode === 'tags' && !tags.length)">
             {{
               {

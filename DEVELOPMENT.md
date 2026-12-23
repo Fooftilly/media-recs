@@ -605,6 +605,13 @@ Requesting the limited entry again or retrying all failures ends the pause.
   tabs after changes. Keep the overview marked stale across cancelled reads
   or rejected edits until a current GET /library succeeds. Keys stay in
   per-tab session storage.
+- `web/focus.js` remembers the focused control when a write or an item reload
+  makes the page inert, then returns to it. If its card left the view, focus
+  moves to the card now in that position. Route new blocking states through it.
+- Closing an editor compares the draft with its initial values and asks before
+  discarding changes. Successful saves, lock and a new owner key never ask.
+- Adding items never changes the owner's filters. `POST /items/hidden` checks
+  the new IDs against the current view, so the notice can offer to open them.
 - A change of owner key ends the previous session. Abort its requests,
   stop polling, clear pending selections and drafts, and discard the cached
   page and overview. Route downloads through the same session API. Capture

@@ -1,8 +1,8 @@
 <script setup>
 import MediaPages from './components/MediaPages.vue'
 import { mediaPages } from './media'
-import { createLibrary, libraryKey, libraryTabs } from './useLibrary'
-import { computed, nextTick, onUnmounted, provide, ref, toRefs } from 'vue'
+import { applyView, createLibrary, libraryKey, libraryTabs } from './useLibrary'
+import { computed, nextTick, onUnmounted, provide, ref, toRefs, watch } from 'vue'
 import {
   Menu,
   Plus,
@@ -31,6 +31,7 @@ import ContinuePage from './components/ContinuePage.vue'
 import LibraryPager from './components/LibraryPager.vue'
 import { useRouter } from 'vue-router'
 import { request } from './api'
+import { createFocusReturn } from './focus'
 const router = useRouter()
 const ui = createLibrary(router)
 const code = ref('')
@@ -112,7 +113,27 @@ function navigate() {
   window.scrollTo(0, 0)
 }
 const editor = ref(null)
-ui.show = (...args) => editor.value.show(...args)
+ui.focus = createFocusReturn()
+ui.show = (...args) => {
+  ui.focus.opened()
+  editor.value.show(...args)
+}
+watch(
+  () => ui.writing,
+  (writing) => {
+    if (writing) ui.focus.capture()
+    else nextTick(ui.focus.restore)
+  },
+  { flush: 'sync' },
+)
+function openHidden() {
+  router.push('/item/' + ui.hidden.id)
+  ui.hidden = null
+}
+function showHidden() {
+  ui.hidden = null
+  applyView(ui, { sort: ui.sort })
+}
 function deleteGroup() {
   if (confirm('Delete group “' + ui.topic.name + '”? All media will stay in the library.'))
     ui.run(() => ui.api('/groups/' + ui.group, 'DELETE'))
@@ -184,7 +205,7 @@ function deleteGroup() {
       </button>
     </header>
     <LibraryNav v-show="navigation && !ui.detail" :inert="writing" @navigate="navigate" />
-    <main :inert="writing" :class="{ selecting: ui.checked.length }">
+    <main tabindex="-1" :inert="writing" :class="{ selecting: ui.checked.length }">
       <template v-if="!ui.detail"
         ><div class="heading">
           <h1>
@@ -261,11 +282,25 @@ function deleteGroup() {
         </div>
       </template>
       <p v-if="error" role="alert">{{ error }}</p>
-      <div v-if="notice || ui.recycleUndo || ui.progressUndo" class="notice-stack">
+      <div v-if="notice || ui.hidden || ui.recycleUndo || ui.progressUndo" class="notice-stack">
         <p v-if="notice" role="status" class="notice">
           {{ notice
           }}<button class="icon" aria-label="Dismiss notice" @click="notice = ''"><X /></button>
         </p>
+        <div v-if="ui.hidden" class="notice" role="status">
+          {{
+            ui.hidden.count === 1
+              ? 'The new item is hidden by the current view.'
+              : ui.hidden.count + ' new items are hidden by the current view.'
+          }}
+          <button @click="openHidden">
+            {{ ui.hidden.count === 1 ? 'Open item' : 'Open first item' }}
+          </button>
+          <button @click="showHidden">Clear filters</button>
+          <button class="icon" aria-label="Dismiss hidden item notice" @click="ui.hidden = null">
+            <X />
+          </button>
+        </div>
         <div v-if="ui.progressUndo" class="notice" role="status">
           {{ ui.progressUndo.message }}
           <button
