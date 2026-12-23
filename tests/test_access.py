@@ -124,6 +124,32 @@ class AccessTests(LibraryCase):
         self.owner.delete("/agents/1").raise_for_status()
         self.assertEqual(remote.post("/mcp", json={}).status_code, 401)
 
+    def test_owner_writes_accept_the_browser_origin_for_the_port(self):
+        from unittest.mock import patch
+
+        from app import owner_app
+
+        for port, suffix, rejected in ((80, "", ":8793"), (8793, ":8793", "")):
+            with patch("app.OWNER_PORT", port):
+                owner = TestClient(
+                    owner_app(self.db, "owner"),
+                    base_url="http://127.0.0.1" + suffix,
+                    headers={"Authorization": "Bearer owner"},
+                )
+            for origin, status in (
+                ("http://127.0.0.1" + suffix, 200),
+                ("http://localhost" + suffix, 200),
+                ("http://127.0.0.1" + rejected, 403),
+                ("https://127.0.0.1" + suffix, 403),
+                ("http://example.org" + suffix, 403),
+                ("null", 403),
+            ):
+                with self.subTest(port=port, origin=origin):
+                    result = owner.post(
+                        "/groups", json={"name": f"{port} {origin}"}, headers={"Origin": origin}
+                    )
+                    self.assertEqual(result.status_code, status, result.text)
+
     def test_revocation_between_authorization_and_tool_call(self):
         from unittest.mock import patch
 

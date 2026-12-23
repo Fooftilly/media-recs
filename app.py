@@ -41,6 +41,8 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
     if (not key and public_ui) or (key and not key.isascii()):
         raise ValueError("A non-empty ASCII key is required.")
 
+    origins = {access.local_origin(port, host) for host in ("127.0.0.1", "localhost")}
+
     async def authorize(request: Request, call_next):
         if public_ui and pairing and request.method == "POST" and request.url.path == "/pair":
             return pairing.exchange(request, key)
@@ -63,7 +65,7 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
             and not browser_save
             and not page_capture
             and origin
-            and origin not in {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+            and origin not in origins
         ):
             return JSONResponse({"detail": "Invalid origin"}, 403)
         public = (

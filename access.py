@@ -22,6 +22,11 @@ credential = ContextVar("credential", default=None)
 identity = ContextVar("agent", default="stdio")
 
 
+def local_origin(port, host="127.0.0.1"):
+    """Browsers omit the default HTTP port from Origin and Host."""
+    return f"http://{host}" + (f":{port}" if port != 80 else "")
+
+
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
