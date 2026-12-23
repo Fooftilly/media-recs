@@ -421,7 +421,10 @@ history. Use a full backup to preserve it.
   **Remember search and text filters** in Filters. This saves them for a
   reload within this tab only. Locking the library clears this state.
   The result window resets if a search term or text filter was omitted.
-  Choose a sort order above the results. **Infinite scroll** in the view menu loads 24 links
+  Choose a sort order above the results. **Rating** puts liked items first.
+  **Shortest** and **Longest** use the full duration, per episode for TV, and put
+  unknown lengths last. **Random** keeps its order while you browse until you
+  choose **Shuffle again**. **Infinite scroll** in the view menu loads 24 links
   at a time as you approach either end. It keeps at most 72 cards loaded
   and reloads earlier results as you scroll back. Use **Back to start** to
   jump to the beginning or **Retry** after a failed request. Select **Pages**
@@ -447,7 +450,10 @@ history. Use a full backup to preserve it.
 - Use **pending**, **in progress**, **watched** and **dismissed** independently of the
   rating. Choose **In progress** under Continue to resume books, papers, series or
   other media on the current page. This tracks status only. Dismissing a video keeps its record for duplicate detection.
-  **Statistics** shows like rate among rated agent picks and the share
+  **Statistics** starts with your whole library: media types, months, ratings,
+  status, and the creators and tags you like most. The period and topic apply to
+  this section and to the recommendation report below it. That report shows like
+  rate among rated agent picks and the share
   of all picks rated, watched, dismissed or liked. A dash means there is
   no denominator yet. Choose a topic and compare channels, overlapping
   tags or UTC months. Channel IDs distinguish creators with the same

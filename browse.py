@@ -33,6 +33,11 @@ ORDER = {
     "Published": f"""julianday(CASE WHEN {WORK_DATE} IS NOT NULL
         THEN substr({WORK_DATE}||'-01-01',1,10)
         ELSE json_extract({META},'$.published') END) DESC,id DESC""",
+    "Rating": "CASE rating WHEN 'like' THEN 1 WHEN 'neutral' THEN 2 WHEN 'dislike' THEN 3 ELSE 4 END,id DESC",
+    "Shortest": f"nullif({DURATION},0) ASC NULLS LAST,id DESC",
+    "Longest": f"nullif({DURATION},0) DESC NULLS LAST,id DESC",
+    # The seed keeps one order across pages. A new seed reshuffles.
+    "Random": "shuffle({seed},id),id",
     "Title": f"fold(coalesce(nullif(title,''),nullif(json_extract({META},'$.title'),''),url,'{WATCH_PREFIX}'||youtube_id)),id DESC",
 }
 
@@ -44,7 +49,18 @@ class Browse(Filters):
     page: int = Field(default=1, ge=1)
     size: int = Field(default=25, ge=1, le=100)
     span: int = Field(default=1, ge=1, le=3)
-    sort: Literal["Newest", "Oldest", "Title", "Published", "Channel"] = "Newest"
+    sort: Literal[
+        "Newest",
+        "Oldest",
+        "Title",
+        "Published",
+        "Channel",
+        "Rating",
+        "Shortest",
+        "Longest",
+        "Random",
+    ] = "Newest"
+    seed: int = Field(default=0, ge=0, lt=2**31)
     source: Literal["agent", "owner"] | None = None
     metadata_status: Literal["ready", "failed", "queued", "unavailable", "manual"] | None = None
     continue_view: SavedView | None = None
@@ -233,6 +249,8 @@ def item_window(library, db, params, *, owner):
         page = min(page, max(1, pages - params.span + 1))
     position = "(SELECT position FROM watch_later WHERE item_id=items.id)"
     order = ORDER[params.sort]
+    if params.sort == "Random":
+        order = order.format(seed=params.seed)
     if params.later or params.continue_view == "queue":
         order = f"{position},id"
     elif params.continue_view == "next":

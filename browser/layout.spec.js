@@ -328,3 +328,45 @@ test('slash focuses search and tab titles name the page', async ({ page, request
   await expect(page.getByLabel('Owner key')).toBeVisible()
   await expect(page).toHaveTitle('media-recs')
 })
+
+test('random order can be reshuffled and statistics cover owner items', async ({
+  page,
+  request,
+}) => {
+  for (let n = 0; n < 8; n++)
+    await add(request, {
+      title: 'Shuffle work ' + n,
+      creator: 'Shuffle Author',
+      media_type: 'book',
+      rating: 'like',
+      tags: ['web', 'constructor'],
+    })
+  await login(page)
+  await page.getByRole('searchbox').fill('Shuffle work')
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(8)
+  const seeds = []
+  page.on('request', (r) => {
+    const url = new URL(r.url())
+    if (url.searchParams.get('sort') === 'Random') seeds.push(url.searchParams.get('seed'))
+  })
+  await expect(page.getByRole('button', { name: 'Shuffle again' })).toHaveCount(0)
+  await page.getByLabel('Sort').selectOption('Random')
+  await expect.poll(() => new Set(seeds).size).toBe(1)
+  await expect(cards).toHaveCount(8)
+  await page.getByRole('button', { name: 'Shuffle again' }).click()
+  await expect.poll(() => new Set(seeds).size).toBe(2)
+  await expect(cards).toHaveCount(8)
+  await page.getByRole('button', { name: 'Statistics' }).click()
+  const own = page.getByRole('region', { name: 'Your library' })
+  await expect(own).toContainText('added by you')
+  await expect(own.locator('li').filter({ hasText: 'Shuffle Author' })).toContainText('8 of 8')
+  // A tag keeps its own name, also when a media type has the same one.
+  const tags = own.locator('.sections > div').filter({ hasText: 'Most liked tags' })
+  for (const tag of ['web', 'constructor'])
+    await expect(
+      tags.locator('.label').filter({ hasText: new RegExp('^' + tag + '$') }),
+    ).toHaveCount(1)
+  await page.setViewportSize({ width: 360, height: 740 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})

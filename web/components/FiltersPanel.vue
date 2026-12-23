@@ -43,6 +43,7 @@ function save(kind) {
       query: ui.query,
       group_id: ui.group,
       sort: ui.sort,
+      ...(ui.sort === 'Random' ? { seed: ui.seed } : {}),
     }).filter(([, value]) => value || value === 0),
   )
   if (ui.filter !== 'all') spec.rating = ui.filter === 'pending' ? 'unrated' : ui.filter

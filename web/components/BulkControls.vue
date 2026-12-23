@@ -4,7 +4,7 @@ import { useLibrary, options, ratings, statusOptions } from '../useLibrary'
 import { creditLabel } from '../media'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { ref, computed, toRefs, watch, onMounted, onUnmounted } from 'vue'
-import { X, ChevronDown, CheckCheck } from '@lucide/vue'
+import { X, ChevronDown, CheckCheck, Shuffle } from '@lucide/vue'
 const ui = useLibrary()
 const { info, sort, checked } = toRefs(ui)
 const operation = ref('rate'),
@@ -58,6 +58,9 @@ function start() {
   ui.goToPage(1)
   window.scrollTo(0, 0)
 }
+function shuffle() {
+  ui.seed = Math.floor(Math.random() * 2 ** 31)
+}
 function togglePage(on) {
   if (!ui.pageReady) return
   for (const item of ui.info.items) {
@@ -105,13 +108,25 @@ function bulk() {
     </div>
     <label v-if="!ui.filters.continue_view" class="sort"
       >Sort
-      <select v-model="sort">
+      <select v-model="sort" @change="sort === 'Random' && shuffle()">
         <option v-for="name in ['Newest', 'Oldest', 'Title', 'Published']" :key="name">
           {{ name }}
         </option>
         <option value="Channel">{{ creditLabel(ui.filters.media_type) }}</option>
+        <option v-for="name in ['Rating', 'Shortest', 'Longest', 'Random']" :key="name">
+          {{ name }}
+        </option>
       </select></label
     >
+    <button
+      v-if="sort === 'Random' && !ui.filters.continue_view"
+      class="icon"
+      aria-label="Shuffle again"
+      title="Shuffle again"
+      @click="shuffle"
+    >
+      <Shuffle />
+    </button>
     <label class="select-page"
       ><input
         type="checkbox"
