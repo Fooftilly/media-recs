@@ -19,7 +19,7 @@ const props = defineProps({ detail: Boolean, item: { type: Object, required: tru
 const editing = ref(false)
 const more = ref(null)
 const { escape, toggled } = useDropMenu(more)
-// List rows keep the main actions. The item page shows everything.
+// Wide windows show list rows on one line, see feed.css. The item page shows everything.
 const compact = computed(() => !props.detail && ui.view === 'list')
 const { show } = ui
 function byline(item) {
@@ -156,16 +156,16 @@ function drop(e) {
           item.screen.locale
         "
       />
-      <p v-if="!compact && item.source === 'agent'" class="reason">
+      <p v-if="item.source === 'agent'" class="reason">
         {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>
       <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
       <RatingControls :item="item" />
-      <p v-if="!compact && item.feedback?.length" class="feedback">
+      <p v-if="item.feedback?.length" class="feedback">
         {{ item.feedback.join(' · ') }}
       </p>
-      <p class="feedback" v-if="!compact && item.user_comment">{{ item.user_comment }}</p>
-      <div class="tags" v-if="!compact && item.tags.length">
+      <p class="feedback" v-if="item.user_comment">{{ item.user_comment }}</p>
+      <div class="tags" v-if="item.tags.length">
         <span class="tag-chip" v-for="tag in item.tags" :key="tag">
           <button @click="applyPageFilters(ui, { tag })" :aria-label="'Browse tag ' + tag">
             {{ tag }}

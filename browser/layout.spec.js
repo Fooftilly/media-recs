@@ -22,6 +22,10 @@ async function login(page, path = '') {
   await page.getByRole('button', { name: 'Open library' }).click()
   await expect(page.getByRole('banner')).toBeVisible()
 }
+async function expectNoOverflow(page, width) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  expect(overflow, 'overflow at ' + width).toBeLessThanOrEqual(0)
+}
 const stops = (card) =>
   card.evaluate(
     (element) =>
@@ -95,11 +99,50 @@ test('list view fits six items and keeps their actions', async ({ page, request 
   await page.keyboard.press('Escape')
   await row.getByRole('checkbox').check()
   await expect(page.getByRole('region', { name: 'Selected links' })).toContainText('1 selected')
-  // Narrow windows wrap the controls instead of overflowing.
-  for (const width of [1024, 760, 360]) {
+  // Narrow windows wrap the controls instead of overflowing, also with the longest status.
+  await row.getByRole('button', { name: 'In progress' }).click()
+  const status = row.getByRole('button', { name: 'In progress' })
+  await expect(status).toHaveAttribute('aria-pressed', 'true')
+  expect((await status.boundingBox()).height).toBeLessThan(40)
+  for (const width of [1200, 1199, 1024, 910, 880, 850, 841]) {
     await page.setViewportSize({ width, height: 768 })
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
-    expect(overflow).toBeLessThanOrEqual(0)
+    // The open navigation leaves the least room for the rows.
+    await expect(page.locator('aside')).toBeVisible()
+    await expectNoOverflow(page, width)
+  }
+  for (const width of [840, 760, 701, 700, 360]) {
+    await page.setViewportSize({ width, height: 768 })
+    await expectNoOverflow(page, width)
+  }
+})
+
+test('phones keep comments, tags and reasons in list view', async ({ page, request }) => {
+  const id = await add(request, {
+    title: 'Phone list note',
+    media_type: 'book',
+    tags: ['Phone tag'],
+  })
+  const saved = await request.put('/items/' + id + '/comment', {
+    headers,
+    data: { user_comment: 'My phone note', feedback: [] },
+  })
+  expect(saved.ok()).toBe(true)
+  await login(page)
+  await page.getByRole('searchbox').fill('Phone list note')
+  await page.getByRole('button', { name: 'List view' }).click()
+  const card = page.locator('article')
+  await expect(card).toHaveCount(1)
+  for (const [width, visible] of [
+    [1366, false],
+    [701, false],
+    [700, true],
+    [390, true],
+  ]) {
+    await page.setViewportSize({ width, height: 768 })
+    await expect(card.getByText('My phone note')).toBeVisible({ visible })
+    await expect(card.getByRole('button', { name: /^Browse tag phone tag/i })).toBeVisible({
+      visible,
+    })
   }
 })
 
@@ -246,6 +289,16 @@ test('slash focuses search and tab titles name the page', async ({ page, request
   await expect(search).toHaveValue('')
   await page.keyboard.type('a/b')
   await expect(search).toHaveValue('a/b')
+  await search.fill('Titled work')
+  await expect(page.locator('article')).toHaveCount(1)
+  // A checkbox takes no text, so the shortcut also works after selecting a card.
+  for (const box of [page.locator('article input'), page.getByLabel('Select loaded')]) {
+    await box.click()
+    await expect(box).toBeFocused()
+    await page.keyboard.press('/')
+    await expect(search).toBeFocused()
+    await expect(search).toHaveValue('Titled work')
+  }
   await search.fill('')
   await page.getByRole('button', { name: 'Add media' }).click()
   await page.keyboard.press('Shift+Tab')

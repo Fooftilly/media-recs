@@ -64,6 +64,8 @@ const strip = ref(null)
 const active = ref(0)
 const buttons = () => [...strip.value.querySelectorAll('button')]
 function move(event) {
+  // Leave Alt+Left and other browser shortcuts alone.
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const all = buttons()
   const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
   const next = step

@@ -97,6 +97,21 @@ test('clicking an active rating clears it with the displayed version', async () 
   await w.get('.like').trigger('click')
   expect(ui.api).toHaveBeenCalledWith('/items/4', 'PATCH', { rating: null, edit_version: 9 })
 })
+test('the rating strip leaves shortcuts with a modifier to the browser', async () => {
+  const ui = { run: vi.fn(), api: vi.fn() }
+  const item = { id: 4, rating: null, status: 'pending', edit_version: 1, media_type: 'book' }
+  const w = render(RatingControls, ui, { item })
+  const strip = w.get('[role=toolbar]').element
+  const press = (key, init = {}) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+    strip.querySelector('button').dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect(press('ArrowRight')).toBe(true)
+  for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'])
+    for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End'])
+      expect(press(key, { [modifier]: true })).toBe(false)
+})
 test('idle tab lazy-loads through the authenticated owner endpoint after a pause', async () => {
   sessionStorage.setItem('owner', 'owner')
   let visible

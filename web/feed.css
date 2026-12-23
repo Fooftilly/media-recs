@@ -303,14 +303,23 @@ article {
     width: 24px;
     height: 24px;
   }
+  .compact .entry > :is(.reason, .feedback, .tags) {
+    display: none;
+  }
+  /* The controls share one line and wrap as units when the navigation leaves less room. */
   .compact .entry {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: 0 12px;
     align-items: center;
   }
   .compact .entry > * {
-    grid-column: 1/-1;
+    flex: 1 0 100%;
+    min-width: 0;
+    order: 1;
+  }
+  .compact .entry > .about {
+    order: 0;
   }
   .compact .title,
   .compact .byline {
@@ -347,26 +356,21 @@ article {
   .compact .byline {
     margin: 2px 0;
   }
-  .compact .rating-strip,
-  .compact .entry > .item-tools,
-  .compact .more {
-    grid-row: 2;
+  .compact .entry > :is(.rating-strip, .item-tools, .more) {
+    flex: none;
+    flex-wrap: nowrap;
+    order: 0;
     margin: 0;
-  }
-  .compact .rating-strip {
-    grid-column: 1;
-    flex-wrap: nowrap;
-  }
-  .compact .entry > .item-tools {
-    grid-column: 2;
-    flex-wrap: nowrap;
   }
   .compact .entry > .item-tools span {
     display: none;
   }
-  .feed .compact .more {
-    grid-column: 3;
-    margin: 0;
+  .compact .entry > .rating-strip {
+    max-width: none;
+    white-space: nowrap;
+  }
+  .feed .compact .entry > .more {
+    margin-left: auto;
     position: relative;
   }
   .compact .more summary {
@@ -386,26 +390,11 @@ article {
   }
 }
 @media (min-width: 1200px) {
-  .compact .entry {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  .compact .entry > .about {
+    flex: 1 1 0;
   }
-  .compact .about {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .compact .rating-strip,
-  .compact .entry > .item-tools,
-  .compact .more {
-    grid-row: 1;
-  }
-  .compact .rating-strip {
-    grid-column: 2;
-  }
-  .compact .entry > .item-tools {
-    grid-column: 3;
-  }
-  .feed .compact .more {
-    grid-column: 4;
+  .feed .compact .entry > .more {
+    margin-left: 0;
   }
 }
 @media (max-width: 359px) {

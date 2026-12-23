@@ -111,7 +111,9 @@ const searchBox = ref(null)
 function searchOnSlash(event) {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.defaultPrevented || event.isComposing || !searchBox.value || ui.writing) return
-  if (event.target.closest?.('input,textarea,select,[contenteditable],.drop-menu[open]')) return
+  // Checkboxes and file inputs take no text, so the shortcut works from them.
+  const typing = 'input:not([type=checkbox],[type=file]),textarea,select,[contenteditable]'
+  if (event.target.closest?.(typing + ',.drop-menu[open]')) return
   if (document.querySelector('dialog[open]')) return
   event.preventDefault()
   searchBox.value.focus()
