@@ -2,6 +2,7 @@
 import ImportReview from './ImportReview.vue'
 import BrowserCapture from './BrowserCapture.vue'
 import FullBackups from './FullBackups.vue'
+import RememberedBrowsers from './RememberedBrowsers.vue'
 import YouTubeCompanion from './YouTubeCompanion.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary } from '../useLibrary'
@@ -171,6 +172,7 @@ function importPlaylist() {
   </div>
   <BrowserCapture />
   <YouTubeCompanion />
+  <RememberedBrowsers />
   <h3>Rename or merge tags</h3>
   <form class="actions" @submit.prevent="mergeTags">
     <div

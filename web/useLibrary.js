@@ -2,7 +2,15 @@ import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
 import { completedLabel } from './media'
 import { bindNavigation, resumeBrowse, scope } from './navigation'
-import { sessionApi } from './api'
+import { request, sessionApi } from './api'
+import {
+  forgetKey,
+  isRemembered,
+  rememberKey,
+  savedKey,
+  saveLockWarning,
+  takeLockWarning,
+} from './ownerKey'
 
 export const libraryKey = Symbol('library')
 export const useLibrary = () => inject(libraryKey)
@@ -89,7 +97,9 @@ function initialState(route) {
 export function createLibrary(router) {
   const ui = reactive({
     ...initialState(router?.currentRoute.value),
-    ownerKey: sessionStorage.getItem('owner') || '',
+    ownerKey: savedKey(),
+    locking: false,
+    error: takeLockWarning(),
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
     topicLabel: computed(() => {
@@ -126,7 +136,7 @@ export function createLibrary(router) {
       if (previous !== undefined) {
         stop()
         clearTimeout(debounce)
-        sessionStorage.removeItem('owner')
+        forgetKey(previous)
         Object.assign(ui, initialState(router?.currentRoute.value))
       }
       const session = new AbortController()
@@ -145,9 +155,40 @@ export function createLibrary(router) {
       await ui.api(path, method, body)
       ui.notice = 'Changes saved'
     })
-  function lock() {
+  // Locking ends the session in every tab of this browser.
+  async function lock() {
+    const key = ui.ownerKey
+    ui.locking = true
     ui.ownerKey = ''
+    channel?.postMessage('locked')
+    if (isRemembered(key)) {
+      try {
+        await request(key, '/browsers/current', 'DELETE', undefined, {
+          signal: AbortSignal.timeout(5000),
+        })
+      } catch (error) {
+        // An unknown key was already revoked.
+        if (error.status !== 401)
+          saveLockWarning(
+            'Library locked and the key removed from this browser. The app did not confirm that it was revoked. After you sign in, revoke this browser in Library tools.',
+          )
+      }
+    }
     location.reload()
+  }
+  async function signIn(remember) {
+    if (remember && !isRemembered(ui.ownerKey)) {
+      ui.error = ''
+      try {
+        const { token } = await request(ui.ownerKey, '/browsers', 'POST')
+        ui.ownerKey = token
+        rememberKey(token)
+      } catch (error) {
+        ui.error = error.message
+        return
+      }
+    }
+    return refresh()
   }
   function toggle(item, on) {
     if (on) {
@@ -200,6 +241,7 @@ export function createLibrary(router) {
     refresh,
     change,
     lock,
+    signIn,
     toggle,
     clearSelection,
     recycleItems,
@@ -246,7 +288,12 @@ export function createLibrary(router) {
   }
   onMounted(() => {
     channel = new BroadcastChannel('media-recs')
-    channel.onmessage = sync
+    channel.onmessage = ({ data }) => {
+      if (data !== 'locked') return sync()
+      if (!ui.open) return
+      ui.ownerKey = ''
+      location.reload()
+    }
     if (ui.ownerKey) refresh()
   })
   onBeforeUnmount(() => {

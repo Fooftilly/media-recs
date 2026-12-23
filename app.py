@@ -75,7 +75,7 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
             and (request.url.path == "/" or request.url.path.startswith("/assets/"))
         )
         header = request.headers.get("authorization", "")
-        actor = None
+        actor = browser = None
         if not public:
             if page_capture:
                 actor = await run_in_threadpool(capture.authenticate, library, header)
@@ -83,6 +83,21 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
                 actor = await run_in_threadpool(companion.authenticate, library, header)
             elif key and secrets.compare_digest(header.encode(), f"Bearer {key}".encode()):
                 actor = "local"
+            elif public_ui:
+                try:
+                    browser = await run_in_threadpool(access.remembered_browser, library, header)
+                except sqlite3.OperationalError:
+                    # A busy database must not look like a revoked key.
+                    return JSONResponse({"detail": "Database unavailable. Try again."}, 503)
+                actor = "local" if browser is not None else None
+                if not actor and header.startswith(f"Bearer {access.BROWSER_TOKENS['owner']}."):
+                    return JSONResponse(
+                        {
+                            "detail": "This browser is no longer remembered. "
+                            "Sign in with the owner key again."
+                        },
+                        401,
+                    )
             elif not public_ui and library is not None:
                 actor = access.authenticate(library, header)
             if not actor:
@@ -91,10 +106,12 @@ def protect(app, key, port, public_ui=False, library=None, pairing=None):
             access.digest(header[7:]) if not public_ui and library and actor != "local" else None
         )
         token = access.identity.set(actor)
+        remembered = access.owner_browser.set(browser)
         try:
             response = await call_next(request)
         finally:
             access.identity.reset(token)
+            access.owner_browser.reset(remembered)
             access.credential.reset(credential)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Frame-Options"] = "DENY"

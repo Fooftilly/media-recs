@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   List,
 } from '@lucide/vue'
+import RememberChoice from './components/RememberChoice.vue'
 import LibraryNav from './components/LibraryNav.vue'
 import FiltersPanel from './components/FiltersPanel.vue'
 import OrganizePanel from './components/OrganizePanel.vue'
@@ -36,6 +37,7 @@ const router = useRouter()
 const ui = createLibrary(router)
 const code = ref('')
 const pairing = ref(false)
+const remember = ref(false)
 function manualSignIn() {
   code.value = ''
   ui.error = ''
@@ -52,7 +54,7 @@ async function pair() {
     if (!key) throw Error('Pairing failed. Restart the desktop launcher.')
     ui.ownerKey = key
     await router.replace('/')
-    await ui.refresh()
+    await ui.signIn(remember.value)
   } catch (e) {
     ui.error = e.status
       ? e.message
@@ -157,11 +159,12 @@ function deleteGroup() {
           autofocus
           :disabled="pairing"
       /></label>
+      <RememberChoice v-model="remember" :disabled="pairing" />
       <p role="alert" v-if="error">{{ error }}</p>
       <button class="primary" :disabled="pairing">Pair browser</button>
       <button type="button" :disabled="pairing" @click="manualSignIn">Use owner key</button>
     </form>
-    <form v-else @submit.prevent="ui.refresh()">
+    <form v-else @submit.prevent="ui.signIn(remember)">
       <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
       <h1>Open your library</h1>
       <p>
@@ -170,10 +173,18 @@ function deleteGroup() {
       </p>
       <label
         >Owner key
-        <input type="password" required v-model.trim="ownerKey" autofocus autocomplete="off" />
+        <input
+          type="password"
+          required
+          v-model.trim="ownerKey"
+          autofocus
+          autocomplete="off"
+          :disabled="ui.locking"
+        />
       </label>
+      <RememberChoice v-model="remember" :disabled="ui.locking" />
       <p role="alert" v-if="error">{{ error }}</p>
-      <button class="primary">Open library</button>
+      <button class="primary" :disabled="ui.locking">Open library</button>
     </form>
   </main>
   <div v-else class="shell" :class="{ expanded: navigation && !ui.detail }">

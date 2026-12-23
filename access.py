@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import re
 import secrets
 import sqlite3
 from contextvars import ContextVar
@@ -20,6 +21,8 @@ if len(set(PORTS)) != 3 or any(p == 8791 or not 1 <= p <= 65535 for p in PORTS):
 
 credential = ContextVar("credential", default=None)
 identity = ContextVar("agent", default="stdio")
+# The remembered owner browser behind this request. None after a startup key sign-in.
+owner_browser = ContextVar("owner_browser", default=None)
 
 
 def local_origin(port, host="127.0.0.1"):
@@ -33,9 +36,10 @@ def digest(token):
 
 # MCP accepts only bare SHA-256 digests. Browser saves use a separate namespace.
 COMPANION_PREFIX = "youtube:"
-KeyKind = Literal["agent", "youtube", "capture"]
-PREFIX = {"agent": "", "youtube": COMPANION_PREFIX, "capture": "capture:"}
-BROWSER_TOKENS = {"youtube": "yt-recs", "capture": "media-capture"}
+KeyKind = Literal["agent", "youtube", "capture", "owner"]
+PREFIX = {"agent": "", "youtube": COMPANION_PREFIX, "capture": "capture:", "owner": "owner:"}
+BROWSER_TOKENS = {"youtube": "yt-recs", "capture": "media-capture", "owner": "media-owner"}
+REMEMBERED = "digest LIKE 'owner:%' AND created>datetime('now','-90 days')"
 # Agent digests contain no colon. Keep each browser namespace separate.
 KEY_NAMESPACE = "substr(digest,1,instr(digest,':'))"
 
@@ -49,13 +53,16 @@ def install_browser(db):
         seconds INTEGER NOT NULL, revision INTEGER NOT NULL)""")
 
 
+def new_token(kind):
+    token = secrets.token_urlsafe(32)
+    return f"{BROWSER_TOKENS[kind]}.{OWNER_PORT}.{token}" if kind in BROWSER_TOKENS else token
+
+
 def issue(library, name, *, kind: KeyKind = "agent", scopes=()):
     name = name.strip()
     if not 1 <= len(name) <= 80 or name.casefold() in {"stdio", "local"}:
         raise ValueError("Choose a unique key name (1–80 characters, excluding stdio and local).")
-    token = secrets.token_urlsafe(32)
-    if kind in BROWSER_TOKENS:
-        token = f"{BROWSER_TOKENS[kind]}.{OWNER_PORT}.{token}"
+    token = new_token(kind)
     stored = PREFIX[kind] + digest(token)
     with library.connect() as db:
         key = db.execute(
@@ -66,6 +73,77 @@ def issue(library, name, *, kind: KeyKind = "agent", scopes=()):
                 "INSERT INTO browser_grants VALUES(?,?)", [(key, s) for s in set(scopes)]
             )
     return {"name": name, "token": token}
+
+
+def browser_name(user_agent):
+    """Name a browser from fixed labels only. The header itself is never stored."""
+
+    def first(names, fallback):
+        return next((n for n, seen in names if re.search(seen, user_agent)), fallback)
+
+    # Later browsers include the names of earlier ones, so order matters.
+    browser = first(
+        [
+            ("Edge", r"Edg\w*/"),
+            ("Opera", r"OPR/"),
+            ("Firefox", r"Firefox/|FxiOS/"),
+            ("Chrome", r"Chrome/|CriOS/"),
+            ("Safari", r"Safari/"),
+        ],
+        "Browser",
+    )
+    system = first(
+        [
+            ("Android", "Android"),
+            ("iOS", "iPhone|iPad"),
+            ("Windows", "Windows"),
+            ("macOS", "Mac OS X"),
+            ("ChromeOS", "CrOS"),
+            ("Linux", "Linux"),
+        ],
+        "",
+    )
+    return f"{browser} on {system}" if system else browser
+
+
+def remember_browser(library, user_agent):
+    """Only a session with the startup key may add a browser, so one key cannot renew itself."""
+    if owner_browser.get() is not None:
+        raise PermissionError("Sign in with the owner key to remember a browser.")
+    token, label = new_token("owner"), browser_name(user_agent)
+    with library.transaction() as db:
+        db.execute(f"DELETE FROM credentials WHERE digest LIKE 'owner:%' AND NOT ({REMEMBERED})")
+        # Names are unique across all kinds of keys.
+        name, number = label, 1
+        while db.execute("SELECT 1 FROM credentials WHERE name=?", (name,)).fetchone():
+            number += 1
+            name = f"{label} {number}"
+        db.execute(
+            "INSERT INTO credentials(name,digest) VALUES(?,?)",
+            (name, PREFIX["owner"] + digest(token)),
+        )
+    return {"name": name, "token": token}
+
+
+def remembered_browser(library, header):
+    if not header.startswith(f"Bearer {BROWSER_TOKENS['owner']}."):
+        return None
+    with library.connect() as db:
+        row = db.execute(
+            f"SELECT id FROM credentials WHERE digest=? AND {REMEMBERED}",
+            (PREFIX["owner"] + digest(header[7:]),),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def list_browsers(db):
+    return [
+        {"id": row["id"], "name": row["name"], "created": row["created"]}
+        | {"current": row["id"] == owner_browser.get()}
+        for row in db.execute(
+            f"SELECT id,name,created FROM credentials WHERE {REMEMBERED} ORDER BY created DESC,id DESC"
+        )
+    ]
 
 
 def companion_name(db, header, *, kind="youtube"):

@@ -31,6 +31,7 @@ export default defineConfig({
             '**/media-filters.spec.js',
             '**/item-detail.spec.js',
             '**/owner.spec.js',
+            '**/remember.spec.js',
             '**/companion.spec.js',
             '**/z-organize.spec.js',
             '**/zzzz-media.spec.js',

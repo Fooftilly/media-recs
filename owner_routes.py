@@ -3,7 +3,7 @@
 import json
 from typing import Annotated, Literal
 
-from fastapi import Body, HTTPException, Query, Response
+from fastapi import Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 import access
@@ -183,6 +183,24 @@ def routes(app, db, thumbnails):
     @app.delete("/agents/{agent_id}")
     def revoke(agent_id: int):
         access.revoke(db, agent_id)
+
+    @app.post("/browsers")
+    def remember(request: Request):
+        try:
+            return access.remember_browser(db, request.headers.get("user-agent", ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from None
+
+    @app.delete("/browsers/current")
+    def forget_current():
+        browser = access.owner_browser.get()
+        if browser is None:
+            raise HTTPException(409, "This browser is not remembered.")
+        access.revoke(db, browser, kind="owner")
+
+    @app.delete("/browsers/{browser_id}")
+    def forget(browser_id: int):
+        access.revoke(db, browser_id, kind="owner")
 
     @app.get("/library")
     def library(params: Annotated[Browse, Query()]):

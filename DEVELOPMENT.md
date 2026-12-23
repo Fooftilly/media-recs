@@ -96,6 +96,18 @@ normal owner lifecycle. Never pass the code or owner key to the opener,
 launcher preferences, tunnel, MCP or companion. Test with disposable
 libraries, isolated desktop directories and simulated browser openers.
 
+A remembered browser gets its own key with the owner: digest prefix. Accept
+it only on the owner listener and check it on every request. It expires 90
+days after creation. Issue one only to a session with the startup key, never
+to another remembered browser. Keep it in local storage, not in a cookie,
+because browsers send cookies for 127.0.0.1 to every port. Report a busy
+database as 503, since a 401 makes the browser forget its key. Without this
+option a new tab asks for the key again on purpose. If open tabs answered
+requests for the startup key, a program that took the port of a stopped app
+could ask them for it. The loopback bind, Origin and Host checks still apply.
+The accepted risks are in the README under Sign in. `web/ownerKey.js` is the
+only code that reads or writes either stored key.
+
 The general capture extension uses a toolbar popup instead of the YouTube
 userscript. It needs no all-sites script, background worker or history
 permission. Keep the public ZIP allowlist in capture.py in sync with the
@@ -613,7 +625,7 @@ Requesting the limited entry again or retrying all failures ends the pause.
   GET /library before applying new rows. Transient failures back off to
   60 seconds. Retry reads only. A BroadcastChannel signals other open owner
   tabs after changes. Keep the overview marked stale across cancelled reads
-  or rejected edits until a current GET /library succeeds. Keys stay in
+  or rejected edits until a current GET /library succeeds. Startup keys stay in
   per-tab session storage.
 - `web/focus.js` remembers the focused control when a write or an item reload
   makes the page inert, then returns to it. If its card left the view, focus
