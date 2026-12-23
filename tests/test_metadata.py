@@ -1,8 +1,11 @@
 import json
+import subprocess
+import time
 from threading import Event
 from unittest.mock import patch
 
 import metadata
+from library import Library
 from tests.support import PAGE, PICK, VIDEO, LibraryCase
 
 
@@ -317,3 +320,168 @@ class MetadataTests(LibraryCase):
             metadata.worker(self.db, stop)
         self.assertEqual(process.call_count, 2)
         self.assertEqual(stop.wait.call_count, 2)
+
+    def add_videos(self, count):
+        urls = [f"https://youtu.be/{n:011d}" for n in range(count)]
+        self.owner.post("/items", json={"urls": urls}).raise_for_status()
+
+    def limited(self, message="ERROR: HTTP Error 429: Too Many Requests"):
+        def fetch(item):
+            if item["youtube_id"]:
+                raise ValueError(message)
+            return {"title": "Page"}
+
+        return patch("metadata.fetch", side_effect=fetch)
+
+    def end_pause(self):
+        """Shift every attempt and deadline as if the longest pause had passed."""
+        with self.db.transaction() as db:
+            db.execute(
+                """UPDATE items SET last_attempt=last_attempt-shift,next_refresh=next_refresh-shift
+                FROM (SELECT max(next_refresh)-unixepoch()+1 AS shift FROM items WHERE failure=?)
+                WHERE last_attempt IS NOT NULL""",
+                (metadata.RATE_LIMITED,),
+            )
+
+    def pause(self):
+        return self.owner.get("/queue").json()["paused"]
+
+    def test_rate_limit_pauses_only_its_source_and_survives_restart(self):
+        self.add_videos(5)
+        self.owner.post("/items", json={"urls": [PAGE]}).raise_for_status()
+        with self.limited() as fetch:
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertFalse(metadata.process_one(self.db))
+            self.assertEqual(fetch.call_count, 2)
+            restarted = Library(self.db.path)
+            self.assertFalse(metadata.process_one(restarted))
+            self.assertEqual(fetch.call_count, 2)
+        queue = self.owner.get("/queue").json()
+        self.assertEqual(queue["queue"], {"failed": 1, "queued": 4, "ready": 1})
+        self.assertEqual(list(queue["paused"]), ["youtube.com"])
+        self.assertAlmostEqual(queue["paused"]["youtube.com"], time.time() + 3600, delta=30)
+        # Changing the ordinary retry interval does not shorten a pause.
+        self.owner.patch("/settings", json={"retry_hours": 1, "days": 1}).raise_for_status()
+        self.assertEqual(self.pause(), queue["paused"])
+
+        self.end_pause()
+        self.assertEqual(self.pause(), {})
+        with patch("metadata.fetch", return_value={"title": "Video"}) as fetch:
+            while metadata.process_one(self.db):
+                pass
+        self.assertEqual(fetch.call_count, 5)
+        self.assertEqual(self.owner.get("/queue").json()["queue"], {"ready": 6})
+
+    def test_repeated_rate_limits_back_off_until_a_lookup_succeeds(self):
+        self.add_videos(8)
+        lengths = []
+        with self.limited():
+            for _ in range(7):
+                self.assertTrue(metadata.process_one(self.db))
+                lengths.append(round((self.pause()["youtube.com"] - time.time()) / 3600))
+                self.end_pause()
+        self.assertEqual(lengths, [1, 2, 4, 8, 16, 24, 24])
+        with self.db.transaction() as db:
+            db.execute("UPDATE items SET last_attempt=last_attempt-5 WHERE last_attempt>0")
+        with patch("metadata.fetch", return_value={"title": "Video"}):
+            self.assertTrue(metadata.process_one(self.db))
+        with self.limited():
+            self.assertTrue(metadata.process_one(self.db))
+        self.assertAlmostEqual(self.pause()["youtube.com"], time.time() + 3600, delta=30)
+
+    def test_retry_ends_a_pause_but_stops_at_the_next_rate_limit(self):
+        self.add_videos(3)
+        with self.limited() as fetch:
+            metadata.process_one(self.db)
+            self.owner.post("/items/2/refresh").raise_for_status()
+            self.assertFalse(metadata.process_one(self.db))
+            self.owner.post("/retry").raise_for_status()
+            self.assertEqual(self.pause(), {})
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertFalse(metadata.process_one(self.db))
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_rate_limit_classification(self):
+        for text in (
+            "ERROR: unable to download: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.",
+            "ValueError: HTTP 429",
+            self.SESSION_LIMIT,
+            "ERROR: [youtube] x: Video unavailable. " + self.SESSION_LIMIT,
+            "ERROR: [youtube] x: YouTube is requiring a captcha challenge before playback",
+        ):
+            self.assertEqual(metadata.failure(ValueError(text)), metadata.RATE_LIMITED)
+        self.assertIn("Access", metadata.failure(ValueError("Sign in to confirm your age")))
+        self.assertIn("Extraction", metadata.failure(ValueError("[youtube] a429b-42900: Failed")))
+
+    SESSION_LIMIT = (
+        "This content isn't available, try again later. The current session has been "
+        "rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep`"
+    )
+
+    def test_session_limit_pauses_working_videos(self):
+        self.add_videos(3)
+        for prefix in ("", "Video unavailable. "):
+            text = "ERROR: [youtube] x: " + prefix + self.SESSION_LIMIT
+            result = subprocess.CompletedProcess([], 1, "", text)
+            with self.subTest(prefix=prefix), patch("metadata.run_bounded", return_value=result):
+                with self.assertRaises(ValueError) as caught:
+                    metadata.video_metadata("abcdefghijk")
+                self.assertNotIsInstance(caught.exception, metadata.Unavailable)
+        with patch("metadata.run_bounded", return_value=result) as run:
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertFalse(metadata.process_one(self.db))
+        run.assert_called_once()
+        self.assertEqual(list(self.pause()), ["youtube.com"])
+        removed = subprocess.CompletedProcess([], 1, "", "ERROR: [youtube] x: Video unavailable")
+        with (
+            patch("metadata.run_bounded", return_value=removed),
+            self.assertRaises(metadata.Unavailable),
+        ):
+            metadata.video_metadata("abcdefghijk")
+
+    def page(self, body, charset=None, status=200):
+        with patch("metadata.public_connection") as connect:
+            response = connect.return_value.getresponse.return_value.__enter__.return_value
+            response.status = status
+            response.headers.get_content_type.return_value = "text/html"
+            response.headers.get_content_charset.return_value = charset
+            response.read.return_value = body
+            return metadata.page_metadata(PAGE)
+
+    def test_page_rate_limit_is_recognized(self):
+        with self.assertRaises(ValueError) as caught:
+            self.page(b"", status=429)
+        self.assertEqual(metadata.failure(caught.exception), metadata.RATE_LIMITED)
+
+    def test_page_charset_sources_and_priority(self):
+        title = "Živa reč"
+        text = "<title>" + title + "</title>"
+        meta = "<meta charset=windows-1250>"
+        legacy = '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=windows-1250">'
+        for name, body, header in (
+            ("meta", (meta + text).encode("cp1250"), None),
+            ("legacy meta", (legacy + text).encode("cp1250"), None),
+            ("header first", (meta + text).encode(), "utf-8"),
+            ("header only", text.encode("cp1250"), "windows-1250"),
+            ("no declaration", text.encode(), None),
+            ("invalid meta", ("<meta charset='no-such'>" + text).encode(), None),
+            ("not a text codec", ("<meta charset=hex>" + text).encode(), None),
+            ("wide declaration", ("<meta charset=utf-16>" + text).encode(), None),
+            ("invalid header", text.encode(), "no-such"),
+            ("commented", ("<!-- " + meta + " -->" + text).encode(), None),
+            ("utf-8 mark", b"\xef\xbb\xbf" + (meta + text).encode(), None),
+            ("utf-16 mark", text.encode("utf-16"), None),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.page(body, header)["title"], title)
+
+    def test_only_the_document_title_is_saved(self):
+        icons = "<svg><title>Facebook</title><g></g></svg><svg><title>Share icon</title></svg>"
+        page = "<title>My article</title>"
+        self.assertEqual(self.page((page + icons).encode())["title"], "My article")
+        self.assertEqual(self.page((icons + page).encode())["title"], "My article")
+        self.assertEqual(self.page((page + "<title>Two</title>").encode())["title"], "My article")
+        social = '<meta property="og:title" content="Social">'
+        self.assertEqual(self.page((page + icons + social).encode())["title"], "Social")

@@ -39,6 +39,8 @@ export function useEditor(ui, dialog) {
   // Track automatic values for the entire draft, even when the lookup remounts.
   const filled = new Map()
   let originalIdentity
+  let original
+  let added = []
   function chooseMatch(match) {
     form.screen = match
     const credit = form.mediaType === 'tv_show' ? match?.created_by : match?.director
@@ -58,6 +60,17 @@ export function useEditor(ui, dialog) {
   watch([() => form.mediaType, () => urls.value.length > 1], () => chooseMatch(null), {
     flush: 'sync',
   })
+  // Everything the owner can type or choose. Loaded text and dialog state do not count.
+  function draft() {
+    const fields = 'comment feedback tagText title mediaType creator year name raw rating target'
+    return JSON.stringify([
+      ...fields.split(' ').map((field) => form[field]),
+      form.fixes,
+      form.identity,
+      form.screen,
+    ])
+  }
+  const changed = () => draft() !== original
   function show(mode, item = null, text = '') {
     if (form.saving) return
     filled.clear()
@@ -80,6 +93,7 @@ export function useEditor(ui, dialog) {
     form.screen = item?.screen || null
     form.creator = item?.creator || ''
     form.year = item?.release_year || ''
+    form.fixes = {}
     if (mode === 'edit') {
       form.title = item.title
       form.fixes = { ...item.corrections }
@@ -87,6 +101,7 @@ export function useEditor(ui, dialog) {
     if (mode === 'rename') form.name = item.name
     form.rating = null
     form.target = ui.topic?.id ?? null
+    original = draft()
     nextTick(() => {
       if (!dialog.value) return
       dialog.value.showModal()
@@ -112,6 +127,7 @@ export function useEditor(ui, dialog) {
     )
       return
     form.saving = true
+    added = []
     await ui.run(async () => {
       const media = {
         ...(urls.value.length <= 1 && JSON.stringify(form.identity) !== originalIdentity
@@ -158,12 +174,9 @@ export function useEditor(ui, dialog) {
           rating: form.rating,
           group_id: form.target,
         })
-        const added = result.filter((r) => r.inserted).length
-        ui.notice = added + ' added · ' + (result.length - added) + ' already saved'
+        added = result.filter((r) => r.inserted).map((r) => r.id)
+        ui.notice = added.length + ' added · ' + (result.length - added.length) + ' already saved'
         ui.page = 1
-        if (form.target !== null || ui.group !== 'ungrouped') ui.group = form.target
-        ui.filter = 'all'
-        ui.query = ''
       } else if (form.mode === 'comment') {
         await ui.api('/items/' + form.selected.id + '/comment', 'PUT', {
           edit_version: form.selected.edit_version,
@@ -185,6 +198,7 @@ export function useEditor(ui, dialog) {
       dialog.value.close()
     })
     form.saving = false
+    if (added.length) await ui.reportHidden?.(added)
   }
-  return { ...toRefs(form), tags, urls, submit, show, chooseMatch }
+  return { ...toRefs(form), tags, urls, submit, show, chooseMatch, changed }
 }

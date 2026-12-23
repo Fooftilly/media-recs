@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useLibrary } from '../useLibrary'
 import { useReport } from '../useReport'
 import LibraryItem from './LibraryItem.vue'
@@ -8,6 +8,14 @@ const props = defineProps({ id: { type: String, required: true } })
 const ui = useLibrary()
 const back = ref(null)
 const { data, error, loading } = useReport(() => '/items/' + props.id, { retainOnRefresh: true })
+watch(
+  loading,
+  (busy) => {
+    if (busy) ui.focus?.capture()
+    else nextTick(ui.focus?.restore)
+  },
+  { flush: 'sync' },
+)
 onMounted(() => back.value.focus({ preventScroll: true }))
 </script>
 <template>

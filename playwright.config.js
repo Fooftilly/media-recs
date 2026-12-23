@@ -27,6 +27,7 @@ export default defineConfig({
       ? {
           testMatch: [
             '**/accessibility.spec.js',
+            '**/feedback.spec.js',
             '**/media-filters.spec.js',
             '**/item-detail.spec.js',
             '**/owner.spec.js',

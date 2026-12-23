@@ -58,6 +58,7 @@ function initialState(route) {
     loadedQuery: null,
     error: '',
     notice: '',
+    hidden: null,
     recycleUndo: null,
     progressUndo: null,
     info: { items: [], groups: [], total: 0 },
@@ -159,7 +160,7 @@ export function createLibrary(router) {
     ui.checked = []
     ui.versions = {}
   }
-  function recycleItems(ids, versions) {
+  function recycleItems(ids, versions, done) {
     const selected = [...ids]
     return run(async () => {
       const result = await ui.api('/bulk', 'POST', {
@@ -169,7 +170,9 @@ export function createLibrary(router) {
       })
       for (const id of selected) delete ui.versions[id]
       ui.checked = Object.keys(ui.versions).map(Number)
+      ui.hidden = null
       ui.recycleUndo = { id: result.undo_id, count: selected.length }
+      await done?.()
     })
   }
   function changeRecycle(id, method) {
@@ -180,8 +183,20 @@ export function createLibrary(router) {
       ui.notice = method === 'POST' ? 'Change restored' : 'Changes saved'
     })
   }
+  // Tell the owner when the current view leaves out what they just added.
+  async function reportHidden(ids) {
+    ui.hidden = null
+    if (!ids.length) return
+    try {
+      const hidden = await ui.api('/items/hidden' + pageQuery(ui), 'POST', ids)
+      if (hidden.length) ui.hidden = { id: hidden[0], count: hidden.length }
+    } catch {
+      // The items are saved. Only this hint is missing.
+    }
+  }
   Object.assign(ui, {
     run,
+    reportHidden,
     refresh,
     change,
     lock,
@@ -209,6 +224,8 @@ export function createLibrary(router) {
   watch(
     () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.browsing],
     () => {
+      // The notice described the view that the owner just left.
+      ui.hidden = null
       ui.page = ui.span = 1
       ui.edgeError = null
       reload()

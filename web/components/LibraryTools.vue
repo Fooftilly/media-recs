@@ -45,15 +45,16 @@ const restoreWarning = [
   'Manual lookups in the archive will resume even if automatic requests are paused.',
 ].join(' ')
 const batch = ref(null)
-function finishBatch() {
+function finishBatch(result) {
   if (batch.value.playlist) playlist.value = ''
   else {
     upload.value.value = ''
     importMode.value = 'merge'
     ui.clearSelection()
-    ui.group = null
   }
   batch.value = null
+  ui.page = 1
+  ui.reportHidden(result.ids)
 }
 const preview = ref(null)
 watch(importMode, () => {
@@ -88,6 +89,7 @@ function importFile() {
     if (mode === 'restore') {
       ui.recycleUndo = null
       ui.progressUndo = null
+      ui.hidden = null
     }
     importMode.value = 'merge'
     ui.clearSelection()

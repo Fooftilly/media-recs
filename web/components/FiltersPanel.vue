@@ -1,6 +1,6 @@
 <script setup>
 import { useLibrary, options, statusOptions, activeFilters } from '../useLibrary'
-import { toRefs, ref, computed } from 'vue'
+import { toRefs, ref, computed, reactive, watch } from 'vue'
 import { creditLabel } from '../media'
 import LanguageFilter from './LanguageFilter.vue'
 import ChoiceButtons from './ChoiceButtons.vue'
@@ -51,6 +51,25 @@ function save(kind) {
     name.value = ''
     ui.notice = 'Shortcut saved'
   })
+}
+// Keep an unfinished range beside its fields. Only a valid one reaches the filters.
+const range = reactive({})
+watch(
+  () => [filters.value, filters.value.min_minutes, filters.value.max_minutes],
+  ([, min, max]) => Object.assign(range, { min: min ?? '', max: max ?? '' }),
+  { immediate: true, flush: 'sync' },
+)
+const rangeError = computed(() => {
+  const { min, max } = range
+  if ([min, max].some((v) => v !== '' && !(Number.isInteger(v) && v >= 1 && v <= 1440)))
+    return 'Enter whole minutes from 1 to 1440.'
+  return min !== '' && max !== '' && min > max ? 'Min minutes cannot exceed Max minutes.' : ''
+})
+function setRange(field, value) {
+  range[field] = value === '' ? '' : Number(value)
+  if (rangeError.value) return
+  const { min, max } = range
+  Object.assign(ui.filters, { min_minutes: min, max_minutes: max })
 }
 function reset() {
   Object.assign(ui, {
@@ -123,13 +142,19 @@ function reset() {
     /></label>
   </div>
   <div class="grid">
-    <label
-      >Min minutes<input type="number" min="1" max="1440" v-model="filters.min_minutes"
-    /></label>
-    <label
-      >Max minutes<input type="number" min="1" max="1440" v-model="filters.max_minutes"
+    <label v-for="(label, field) in { min: 'Min minutes', max: 'Max minutes' }" :key="field"
+      >{{ label
+      }}<input
+        type="number"
+        min="1"
+        max="1440"
+        :value="range[field]"
+        :aria-invalid="!!rangeError"
+        :aria-describedby="rangeError ? 'range-error' : undefined"
+        @input="setRange(field, $event.target.value)"
     /></label>
   </div>
+  <p v-if="rangeError" id="range-error" class="blocked" aria-live="polite">{{ rangeError }}</p>
   <details ref="advancedSection" :open="showAdvanced" class="advanced">
     <summary>
       Advanced filters<span v-if="activeAdvanced"> · {{ activeAdvanced }} active</span>
@@ -195,11 +220,11 @@ function reset() {
   </div>
   <div class="actions">
     <input v-model.trim="name" placeholder="Shortcut name" maxlength="80" /><button
-      :disabled="!name"
+      :disabled="!name || !!rangeError"
       @click="save('search')"
     >
       Save search</button
-    ><button :disabled="!name" @click="save('smart')">Save smart group</button
+    ><button :disabled="!name || !!rangeError" @click="save('smart')">Save smart group</button
     ><button @click="reset">Reset filters</button>
   </div>
   <p>

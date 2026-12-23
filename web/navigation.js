@@ -155,12 +155,13 @@ export function bindNavigation(ui, router, top) {
     }
   })
   ui.goToMedia = (type) => router.push('/media/' + (type || 'all'))
-  ui.returnToLibrary = (reset = false) => {
+  ui.returnToLibrary = (reset = false, { replace = false } = {}) => {
     if (reset === true) {
       top = 0
       focusId = null
     }
-    return router.push('/media/' + (ui.filters.media_type || 'all'))
+    const path = '/media/' + (ui.filters.media_type || 'all')
+    return replace ? router.replace(path) : router.push(path)
   }
   watch(
     route,

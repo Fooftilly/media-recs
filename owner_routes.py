@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from fastapi import HTTPException, Query, Response
+from fastapi import Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 import access
@@ -17,7 +17,7 @@ import reports
 import screen_metadata
 import tmdb
 import work_merge
-from browse import Browse, browse, queue
+from browse import Browse, browse, hidden, queue
 from catalog import Rule
 from insights import Report, recommendation_stats
 from library import Group, tag_name, upsert_rule
@@ -181,6 +181,13 @@ def routes(app, db, thumbnails):
     @app.get("/page")
     def page(params: Annotated[Browse, Query()]):
         return browse(db, params, overview=False)
+
+    @app.post("/items/hidden")
+    def hidden_items(
+        params: Annotated[Browse, Query()],
+        ids: Annotated[list[Annotated[int, Field(gt=0, lt=2**63)]], Body(max_length=5000)],
+    ):
+        return hidden(db, params, ids)
 
     @app.get("/insights")
     def insights(params: Annotated[Report, Query()]):

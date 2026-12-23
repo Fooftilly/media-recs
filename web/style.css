@@ -477,6 +477,20 @@ dialog .choices {
 .notice button.icon:hover {
   background: #ffffff20;
 }
+.notice button:not(.icon) {
+  color: #202124;
+  background: white;
+  flex: none;
+}
+.notice button:not(.icon):hover {
+  background: #d9dbde;
+}
+.notice :focus-visible {
+  outline-color: white;
+}
+main:focus {
+  outline: none;
+}
 .pager {
   border-top: 1px solid var(--line);
   margin-top: 36px;
@@ -570,7 +584,22 @@ dialog .choices {
   .brand img {
     width: 30px;
   }
+  /* Give up brand text before the row wraps. The search box owns the second row. */
+  header .brand {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  header .brand img {
+    vertical-align: middle;
+    margin-right: 6px;
+  }
   header button.primary {
+    flex: none;
+    white-space: nowrap;
     padding: 8px 12px;
     font-size: 13px;
     gap: 4px;
@@ -627,11 +656,8 @@ dialog .choices {
   }
 }
 @media (max-width: 359px) {
-  header .brand img {
-    display: none;
-  }
   header .brand {
-    font-size: 18px;
+    font-size: 0;
   }
 }
 

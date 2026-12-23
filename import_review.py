@@ -212,6 +212,7 @@ def commit(store, body):
         report = plan(db, source, parsed)
         if report["review"] != body.review:
             raise StaleEdit("The file, mappings or matches changed. Recheck and review the rows.")
+        latest = db.execute("SELECT coalesce(max(id),0) FROM items").fetchone()[0]
         items = []
         session_ids = set()
         for info, prepared in rows:
@@ -237,7 +238,9 @@ def commit(store, body):
             info["number"] in selected and info["state"] != "known" for info, _ in rows
         ):
             raise StaleEdit("A duplicate appeared. Recheck and review the rows.")
-        return result
+        # AUTOINCREMENT never reuses an ID, so later ones belong to this transaction.
+        added = db.execute("SELECT id FROM items WHERE id>? ORDER BY id", (latest,))
+        return {**result, "ids": [row[0] for row in added]}
 
 
 def routes(app, store):

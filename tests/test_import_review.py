@@ -448,3 +448,35 @@ class ImportReviewTests(LibraryCase):
         result = self.owner.post("/import/review", json=source)
         self.assertEqual(result.status_code, 400)
         self.assertIn("200 links", result.json()["detail"])
+
+    def test_commit_reports_new_ids_and_views_that_hide_them(self):
+        self.owner.post("/items", json=dict(urls=[PAGE], title="Known")).raise_for_status()
+        text = PAGE + "\nhttps://example.org/a\nhttps://example.org/b"
+        source = dict(format="links", text=text, tags=["Fresh"])
+        result = self.commit(source, self.review(source), [2, 3]).raise_for_status().json()
+        self.assertEqual((result["added"], result["ids"]), (2, [2, 3]))
+
+        def hidden(ids=(1, 2, 3), **params):
+            response = self.owner.post("/items/hidden", params=params, json=list(ids))
+            return response.raise_for_status().json()
+
+        self.assertEqual(hidden(), [])
+        self.assertEqual(hidden(status="watched"), [1, 2, 3])
+        self.assertEqual(hidden(tag="fresh"), [1])
+        self.assertEqual(hidden(query="example.org/b"), [1, 2])
+        # Another page of the same view still shows the item.
+        self.assertEqual(hidden(size=1, page=1), [])
+        self.assertEqual(hidden(ids=[99]), [])
+        self.assertEqual(self.owner.post("/items/hidden", json=[2**63]).status_code, 422)
+        self.assertEqual(self.agent.post("/items/hidden", json=[1]).status_code, 404)
+
+    def test_validation_messages_have_no_library_prefix(self):
+        response = self.owner.get("/page", params=dict(min_minutes=20, max_minutes=6))
+        self.assertEqual(response.status_code, 422)
+        [error] = response.json()["detail"]
+        self.assertEqual(error["msg"], "Minimum duration cannot exceed maximum duration.")
+        rows = [dict(url=PAGE, identity=dict(isbn="123"), media_type="book")]
+        [row] = self.review(dict(format="json", text=json.dumps(rows)))["rows"]
+        self.assertEqual(row["state"], "invalid")
+        self.assertNotIn("Value error", row["message"])
+        self.assertIn("ISBN", row["message"])

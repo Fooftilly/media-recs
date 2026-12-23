@@ -12,7 +12,7 @@ import MetadataEditor from './MetadataEditor.vue'
 import { X } from '@lucide/vue'
 import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary, ratings } from '../useLibrary'
-import { computed, ref, toRefs } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
 import { useEditor } from '../useEditor'
 const ui = useLibrary()
 const { error } = toRefs(ui)
@@ -43,6 +43,7 @@ const {
   urls,
   submit,
   show,
+  changed,
 } = useEditor(ui, dialog)
 const feedbackOptions = computed(() => {
   const specific = ui.info.media_feedback?.[selected.value?.media_type]
@@ -79,13 +80,28 @@ function saveDraft() {
   }
   dialog.value.scrollTop = 0
 }
-function finishBatch() {
+function finishBatch(result) {
   ui.page = 1
-  if (target.value !== null || ui.group !== 'ungrouped') ui.group = target.value
-  ui.filter = 'all'
-  ui.query = ''
   dialog.value.close()
+  ui.reportHidden(result.ids)
 }
+function dismiss() {
+  if (saving.value || ui.writing) return
+  if (!changed() || confirm('Discard your unsaved changes?')) dialog.value.close()
+}
+// Browsers can close a dialog on a repeated Escape without a cancelable event.
+// Focus can be on the page body, so listen on the document while the dialog is open.
+function dismissOnEscape(event) {
+  if (event.key !== 'Escape' || !dialog.value?.open) return
+  if (event.defaultPrevented || event.isComposing) return
+  event.preventDefault()
+  dismiss()
+}
+onMounted(() => document.addEventListener('keydown', dismissOnEscape))
+onBeforeUnmount(() => document.removeEventListener('keydown', dismissOnEscape))
+watch(saving, (busy) => {
+  if (!busy) nextTick(() => ui.focus?.restore())
+})
 defineExpose({ show })
 </script>
 <template>
@@ -93,7 +109,7 @@ defineExpose({ show })
     ref="dialog"
     :class="{ details: mode === 'edit' || !!batch }"
     aria-labelledby="editor-heading"
-    @cancel="(saving || ui.writing) && $event.preventDefault()"
+    @cancel.prevent="dismiss"
     @close="resetDialog"
   >
     <template v-if="batch">
@@ -103,7 +119,7 @@ defineExpose({ show })
     </template>
     <form v-else @submit.prevent="saveDraft">
       <fieldset :disabled="saving">
-        <button type="button" class="icon close" aria-label="Close dialog" @click="dialog.close()">
+        <button type="button" class="icon close" aria-label="Close dialog" @click="dismiss">
           <X />
         </button>
         <template v-if="mode === 'edit'">
@@ -278,7 +294,7 @@ defineExpose({ show })
         </TagInput>
         <p role="alert" v-if="error">{{ error }}</p>
         <div class="actions">
-          <button type="button" @click="dialog.close()">Cancel</button>
+          <button type="button" @click="dismiss">Cancel</button>
           <button class="primary" :disabled="saving || (mode === 'tags' && !tags.length)">
             {{
               {

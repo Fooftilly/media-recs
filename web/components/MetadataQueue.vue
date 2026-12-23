@@ -31,10 +31,16 @@ function diagnose() {
     {{ info.active ? 'Fetching #' + info.active : 'Idle' }}
   </p>
   <progress :max="info.stats.total || 1" :value="info.stats.total - info.due"></progress>
+  <p v-for="(until, source) in info.paused" :key="source" class="paused">
+    {{ source }} is limiting requests · Paused until {{ new Date(until * 1000).toLocaleString() }}
+  </p>
   <div class="actions">
     <span v-for="(count, state) in info.queue" :key="state">{{ state }} · {{ count }}</span>
     <button @click="change('/retry', 'POST')">Retry failed lookups</button>
   </div>
+  <p v-if="Object.keys(info.paused || {}).length">
+    Entries from a paused source stay queued. Retry failed lookups ends the pause early.
+  </p>
   <form @submit.prevent="saveSettings">
     <label
       ><input type="checkbox" v-model="settings.automatic" /> Automatically fetch metadata and load

@@ -39,6 +39,7 @@ test('reuse matching tags from single, new and bulk link editors', async ({ page
   await field.fill('fiber')
   await option('Fiber optics').click()
   await expect(field).toHaveValue('Fiber optics, ')
+  page.once('dialog', (d) => d.accept())
   await page.getByRole('dialog').getByText('Cancel').click()
   await page.setViewportSize({ width: 390, height: 845 })
   await item.locator('input[type=checkbox]').first().check()

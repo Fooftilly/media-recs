@@ -19,6 +19,7 @@ const partial = computed(
 function clearOnEscape(event) {
   if (
     event.key !== 'Escape' ||
+    event.defaultPrevented ||
     ui.writing ||
     !ui.checked.length ||
     document.querySelector('dialog[open]')

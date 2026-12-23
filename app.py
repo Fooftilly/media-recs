@@ -11,6 +11,7 @@ from threading import Event, Thread
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -145,6 +146,19 @@ def owner_app(db, key, *, pairing=None):
     @app.get("/health")
     def health():
         return diagnostics(db)
+
+    @app.exception_handler(RequestValidationError)
+    async def rejected(request, exc):
+        # Pydantic labels messages that our own validators already wrote for the owner.
+        errors = [
+            {
+                "type": e["type"],
+                "loc": e["loc"],
+                "msg": e["msg"].removeprefix("Value error, "),
+            }
+            for e in exc.errors()
+        ]
+        return JSONResponse({"detail": errors}, 422)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):

@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 import access
+import metadata
 import organizer
 import semantics
 from catalog import (
@@ -145,6 +146,7 @@ def queue(db):
         f"""SELECT count(*) FROM items WHERE kind!='work' AND next_refresh<=unixepoch()
         AND ({AUTOMATIC_METADATA} OR next_refresh=-1)"""
     ).fetchone()[0]
+    state["paused"] = metadata.pauses(db)
     state["settings"] = dict(
         db.execute("SELECT automatic,days,retry_hours FROM settings").fetchone()
     )
@@ -230,6 +232,18 @@ def item_window(library, db, params, *, owner):
                 queue_position=rank, playback_seconds=seconds, duration_seconds=duration
             )
     return rows, ids, page, total
+
+
+def hidden(library, params, ids):
+    """Return the given items that no page of this view would show."""
+    with library.transaction(write=False) as db:
+        clause, args = conditions(params)
+        rows = db.execute(
+            f"""SELECT id FROM items WHERE id NOT IN (SELECT id FROM items{clause})
+            AND id IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            (*args, json.dumps(ids)),
+        )
+        return [row[0] for row in rows]
 
 
 def browse(library, params, *, overview):

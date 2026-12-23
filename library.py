@@ -628,6 +628,7 @@ class Library:
             "screen_language_matches", 2, media.screen_language_matches, deterministic=True
         )
         db.create_function("work_claims_json", 2, works.claims_json, deterministic=True)
+        db.create_function("source_name", 2, catalog.source_name, deterministic=True)
         db.create_function("manual_page", 1, works.manual_page, deterministic=True)
         db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)

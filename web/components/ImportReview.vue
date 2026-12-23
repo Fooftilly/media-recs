@@ -151,7 +151,7 @@ function commit() {
     try {
       const result = await props.api('/import/commit', 'POST', selection)
       ui.notice = result.added + ' added · ' + result.existing + (likes ? ' rated' : ' existing')
-      emit('done')
+      emit('done', result)
     } catch (error) {
       dirty.value = true
       throw error

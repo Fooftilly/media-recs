@@ -50,10 +50,9 @@ test('a title-only bookmark opens after login, updates, and recovers from recycl
   await expect(read).toHaveAttribute('aria-pressed', 'true')
   page.once('dialog', (d) => d.accept())
   await page.getByRole('button', { name: 'Move to recycle bin' }).click()
-  await expect(page.getByRole('alert')).toContainText('Item not found')
+  await expect(page).toHaveURL(/#\/media\/all$/)
   await page.getByRole('button', { name: 'Undo move to recycle bin' }).click()
-  await expect(heading).toBeVisible()
-  await page.getByRole('button', { name: 'Back to library' }).click()
+  await expect(page.locator('article').filter({ hasText: title })).toBeVisible()
   await expect(page.getByRole('searchbox')).toBeVisible()
 })
 

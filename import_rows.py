@@ -206,7 +206,7 @@ def convert(source, entry, index, raw):
 def reason(error):
     if isinstance(error, ValidationError):
         first = error.errors(include_input=False, include_url=False)[0]
-        return ".".join(map(str, first["loc"])) + " · " + first["msg"]
+        return ".".join(map(str, first["loc"])) + " · " + first["msg"].removeprefix("Value error, ")
     return str(error)[:350]
 
 
