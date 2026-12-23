@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from datetime import date
+from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -172,6 +173,62 @@ def search_words(query):
     if word:
         words.append("".join(word))
     return words
+
+
+ACCENTS = re.compile("[\u0300-\u036f]")
+STROKES = str.maketrans("đłø", "dlo")
+SEPARATOR = "\x1f"
+QUOTES = "\"'“”„‘’«»,;:.!?()[]"
+
+
+def plain(value):
+    """Fold case and Latin, Greek and Cyrillic diacritics. Keep punctuation and other marks."""
+    text = str(value or "").casefold()
+    if text.isascii():
+        return text
+    text = ACCENTS.sub("", unicodedata.normalize("NFD", text)).translate(STROKES)
+    return unicodedata.normalize("NFC", text)
+
+
+@lru_cache(maxsize=64)
+def search_terms(query):
+    words = [plain(word.strip(QUOTES)) for word in query.split()]
+    # Match the start of a word. One term must not match inside unrelated words.
+    return plain(query.strip()), [
+        re.compile(r"(?<![^\W_])" + re.escape(word)) for word in words if word
+    ]
+
+
+def matches_search(text, query):
+    """Find the literal query in one field, or every word anywhere in the record."""
+    phrase, words = search_terms(query)
+    text = plain(text)
+    return bool(phrase) and (
+        phrase in text or bool(words) and all(word.search(text) for word in words)
+    )
+
+
+# Owner corrections and typed titles win over page metadata and catalog matches.
+SAVED_TITLE = """coalesce(nullif(trim(title),''),json_extract(corrections,'$.title'),
+    json_extract(metadata,'$.title'),json_extract(screen,'$.title'))"""
+
+
+def title_key(title):
+    return normalize_phrase(title or "").casefold()
+
+
+def same_titles(db, media_type, title, *, exclude=None):
+    """Titles can suggest a duplicate, never prove it. Return up to three saved items."""
+    if not (key := title_key(title)):
+        return []
+    return [
+        row[0]
+        for row in db.execute(
+            f"""SELECT id FROM items WHERE media_type=? AND title_key({SAVED_TITLE})=?
+            AND id IS NOT ? ORDER BY id LIMIT 3""",
+            (media_type, key, exclude),
+        )
+    ]
 
 
 def transcript_or_none(text):

@@ -386,7 +386,8 @@ def build_mcp(library: Library):
         """Read saved items offline. Queue includes all statuses in owner order.
         Next lists unfinished queue entries then other in-progress works, newest added first.
         Revisit lists pending works oldest first. Library lists all visible works newest first.
-        Query matches a literal substring. Time filters use full duration (per episode for TV).
+        Query matches a literal phrase in one field, or every word at the start of a word in any
+        field. It ignores case and accents and skips saved captions. Time filters use full duration (per episode for TV).
         A null queue_position means unqueued. Positions can have gaps. Keep filters and limit
         for next_page. Restart at page 1 after changes. Use get_item for full episode details.
         Reading and course progress is read-only. Position means current page, completed lesson

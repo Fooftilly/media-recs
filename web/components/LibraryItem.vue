@@ -1,5 +1,5 @@
 <script setup>
-import { mediaGroups, mediaLabels, isScreen, duration } from '../media'
+import { mediaGroups, mediaLabels, isScreen, duration, itemTitle } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
 import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import WorkSources from './WorkSources.vue'
@@ -97,10 +97,8 @@ function drop(e) {
   >
     <MediaCover :item="item" :detail="detail" />
     <div class="entry">
-      <h1 v-if="detail">{{ item.title || item.metadata.title || item.url }}</h1>
-      <a v-else class="title" :href="'#/item/' + item.id">{{
-        item.title || item.metadata.title || item.url
-      }}</a>
+      <h1 v-if="detail">{{ itemTitle(item) }}</h1>
+      <a v-else class="title" :href="'#/item/' + item.id">{{ itemTitle(item) }}</a>
       <a
         v-if="item.primary_url || item.url"
         class="source"

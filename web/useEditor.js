@@ -21,6 +21,7 @@ export function useEditor(ui, dialog) {
     language: 'en',
     fixes: {},
     transcript: '',
+    possible: [],
     saving: false,
   })
   const tags = computed(() =>
@@ -60,6 +61,14 @@ export function useEditor(ui, dialog) {
   watch([() => form.mediaType, () => urls.value.length > 1], () => chooseMatch(null), {
     flush: 'sync',
   })
+  // A reviewed match only covers the work it was shown for.
+  watch(
+    () => [form.title, form.mediaType, form.raw],
+    () => {
+      form.possible = []
+    },
+    { flush: 'sync' },
+  )
   // Everything the owner can type or choose. Loaded text and dialog state do not count.
   function draft() {
     const fields = 'comment feedback tagText title mediaType creator year name raw rating target'
@@ -94,6 +103,7 @@ export function useEditor(ui, dialog) {
     form.creator = item?.creator || ''
     form.year = item?.release_year || ''
     form.fixes = {}
+    form.possible = []
     if (mode === 'edit') {
       form.title = item.title
       form.fixes = { ...item.corrections }
@@ -109,7 +119,9 @@ export function useEditor(ui, dialog) {
       dialog.value.querySelector('input,textarea')?.focus({ preventScroll: true })
     })
   }
-  async function submit() {
+  // Saving beside a possible duplicate is a separate choice. The normal submit only checks
+  // again, so a double click or a second Enter cannot accept an unread warning.
+  async function submit({ separate = false } = {}) {
     if (form.saving || ui.writing) {
       ui.error = 'Save already in progress.'
       return
@@ -173,7 +185,15 @@ export function useEditor(ui, dialog) {
           tags: tags.value,
           rating: form.rating,
           group_id: form.target,
+          // An empty list asks for the check. Without the list, links are saved unchecked.
+          ...(urls.value.length > 1
+            ? {}
+            : { separate_from: separate ? form.possible.map((row) => row.id) : [] }),
         })
+        if (result[0]?.possible) {
+          form.possible = result[0].possible
+          return
+        }
         added = result.filter((r) => r.inserted).map((r) => r.id)
         ui.notice = added.length + ' added · ' + (result.length - added.length) + ' already saved'
         ui.page = 1

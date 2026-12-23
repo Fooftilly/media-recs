@@ -503,3 +503,147 @@ test('recycling from an item page returns to the list, and a failure stays', asy
   await expect(cards).toHaveCount(12)
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
+
+test('rating and status changes name the item and offer one Undo', async ({ page, request }) => {
+  await add(request, { urls: [], title: 'Undo first pick', media_type: 'book' })
+  await add(request, { urls: [], title: 'Undo second pick', media_type: 'book' })
+  await login(page)
+  await page.getByRole('button', { name: /^Unrated/ }).click()
+  await page.getByRole('searchbox').fill('undo pick')
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(2)
+  await cards
+    .filter({ hasText: 'Undo first pick' })
+    .getByRole('button', { name: 'Dislike' })
+    .click()
+  await expect(cards).toHaveCount(1)
+  await expect(page.locator('.notice')).toContainText('“Undo first pick” rated Dislike')
+  await cards.getByRole('button', { name: 'Dismissed' }).click()
+  // A dismissed item also leaves Unrated, and the newer notice replaces the first one.
+  await expect(cards).toHaveCount(0)
+  await expect(page.locator('.notice')).toHaveCount(1)
+  await expect(page.locator('.notice')).toContainText('“Undo second pick” marked Dismissed')
+  await page.getByRole('button', { name: /^Undo “Undo second pick”/ }).click()
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText('Undo second pick')
+  await expect(page.locator('.notice')).toHaveText('Change restored')
+})
+
+test('adding a title that is already saved asks first', async ({ page, request }) => {
+  const [saved] = await add(request, {
+    urls: [],
+    title: 'Twice Saved Film',
+    media_type: 'film',
+    creator: 'A. Director',
+  })
+  await login(page)
+  const dialog = page.getByRole('dialog')
+  async function fill() {
+    await page.getByRole('button', { name: 'Add media' }).click()
+    await dialog.getByPlaceholder('https://…').fill('https://example.org/twice-saved')
+    await dialog.getByLabel('Title or topic').fill('twice saved film')
+    await dialog.getByText('Media type ·').click()
+    await dialog.getByRole('button', { name: 'Film', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Save links' }).click()
+  }
+  await fill()
+  const warning = dialog.getByRole('alert')
+  await expect(warning).toContainText('Twice Saved Film · Film · A. Director')
+  const button = await dialog.getByRole('button', { name: 'Save links' }).boundingBox()
+  const box = await warning.boundingBox()
+  // The choices are neutral. Only the warning itself has the alert color.
+  const color = (element) => element.evaluate((e) => getComputedStyle(e).color)
+  const normal = await color(page.locator('html'))
+  expect(await color(warning)).not.toBe(normal)
+  for (const name of ['Open saved item', 'Save separate item'])
+    expect(await color(warning.getByRole('button', { name }))).toBe(normal)
+  expect(await color(warning.locator('li span'))).toBe(normal)
+  expect(box.y).toBeGreaterThan(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(button.y)
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'])
+    .analyze()
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+  // Editing the title drops the earlier answer.
+  await dialog.getByLabel('Title or topic').fill('Twice saved  FILM')
+  await expect(warning).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Save links' }).click()
+  await expect(warning).toBeVisible()
+  const response = page.waitForResponse((r) => r.url().endsWith('/items') && r.status() === 200)
+  await dialog.getByRole('button', { name: 'Save separate item' }).click()
+  const [row] = await (await response).json()
+  inserted.push(row.id)
+  expect(row.inserted).toBe(true)
+  await expect(dialog).toHaveCount(0)
+
+  await request.post('/bulk', { headers, data: { action: 'delete', ids: [row.id] } })
+  await fill()
+  page.once('dialog', (d) => d.accept())
+  await dialog.getByRole('button', { name: 'Open saved item' }).click()
+  await expect(page).toHaveURL(new RegExp('#/item/' + saved + '$'))
+  await expect(page.getByRole('heading', { name: 'Twice Saved Film' })).toBeVisible()
+})
+
+test('a double click or a second Enter does not accept the duplicate warning', async ({
+  page,
+  request,
+}) => {
+  await add(request, {
+    urls: [],
+    title: 'Double Click Film',
+    media_type: 'film',
+    creator: 'A. Director',
+  })
+  await login(page)
+  const dialog = page.getByRole('dialog')
+  const warning = dialog.getByRole('alert')
+  const title = dialog.getByLabel('Title or topic')
+  let answers = 0
+  let discards = 0
+  page.on('response', (r) => {
+    if (r.request().method() === 'POST' && r.url().endsWith('/items')) answers++
+  })
+  page.on('dialog', (d) => {
+    // The second click may reach "Open saved item", which asks before it leaves.
+    if (d.message().startsWith('Discard this new item')) discards++
+    return d.accept()
+  })
+  for (const [width, height] of [
+    [1280, 720],
+    [1280, 1500],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const pause of [0, 60, 200, 400, 'Enter']) {
+      await page.getByRole('button', { name: 'Add media' }).click()
+      await title.fill('double click film')
+      await dialog.getByText('Media type ·').click()
+      await dialog.getByRole('button', { name: 'Film', exact: true }).click()
+      answers = 0
+      if (pause === 'Enter') {
+        await title.press('Enter')
+        await expect(warning).toBeVisible()
+        await expect(title).toBeFocused()
+        await page.keyboard.press('Enter')
+        await expect.poll(() => answers).toBe(2)
+      } else {
+        const save = dialog.getByRole('button', { name: 'Save work' })
+        await save.scrollIntoViewIfNeeded()
+        const { x, y, width: w, height: h } = await save.boundingBox()
+        await page.mouse.click(x + w / 2, y + h / 2)
+        await page.waitForTimeout(pause)
+        await page.mouse.click(x + w / 2, y + h / 2)
+        await expect.poll(() => answers).toBeGreaterThan(0)
+      }
+      await expect(warning).toContainText('Double Click Film')
+      await expect(dialog.getByRole('button', { name: 'Save separate item' })).toBeInViewport()
+      const { items } = await (
+        await request.get('/library?query=double+click+film', { headers })
+      ).json()
+      expect(items).toHaveLength(1)
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
+    }
+  }
+  expect(discards).toBe(0)
+})

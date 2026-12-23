@@ -14,6 +14,8 @@ export const mediaLabels = Object.assign(
   ...Object.values(mediaGroups),
 )
 
+export const itemTitle = (item) => item.title || item.metadata?.title || item.url || ''
+
 export function completedLabel(type) {
   if (type === 'reading' || type in mediaGroups['Books & reading']) return 'Read'
   if (type in mediaGroups.Audio) return 'Listened'

@@ -97,6 +97,27 @@ class OrganizerTests(LibraryCase):
         self.assertEqual([r["id"] for r in self.db.items()], [3])
         self.assertIn(change, [r["id"] for r in self.owner.get("/recycle").json()])
 
+    def test_rating_and_status_changes_return_their_undo_record(self):
+        def item():
+            row = self.owner.get("/items/1").json()
+            return row["rating"], row["status"], row["edit_version"]
+
+        def undo(change):
+            return self.owner.post(f"/recycle/{change}").status_code
+
+        before = item()[0]
+        rated = self.owner.patch("/items/1", json={"rating": "dislike"}).json()["undo_id"]
+        self.assertEqual(item()[0], "dislike")
+        self.assertLess(undo(rated), 300)
+        self.assertEqual(item()[0], before)
+        body = {"action": "status", "ids": [1], "value": "dismissed"}
+        dismissed = self.owner.post("/bulk", json=body).json()["undo_id"]
+        # Repeating the same choice changes nothing, so there is nothing to undo.
+        self.assertIsNone(self.owner.post("/bulk", json=body).json())
+        self.owner.post("/bulk", json=body | {"value": "watched"}).raise_for_status()
+        self.assertEqual(undo(dismissed), 400)
+        self.assertEqual(item()[1], "watched")
+
     def test_stale_undo_and_view(self):
         for value in ("like", "neutral"):
             self.owner.patch("/items/1", json={"rating": value}).raise_for_status()

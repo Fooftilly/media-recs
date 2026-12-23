@@ -237,7 +237,7 @@ def record_edit(db, action, ids, *, views=None, agent=None):
                 summary = (
                     f"Progress · {after[0]['title'] or after[0]['url'] or after[0]['youtube_id']}"
                 )
-            undo_id = remember(
+            receipt["undo_id"] = remember(
                 db,
                 action,
                 summary,
@@ -249,8 +249,6 @@ def record_edit(db, action, ids, *, views=None, agent=None):
                     views_after=views_after,
                 ),
             )
-            if action in ("episodes", "progress"):
-                receipt["undo_id"] = undo_id
 
 
 def surviving_memberships(db, memberships):

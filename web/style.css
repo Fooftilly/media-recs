@@ -2,7 +2,8 @@
   font:
     15px/1.45 system-ui,
     sans-serif;
-  color: #111214;
+  color: var(--ink);
+  --ink: #111214;
   --muted: #616368;
   --surface: #f2f3f4;
   --line: #e3e4e6;
@@ -473,6 +474,13 @@ dialog .choices {
 .selecting .notice-stack {
   top: calc(var(--top) + 8px);
   bottom: auto;
+}
+.notice .message {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .notice button.icon:hover {
   background: #ffffff20;

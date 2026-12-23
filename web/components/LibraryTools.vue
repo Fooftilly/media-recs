@@ -88,7 +88,7 @@ function importFile() {
     ui.notice = result.added + ' added · ' + result.existing + ' existing'
     if (mode === 'restore') {
       ui.recycleUndo = null
-      ui.progressUndo = null
+      ui.changeUndo = null
       ui.hidden = null
     }
     importMode.value = 'merge'

@@ -594,6 +594,10 @@ test('a second tab changing libraries invalidates an open tag draft before the n
   await page.evaluate(() => window.panelRoot.querySelector('input').focus())
   await page.keyboard.type('private draft')
   await other.evaluate((key) => localStorage.setItem('testPairing', key), replacement)
+  // Browsers copy localStorage to other tabs a moment later. The poll itself stays off.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('testPairing')))
+    .toBe(replacement)
   await page.keyboard.press('Enter')
   expect(await sent(page)).not.toContain('tag')
   expect(await page.evaluate(() => window.panelRoot.querySelector('input').value)).toBe('')

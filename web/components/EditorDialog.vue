@@ -5,7 +5,7 @@ import BookLookup from './BookLookup.vue'
 import ImportReview from './ImportReview.vue'
 import IdentityEditor from './IdentityEditor.vue'
 import ScreenLookup from './ScreenLookup.vue'
-import { isScreen } from '../media'
+import { isScreen, mediaLabels } from '../media'
 import MediaSelect from './MediaSelect.vue'
 import TagInput from './TagInput.vue'
 import MetadataEditor from './MetadataEditor.vue'
@@ -14,7 +14,9 @@ import ChoiceButtons from './ChoiceButtons.vue'
 import { useLibrary, ratings } from '../useLibrary'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue'
 import { useEditor } from '../useEditor'
+import { useRouter } from 'vue-router'
 const ui = useLibrary()
+const router = useRouter()
 const { error } = toRefs(ui)
 const dialog = ref(null)
 const {
@@ -38,6 +40,7 @@ const {
   language,
   fixes,
   transcript,
+  possible,
   saving,
   tags,
   urls,
@@ -102,6 +105,14 @@ onBeforeUnmount(() => document.removeEventListener('keydown', dismissOnEscape))
 watch(saving, (busy) => {
   if (!busy) nextTick(() => ui.focus?.restore())
 })
+const warning = ref(null)
+// The form can be longer than the dialog, so bring the answer into view after each check.
+watch(possible, () => warning.value?.scrollIntoView({ block: 'end' }), { flush: 'post' })
+function openSaved(row) {
+  if (!confirm('Discard this new item and open the saved one?')) return
+  dialog.value.close()
+  router.push('/item/' + row.id)
+}
 defineExpose({ show })
 </script>
 <template>
@@ -293,6 +304,23 @@ defineExpose({ show })
           {{ mode === 'links' ? 'Applies to all links.' : '' }}
         </TagInput>
         <p role="alert" v-if="error">{{ error }}</p>
+        <div v-if="possible.length" ref="warning" class="possible" role="alert">
+          <p>
+            <strong>This may already be in your library.</strong> Nothing was saved yet. Open the
+            saved item, or save this one separately.
+          </p>
+          <ul>
+            <li v-for="row in possible" :key="row.id">
+              <span>{{
+                [row.title, mediaLabels[row.media_type], row.credit, row.release_year]
+                  .filter(Boolean)
+                  .join(' · ')
+              }}</span>
+              <button type="button" @click="openSaved(row)">Open saved item</button>
+            </li>
+          </ul>
+          <button type="button" @click="submit({ separate: true })">Save separate item</button>
+        </div>
         <div class="actions">
           <button type="button" @click="dismiss">Cancel</button>
           <button class="primary" :disabled="saving || (mode === 'tags' && !tags.length)">
@@ -313,3 +341,37 @@ defineExpose({ show })
     </form>
   </dialog>
 </template>
+<style scoped>
+.possible {
+  margin-top: 16px;
+  /* The dialog actions stay on top of the scrolled form. */
+  scroll-margin-bottom: 96px;
+  padding: 12px 16px;
+  border: 1px solid;
+  border-radius: 12px;
+}
+.possible span,
+.possible button {
+  color: var(--ink);
+}
+.possible p {
+  margin: 0;
+}
+.possible ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.possible li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+.possible li span {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+</style>
