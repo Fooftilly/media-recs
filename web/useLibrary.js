@@ -60,7 +60,7 @@ function initialState(route) {
     notice: '',
     hidden: null,
     recycleUndo: null,
-    progressUndo: null,
+    changeUndo: null,
     info: { items: [], groups: [], total: 0 },
     settings: {},
     panel: '',
@@ -179,7 +179,7 @@ export function createLibrary(router) {
     return run(async () => {
       await ui.api('/recycle/' + id, method)
       if (ui.recycleUndo?.id === id) ui.recycleUndo = null
-      if (ui.progressUndo?.id === id) ui.progressUndo = null
+      if (ui.changeUndo?.id === id) ui.changeUndo = null
       ui.notice = method === 'POST' ? 'Change restored' : 'Changes saved'
     })
   }

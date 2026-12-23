@@ -42,7 +42,7 @@ test('refresh preserves the draft but cannot silently adopt a newer edit version
     edit_version: 8,
     progress: { ...item.progress, position: 22 },
   })
-  expect(ui.progressUndo.id).toBe(38)
+  expect(ui.changeUndo.id).toBe(38)
   expect(view.find('form').exists()).toBe(false)
   view.unmount()
 })
@@ -73,7 +73,7 @@ test('a late save keeps newer values and the original version until the owner re
   pending.resolve({ undo_id: 39 })
   await flushPromises()
   expect(ui.api.mock.calls[0][2].progress.position).toBe(10)
-  expect(ui.progressUndo.id).toBe(39)
+  expect(ui.changeUndo.id).toBe(39)
   expect(view.get('input').element.value).toBe('11')
   await view.setProps({
     item: { ...item, edit_version: 8, progress: { ...item.progress, position: 10 } },

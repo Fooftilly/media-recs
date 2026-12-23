@@ -87,16 +87,7 @@ def apply(library, db, body):
         return dict(result="existing", id=item)
     # Titles can suggest an edition, never prove it. Recheck inside the save
     # transaction, including when an earlier response was lost.
-    possible = [
-        r[0]
-        for r in db.execute(
-            """SELECT id FROM items WHERE media_type=? AND
-        fold(coalesce(nullif(trim(title),''),json_extract(corrections,'$.title'),
-            json_extract(metadata,'$.title'),json_extract(screen,'$.title')))=fold(?)
-        ORDER BY id LIMIT 3""",
-            (body.media_type, body.title),
-        )
-    ]
+    possible = catalog.same_titles(db, body.media_type, body.title)
     if possible and (body.action == "preview" or possible != body.separate_from):
         return dict(result="possible", matches=possible)
     if body.action == "preview":

@@ -589,8 +589,18 @@ Requesting the limited entry again or retrying all failures ends the pause.
   requested group, filters, page, size and sort order. If the query changes
   during a post-save refresh, discard the old response and read the latest
   view once the write ends. Only a matching response may adjust the page
-  number. Never repeat the write. Literal owner search
-  preserves substring and URL matching. MCP search uses FTS5 prefix matching.
+  number. Never repeat the write. Owner search and list_saved
+  share catalog.matches_search. It keeps literal substring, punctuation and URL
+  matching within one field, and otherwise needs every word at the start of a
+  word in any field. It folds accents, đ, ł and ø. Saved captions stay out,
+  because they have an explicit filter. search_library uses FTS5 prefix
+  matching and includes captions.
+  Unrated leaves out dismissed items for the owner only. An explicit status
+  filter and MCP filters keep them.
+  Capture, import review and single additions share catalog.title_key and
+  catalog.SAVED_TITLE to suggest duplicates. The owner form sends
+  separate_from with the reviewed IDs, and the server compares them in the
+  save transaction. A different list rolls the addition back.
   Use catalog.criteria for shared duration, language, broadcast and caption
   filters. Apply owner corrections before filtering and limit hydration to
   matching rows. Only an explicit transcript filter scans saved caption text.

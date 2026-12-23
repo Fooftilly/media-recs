@@ -172,10 +172,20 @@ links again after signing in. Keep this key private.
   For several links, choose **Preview links** and correct or skip invalid
   rows before saving. Existing items stay unchanged in a batch. Add a title
   to a single link to help the assistant understand it without a lookup.
+  If a saved item has the same title and type, the app shows it first. Open
+  it, or choose **Save separate item** for another edition or work.
   YouTube watch, short, live and embed URLs share a video ID. Unrated keeps
   the rating of an existing item.
 - **Unrated** includes new agent picks. Click a rating to apply it.
   Click the selected rating again to clear it. Neutral is explicit feedback.
+  Dismissed items leave **Unrated**. Use the **Dismissed** status filter to
+  find them. An assistant's `unrated` filter still includes them.
+- After a rating, status or favorite change, use **Undo** in the notice. It
+  restores the previous value unless a later change conflicts.
+- The search box ignores case and accents, so `sijan` finds *Šijan*. Enter
+  words in any order and from different fields, such as `pulp tarantino`.
+  Each word must match the start of a word. A phrase, part of a word or part
+  of a web address also works. Saved captions have a separate filter.
 - Select **Add comment** on a video or article to explain what worked and what did
   not. For example, “I liked the routing lab but prefer less theory.”
   **Edit comment** replaces your note. Save an empty comment to remove
@@ -1083,7 +1093,8 @@ with these arguments.
 ```
 
 For a book you started, use `view="next"` with `media_type="book"` and
-`status="in_progress"` in `filters`. Use `query` for a literal substring.
+`status="in_progress"` in `filters`. Use `query` as in the owner search box:
+a literal phrase, or words in any order, ignoring accents.
 The channel filter matches part of the creator name as in the owner UI.
 Pass `next_page` as `page` with the same filters and limit (1–50). Restart
 at page 1 if the library changes. A null `queue_position` means the item is

@@ -209,3 +209,107 @@ class BrowseTests(LibraryCase):
         response = self.owner.get("/page?size=24&span=3&page=3&sort=Oldest").json()
         self.assertEqual(response["page"], 1)
         self.assertEqual([i["url"] for i in response["items"]], urls[41:])
+
+    def saved(self, **fields):
+        return self.owner.post("/items", json=dict(urls=[]) | fields).raise_for_status().json()[0]
+
+    def found(self, query, **params):
+        page = self.owner.get("/page", params=dict(query=query) | params).raise_for_status().json()
+        return [row["id"] for row in page["items"]]
+
+    def test_search_ignores_diacritics_and_combines_fields(self):
+        works = [
+            ("film", "Pulp Fiction", "Quentin Tarantino", ["Crime"]),
+            ("film", "Ko to tamo peva", "Slobodan Šijan", ["Komedija"]),
+            ("film", "Le Fabuleux Destin d'Amélie Poulain", "Jean-Pierre Jeunet", []),
+            ("book", "Na Drini ćuprija", "Ivo Andrić", ["Žuta"]),
+            ("music", "D-2", "Đorđe Balašević", []),
+            ("course", "C++ basics (2nd part)", "", ["Tutorial"]),
+        ]
+        ids = [
+            self.saved(media_type=kind, title=title, creator=creator, tags=tags)["id"]
+            for kind, title, creator, tags in works
+        ]
+        self.saved(media_type="other", title="Pulp and paper", creator="Clara")
+        for query, position in {
+            "zuta": 3,
+            "ŽUTA": 3,
+            "Amelie": 2,
+            "ame\u0301lie": 2,
+            "sijan": 1,
+            "pulp tarantino": 0,
+            "Tarantino, Pulp": 0,
+            "crime “fiction”": 0,
+            "Andrić ćuprija": 3,
+            "andric cuprija": 3,
+            "djordje": None,
+            "dorde balasevic": 4,
+            "c++": 5,
+            "c++ tutorial": 5,
+            "basics (2nd": 5,
+            "ulp fict": 0,
+        }.items():
+            with self.subTest(query=query):
+                expected = [] if position is None else [ids[position]]
+                self.assertEqual(self.found(query), expected)
+        # Extra words must begin a word. A single term still matches inside one.
+        self.assertEqual(self.found("fiction rantino"), [])
+        self.assertEqual(self.found("rantino"), [ids[0]])
+        for punctuation in ("?!", "...", '"', "'", "* OR", "\u0301"):
+            self.assertEqual(self.found(punctuation + " zzz"), [])
+            self.owner.get("/page", params={"query": punctuation}).raise_for_status()
+        # The assistant's list of saved items uses the same rules.
+        listed = self.call("list_saved", view="library", query="cuprija andric")
+        self.assertEqual([row["id"] for row in listed["items"]], [ids[3]])
+
+    def test_search_covers_links_but_not_saved_captions(self):
+        self.owner.post(
+            "/items", json={"urls": [VIDEO, "https://example.org/lab?page=2"]}
+        ).raise_for_status()
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET transcript='spoken words only' WHERE id=1")
+        self.assertEqual(self.found("watch?v=abcdefghijk"), [1])
+        self.assertEqual(self.found("example.org/lab?page=2"), [2])
+        self.assertEqual(self.found("spoken words"), [])
+        self.assertEqual(self.found("only spoken"), [])
+        self.assertEqual(self.found("", transcript_text="spoken words"), [1])
+
+    def test_dismissed_items_leave_unrated_only_for_the_owner(self):
+        for n in range(3):
+            self.saved(media_type="book", title=f"Book {n}")
+        self.owner.post(
+            "/bulk", json={"action": "status", "value": "dismissed", "ids": [1]}
+        ).raise_for_status()
+        view = self.owner.get("/library", params={"rating": "unrated"}).json()
+        self.assertEqual([row["id"] for row in view["items"]], [3, 2])
+        self.assertEqual((view["total"], view["counts"]["pending"]), (2, 2))
+        self.assertEqual(view["counts"]["all"], 3)
+        self.assertNotIn("dismissed", view["counts"])
+        hidden = self.owner.post("/items/hidden?rating=unrated", json=[1, 2]).json()
+        self.assertEqual(hidden, [1])
+        for params in ({"status": "dismissed"}, {"status": "dismissed", "rating": "unrated"}):
+            self.assertEqual(self.found("", **params), [1])
+        listed = self.call("list_saved", view="library", filters={"rating": "unrated"})
+        self.assertEqual(listed["total"], 3)
+
+    def test_single_addition_reports_items_with_the_same_title(self):
+        film = dict(media_type="film", title="Pulp Fiction")
+        first = self.saved(**film, creator="Quentin Tarantino")["id"]
+        link = dict(urls=["https://example.org/pulp"], media_type="film", title=" pulp  FICTION ")
+        warned = self.saved(**link, separate_from=[], rating="like", tags=["New"])
+        self.assertFalse(warned["inserted"])
+        self.assertEqual(
+            [(row["id"], row["title"], row["credit"]) for row in warned["possible"]],
+            [(first, "Pulp Fiction", "Quentin Tarantino")],
+        )
+        self.assertEqual(self.found(""), [first])
+        self.assertNotIn("New", self.owner.get("/library").json()["tags"])
+        # A list that no longer matches the library needs another look.
+        self.assertIn("possible", self.saved(**link, separate_from=[first + 5]))
+        self.assertTrue(self.saved(**link, separate_from=[first])["inserted"])
+        # Known links, other types and items without a title need no question.
+        self.assertNotIn("possible", self.saved(**link, separate_from=[]))
+        self.assertTrue(self.saved(**film | {"media_type": "book"}, separate_from=[])["inserted"])
+        self.assertTrue(self.saved(urls=[VIDEO], separate_from=[])["inserted"])
+        batch = dict(urls=[PICK["url"], "https://example.org/x"], separate_from=[])
+        self.assertEqual(self.owner.post("/items", json=batch).status_code, 400)

@@ -64,7 +64,7 @@ function save(reset) {
         media_type,
         progress: reset ? null : { unit, position, total: total === '' ? null : total, edition },
       })
-      ui.progressUndo = {
+      ui.changeUndo = {
         id: result.undo_id,
         message: reset ? 'Progress reset' : 'Progress saved',
         label: 'reading and course progress',

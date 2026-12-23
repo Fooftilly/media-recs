@@ -76,25 +76,20 @@ def match(db, record, kind, key, manual):
         return item
 
 
-def folded(title):
-    return catalog.normalize_phrase(title or "").casefold()
-
-
 def title_matches(db, rows):
     # One pass over relevant saved titles instead of one scan per incoming row.
     targets = {
-        (prepared[0].media_type, folded(prepared[0].title))
+        (prepared[0].media_type, catalog.title_key(prepared[0].title))
         for _, prepared in rows
         if prepared and prepared[0].title.strip()
     }
     matches = {}
     if targets:
-        for row in db.execute("""SELECT id,media_type,coalesce(nullif(trim(title),''),
-            json_extract(corrections,'$.title'),json_extract(metadata,'$.title'),
-            json_extract(screen,'$.title')) FROM items ORDER BY id"""):
-            title = (row[1], folded(row[2]))
-            if title in targets:
-                matches.setdefault(title, f"item #{row[0]}")
+        for item, *title in db.execute(
+            f"SELECT id,media_type,title_key({catalog.SAVED_TITLE}) FROM items ORDER BY id"
+        ):
+            if tuple(title) in targets:
+                matches.setdefault(tuple(title), f"item #{item}")
     return matches
 
 
@@ -165,7 +160,7 @@ def identify(db, rows, source):
         except ValueError as exc:
             info.update(state="conflict", message=import_rows.reason(exc))
             continue
-        title = (record.media_type, folded(record.title))
+        title = (record.media_type, catalog.title_key(record.title))
         if title[1] and title in titles:
             info.update(
                 state="possible",

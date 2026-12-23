@@ -74,7 +74,7 @@ function apply() {
       episodes: batch.pairs,
     })
     clearPreview()
-    ui.progressUndo = {
+    ui.changeUndo = {
       id: result.undo_id,
       label: 'episode progress',
       message: result.added + (result.added === 1 ? ' episode' : ' episodes') + ' marked watched',

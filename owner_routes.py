@@ -1,5 +1,6 @@
 """Authenticated owner operations. Never mount these on an MCP listener."""
 
+import json
 from typing import Annotated, Literal
 
 from fastapi import Body, HTTPException, Query, Response
@@ -18,7 +19,7 @@ import screen_metadata
 import tmdb
 import work_merge
 from browse import Browse, browse, hidden, queue
-from catalog import Rule
+from catalog import SAVED_TITLE, WORK_CREDIT, Rule, same_titles
 from insights import Report, recommendation_stats
 from library import Group, tag_name, upsert_rule
 from management import (
@@ -48,6 +49,15 @@ class ImportLinks(OwnerMedia):
     group_id: int | None = None
     title: str = Field(default="", max_length=250)
     tags: list[str] = Field(default_factory=list, max_length=25)
+    # Similar items the owner has reviewed, in ID order. Omit to save without a title check.
+    separate_from: list[int] | None = Field(default=None, max_length=3)
+
+
+class PossibleDuplicate(Exception):
+    """Roll back a single addition until the owner has seen the similar items."""
+
+    def __init__(self, items):
+        self.items = items
 
 
 class Comment(BaseModel):
@@ -220,14 +230,41 @@ def routes(app, db, thumbnails):
             raise ValueError("Choose one work per metadata match.")
         if len(body.urls) > 1 and (body.creator or body.release_year):
             raise ValueError("Enter creator and year for one work at a time.")
-        return db.insert(
-            [(url, title, "") for url in (body.urls or [None])],
-            fields=body,
-            source="owner",
-            rating=body.rating,
-            group_id=body.group_id,
-            tags=body.tags,
-        )
+        if len(body.urls) > 1 and body.separate_from is not None:
+            raise ValueError("Compare titles for one work at a time.")
+        try:
+            with db.transaction() as conn:
+                added = db.insert(
+                    [(url, title, "") for url in (body.urls or [None])],
+                    fields=body,
+                    source="owner",
+                    rating=body.rating,
+                    group_id=body.group_id,
+                    tags=body.tags,
+                )
+                if body.separate_from is not None and added[0]["inserted"]:
+                    check_title(conn, added[0]["id"], body.separate_from)
+                return added
+        except PossibleDuplicate as found:
+            return [{"inserted": False, "possible": found.items}]
+
+    def check_title(conn, item, reviewed):
+        saved = conn.execute(
+            f"SELECT media_type,{SAVED_TITLE} FROM items WHERE id=?", (item,)
+        ).fetchone()
+        matches = same_titles(conn, *saved, exclude=item)
+        if matches and matches != reviewed:
+            raise PossibleDuplicate(
+                [
+                    dict(row)
+                    for row in conn.execute(
+                        f"""SELECT id,media_type,{SAVED_TITLE} AS title,{WORK_CREDIT} AS credit,
+                        release_year FROM items WHERE id IN (SELECT value FROM json_each(?))
+                        ORDER BY id""",
+                        (json.dumps(matches),),
+                    )
+                ]
+            )
 
     def single(item_id, action, value="", version=None):
         versions = {} if version is None else {item_id: version}
@@ -257,7 +294,7 @@ def routes(app, db, thumbnails):
 
     @app.patch("/items/{item_id}")
     def rate(item_id: int, body: Feedback):
-        single(item_id, "rate", body.rating or "", body.edit_version)
+        return single(item_id, "rate", body.rating or "", body.edit_version)
 
     @app.delete("/items/{item_id}")
     def remove(item_id: int, edit_version: int | None = None):

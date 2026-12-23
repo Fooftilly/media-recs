@@ -632,6 +632,8 @@ class Library:
         db.create_function("manual_page", 1, works.manual_page, deterministic=True)
         db.create_function("imdb_title", 1, imdb_title, deterministic=True)
         db.create_function("youtube_channel_id", 1, catalog.youtube_channel_id, deterministic=True)
+        db.create_function("matches_search", 2, catalog.matches_search, deterministic=True)
+        db.create_function("title_key", 1, catalog.title_key, deterministic=True)
         db.create_function("fold", 1, lambda value: str(value or "").casefold(), deterministic=True)
         db.create_function(
             "channel_key",

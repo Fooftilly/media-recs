@@ -13,6 +13,7 @@ from catalog import (
     AUTOMATIC_METADATA,
     BLOCKED_VIDEO,
     DURATION,
+    SEPARATOR,
     WORK_DATE,
     Filters,
     channel_field,
@@ -72,7 +73,37 @@ HEALTH = {
 }
 
 
-def conditions(params, *, exact_channel=False):
+# Search every owner-visible field except saved captions, which have their own filter.
+# A separator keeps a literal phrase inside one field.
+SEARCHED = f" || '{SEPARATOR}' || ".join(
+    [
+        "title",
+        "reason",
+        "creator",
+        "media_type",
+        "coalesce(release_year,'')",
+        "user_comment",
+        f"coalesce(url,'{WATCH_PREFIX}'||youtube_id,'')",
+        f"coalesce({CHANNEL},'')",
+        *(
+            f"coalesce((SELECT group_concat({value},'{SEPARATOR}') FROM {source}),'')"
+            for value, source in (
+                ("value", "json_each(screen)"),
+                ("atom", "json_tree(identity) WHERE type='text'"),
+                ("value", "json_each(feedback)"),
+                ("tag_key", "item_tags WHERE item_id=items.id"),
+                (
+                    "value",
+                    f"json_each({META}) WHERE key IN ('title','author','description')",
+                ),
+                ("value", f"json_each({META},'$.tags')"),
+            )
+        ),
+    ]
+)
+
+
+def conditions(params, *, exact_channel=False, owner=False):
     tests, args = group_scope(params.group_id)
     tests.append(BLOCKED_VIDEO if params.blocked else "NOT " + BLOCKED_VIDEO)
     extra, values = criteria(
@@ -84,6 +115,9 @@ def conditions(params, *, exact_channel=False):
         if value := getattr(params, key):
             tests.append(key + "=?")
             args.append(value)
+    if owner and params.rating == "unrated" and not params.status:
+        # Dismissing a pick is an answer. An explicit status filter still finds it.
+        tests.append("status!='dismissed'")
     queued = "id IN (SELECT item_id FROM watch_later)"
     if params.later or params.continue_view == "queue":
         tests.append(queued)
@@ -105,23 +139,8 @@ def conditions(params, *, exact_channel=False):
         tests.append(f"instr(fold({CHANNEL}),?)")
         args.append(params.channel.casefold())
     if text := params.query.strip():
-        # Preserve literal substring and URL search, including punctuation.
-        tests.append(
-            f"""(instr(fold(title),:term) OR instr(fold(reason),:term)
-            OR EXISTS(SELECT 1 FROM json_each(screen) WHERE instr(fold(value),:term))
-            OR EXISTS(SELECT 1 FROM json_tree(identity) WHERE type='text' AND instr(fold(atom),:term))
-            OR instr(fold(creator),:term) OR instr(media_type,:term) OR instr(coalesce(release_year,''),:term)
-            OR instr(fold(user_comment),:term) OR EXISTS(SELECT 1 FROM json_each(feedback) WHERE instr(fold(value),:term))
-            OR instr(fold(coalesce(url,'{WATCH_PREFIX}'||youtube_id,'')),:term)
-            OR instr(fold({CHANNEL}),:term)
-            OR EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id AND instr(tag_key,:term))
-            OR EXISTS(SELECT 1 FROM json_each({META}) WHERE key IN ('title','author','description')
-                AND instr(fold(value),:term))
-            OR EXISTS(SELECT 1 FROM json_each({META},'$.tags') WHERE instr(fold(value),:term)))""".replace(
-                ":term", f"?{len(args) + 1}"
-            )
-        )
-        args.append(text.casefold())
+        tests.append(f"matches_search({SEARCHED},?)")
+        args.append(text)
     return where(tests), args
 
 
@@ -159,16 +178,18 @@ def dashboard(db, group_id, blocked, media_type):
     media_tests, media_args = criteria(Filters(media_type=media_type), None)
     tests.extend(media_tests)
     args.extend(media_args)
-    counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0}
+    counts = {"pending": 0, "like": 0, "neutral": 0, "dislike": 0, "dismissed": 0}
     counts.update(
         db.execute(
-            "SELECT coalesce(rating,'pending'),count(*) FROM items"
+            "SELECT coalesce(rating,iif(status='dismissed','dismissed','pending')),count(*) FROM items"
             + where(tests)
-            + " GROUP BY rating",
+            + " GROUP BY 1",
             args,
         )
     )
     counts["all"] = sum(counts.values())
+    # Unrated leaves dismissed items out, but the whole library includes them.
+    del counts["dismissed"]
     stats = dict(
         db.execute("""SELECT count(*) total,count(rating) rated,count(*) FILTER(WHERE favorite) favorites,
             count(*) FILTER(WHERE source='agent') recommended,
@@ -199,7 +220,11 @@ def dashboard(db, group_id, blocked, media_type):
 
 def item_window(library, db, params, *, owner):
     """Read one ordered snapshot. Only the UI moves back from a deleted last page."""
-    clause, args = conditions(params)
+    clause, args = conditions(params, owner=owner)
+    if params.query.strip():
+        # Scan the text once. Counting and paging then use the matching IDs.
+        found = [row[0] for row in db.execute("SELECT id FROM items" + clause, args)]
+        clause, args = " WHERE id IN (SELECT value FROM json_each(?))", [json.dumps(found)]
     total = db.execute("SELECT count(*) FROM items" + clause, args).fetchone()[0]
     page = params.page
     if owner:
@@ -237,7 +262,7 @@ def item_window(library, db, params, *, owner):
 def hidden(library, params, ids):
     """Return the given items that no page of this view would show."""
     with library.transaction(write=False) as db:
-        clause, args = conditions(params)
+        clause, args = conditions(params, owner=True)
         rows = db.execute(
             f"""SELECT id FROM items WHERE id NOT IN (SELECT id FROM items{clause})
             AND id IN (SELECT value FROM json_each(?)) ORDER BY id""",
