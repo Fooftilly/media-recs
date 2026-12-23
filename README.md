@@ -1268,6 +1268,11 @@ new links wait until the web server starts. Imports and ratings work offline.
   idle tabs. It does not store the images. Each owner server allows four
   concurrent thumbnail downloads. The five-second deadline includes queue
   time, DNS and the full response. Images are limited to 512 KiB.
+- When a site limits requests, or YouTube asks to confirm that you are not a
+  bot, the queue pauses that site and leaves its other entries queued. Other
+  sites continue. The pause starts at one hour and doubles up to one day while
+  the site keeps refusing. **Metadata queue** shows when it ends. **Retry failed
+  lookups** ends it early.
 - Open **Metadata → Edit title and metadata** for persistent overrides.
   The pencil shortcut opens the same editor. **Library title** is an optional
   display name. Untouched fields follow the latest lookup. Choose **Reset**
@@ -1286,7 +1291,8 @@ new links wait until the web server starts. Imports and ratings work offline.
   YouTube restrictions or changes can prevent extraction.
 - For articles the worker requests the saved URL, follows up to three
   redirects and reads up to 512 KiB of HTML for title, description, author
-  and publication date. It uses public addresses on standard HTTP(S)
+  and publication date. Without a charset in the HTTP header it uses the one
+  declared in the page. It uses public addresses on standard HTTP(S)
   ports only. It does not run page scripts.
 - Open **Metadata → Refresh metadata** to request a new lookup. Successful
   and unavailable entries are checked weekly by default. Other failures retry after

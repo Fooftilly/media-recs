@@ -7,6 +7,7 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 import media
+import metadata
 import work_identity as works
 from catalog import validate_corrections
 from library import (
@@ -461,8 +462,9 @@ def settings(library, body: Settings):
         days, retry_hours = db.execute("SELECT days,retry_hours FROM settings").fetchone()
         db.execute(
             """UPDATE items SET next_refresh=last_attempt+CASE WHEN metadata_status='failed'
-                   THEN ? ELSE ? END WHERE last_attempt IS NOT NULL AND next_refresh>0""",
-            (retry_hours * 3600, days * 86400),
+                   THEN ? ELSE ? END WHERE last_attempt IS NOT NULL AND next_refresh>0
+                   AND failure IS NOT ?""",
+            (retry_hours * 3600, days * 86400, metadata.RATE_LIMITED),
         )
 
 

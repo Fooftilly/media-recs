@@ -19,6 +19,13 @@ AUTOMATIC_METADATA = "(kind='video' OR (kind='page' AND source='owner' AND NOT m
 GroupScope = int | Literal["ungrouped"] | None
 
 
+def source_name(youtube_id, url):
+    """Group lookups by the site that answers them. Also a deterministic SQL function."""
+    if youtube_id:
+        return "youtube.com"
+    return (urlsplit(url or "").hostname or "").rstrip(".").removeprefix("www.")
+
+
 class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: int | None = Field(default=None, gt=0, le=2**63 - 1)

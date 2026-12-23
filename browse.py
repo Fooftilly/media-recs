@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 import access
+import metadata
 import organizer
 import semantics
 from catalog import (
@@ -145,6 +146,7 @@ def queue(db):
         f"""SELECT count(*) FROM items WHERE kind!='work' AND next_refresh<=unixepoch()
         AND ({AUTOMATIC_METADATA} OR next_refresh=-1)"""
     ).fetchone()[0]
+    state["paused"] = metadata.pauses(db)
     state["settings"] = dict(
         db.execute("SELECT automatic,days,retry_hours FROM settings").fetchone()
     )

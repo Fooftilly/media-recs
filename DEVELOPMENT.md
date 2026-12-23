@@ -532,8 +532,17 @@ types, owner display and compact MCP output. Only explicit input belongs in
 the correction payload. The original edit version stays with the open form.
 A failed fetch preserves the last good metadata. A transcript is fetched only
 on explicit request. Queue times are epoch seconds. Zero means initially due
-and -1 is a manual request that can run during a pause. Restoring a portable
-archive can resume manual work. Ordinary imports clear that marker.
+and -1 is a manual request that can run while automatic requests are off.
+Restoring a portable archive can resume manual work. Ordinary imports clear
+that marker.
+
+HTTP 429 and YouTube's bot check pause the whole source: youtube.com, or the
+host of a saved page. There is no separate table. A pause is a failed row with
+`metadata.RATE_LIMITED` and a future `next_refresh`, so it survives a restart.
+It starts at one hour and doubles up to one day until the source answers again.
+Skip a paused source when claiming work, including manual requests, and leave
+its other rows queued. Keep the retry setting away from these deadlines.
+Requesting the limited entry again or retrying all failures ends the pause.
 
 ## Transaction and request rules
 

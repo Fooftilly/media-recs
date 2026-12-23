@@ -1,5 +1,6 @@
 """Owner-side enrichment. Pending work and the last good result live in SQLite."""
 
+import codecs
 import http.client
 import ipaddress
 import json
@@ -15,10 +16,40 @@ import time
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-from catalog import AUTOMATIC_METADATA
+from catalog import AUTOMATIC_METADATA, source_name
 from library import WATCH_PREFIX, normalize
 
 DAY = 86400
+RATE_LIMITED = "Rate limited · wait before retrying."
+FIRST_PAUSE = 3600
+
+
+def pauses(db):
+    """Derive pauses from saved failures, so they survive restarts without another table."""
+    return dict(
+        db.execute(
+            """SELECT source_name(youtube_id,url),max(next_refresh) FROM items
+            WHERE metadata_status='failed' AND failure=? AND next_refresh>unixepoch()
+            GROUP BY 1 ORDER BY 1""",
+            (RATE_LIMITED,),
+        ).fetchall()
+    )
+
+
+def pause_length(db, item):
+    """Double the previous pause until the source answers a lookup again."""
+    source = source_name(item["youtube_id"], item["url"])
+    row = db.execute(
+        """SELECT metadata_status,failure,next_refresh-last_attempt FROM items
+        WHERE last_attempt IS NOT NULL AND metadata_status IN ('ready','unavailable','failed')
+        AND source_name(youtube_id,url)=?
+        AND (metadata_status!='failed' OR failure=?)
+        ORDER BY last_attempt DESC,metadata_status!='failed' DESC LIMIT 1""",
+        (source, RATE_LIMITED),
+    ).fetchone()
+    if row and row[0] == "failed" and row[2] > 0:
+        return min(row[2] * 2, DAY)
+    return FIRST_PAUSE
 
 
 class Unavailable(Exception):
@@ -64,8 +95,9 @@ def failure(exc):
         return "Timeout · retry later."
     if "certificate" in message or "ssl" in message:
         return "TLS · check the certificate chain and system clock."
-    if "429" in message or "too many requests" in message:
-        return "Rate limited · wait before retrying."
+    # YouTube asks suspected bots to sign in. Age and membership prompts are ordinary denials.
+    if re.search(r"\bhttp (?:error )?429\b|too many requests|not a bot", message):
+        return RATE_LIMITED
     if "public web" in message or "nonstandard" in message:
         return "Unsupported address · use a public HTTP(S) site on its default port."
     if (
@@ -148,10 +180,14 @@ class PageHead(HTMLParser):
         self.values = {}
         self.title = ""
         self.in_title = False
+        self.svg = 0
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag == "title":
+        if tag == "svg":
+            self.svg += 1
+        # Inline icons have titles too. Keep the first one that belongs to the document.
+        if tag == "title" and not self.svg and not self.title.strip():
             self.in_title = True
         if tag == "meta":
             name = attrs.get("property") or attrs.get("name") or attrs.get("itemprop") or ""
@@ -164,6 +200,8 @@ class PageHead(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "title":
             self.in_title = False
+        if tag == "svg" and self.svg:
+            self.svg -= 1
 
     def handle_data(self, data):
         if self.in_title:
@@ -179,6 +217,45 @@ class PageHead(HTMLParser):
             "author": first("author", "article:author", "byl"),
             "published": first("article:published_time", "datepublished", "date", "datetime"),
         }
+
+
+class DeclaredCharset(HTMLParser):
+    """Find the first charset declared in either meta form."""
+
+    charset = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "meta" or self.charset:
+            return
+        attrs = dict(attrs)
+        self.charset = attrs.get("charset")
+        if (attrs.get("http-equiv") or "").lower() == "content-type":
+            match = re.search(r"charset\s*=\s*[\"']?([^\s\"';]+)", attrs.get("content") or "", re.I)
+            self.charset = self.charset or (match and match[1])
+
+
+def decode_page(body, charset):
+    """Prefer the HTTP charset, then a byte order mark, then a declaration in the document."""
+    if not charset:
+        for mark, name in (
+            (codecs.BOM_UTF8, "utf-8-sig"),
+            (codecs.BOM_UTF16_LE, "utf-16"),
+            (codecs.BOM_UTF16_BE, "utf-16"),
+        ):
+            if body.startswith(mark):
+                charset = name
+                break
+        else:
+            parser = DeclaredCharset()
+            parser.feed(body[:4096].decode("latin-1"))
+            charset = (parser.charset or "utf-8").strip()
+            # A declaration that is readable as ASCII cannot be in a wider encoding.
+            if charset.lower().startswith(("utf-16", "utf-32")):
+                charset = "utf-8"
+    try:
+        return body.decode(charset, errors="replace")
+    except (LookupError, ValueError):
+        return body.decode("utf-8", errors="replace")
 
 
 def public_connection(parts):
@@ -239,14 +316,17 @@ def page_metadata(url):
                     continue
                 if response.status in (404, 410):
                     raise Unavailable
+                if response.status == 429:
+                    raise ValueError("HTTP 429")
                 if response.status != 200 or response.headers.get_content_type() not in (
                     "text/html",
                     "application/xhtml+xml",
                 ):
                     raise ValueError("Expected HTML")
                 parser = PageHead()
-                charset = response.headers.get_content_charset() or "utf-8"
-                parser.feed(response.read(512 * 1024).decode(charset, errors="replace"))
+                parser.feed(
+                    decode_page(response.read(512 * 1024), response.headers.get_content_charset())
+                )
                 fields = parser.fields()
                 if not any(fields.values()):
                     raise ValueError("No article fields")
@@ -281,8 +361,9 @@ def process_one(library, stop=None):
             f"""SELECT id,youtube_id,url,revision FROM items
             WHERE kind!='work' AND next_refresh<=unixepoch()
             AND (next_refresh=-1 OR (? AND {AUTOMATIC_METADATA}))
+            AND source_name(youtube_id,url) NOT IN (SELECT value FROM json_each(?))
             ORDER BY next_refresh,id LIMIT 1""",
-            (settings["automatic"],),
+            (settings["automatic"], json.dumps(list(pauses(db)))),
         ).fetchone()
         if item is None:
             return False
@@ -327,11 +408,15 @@ def process_one(library, stop=None):
 def complete(library, item, epoch, finished, status, payload, error):
     with library.transaction() as db:
         settings = db.execute("SELECT * FROM settings").fetchone()
-        delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
+        limited = error == RATE_LIMITED
+        if limited:
+            delay = pause_length(db, item)
+        else:
+            delay = settings["retry_hours"] * 3600 if status == "failed" else settings["days"] * DAY
         db.execute(
             f"""UPDATE items SET metadata=coalesce(?,metadata),
                   refreshed_at=coalesce(?,refreshed_at),metadata_status=?,failure=?,
-                  last_attempt=?,next_refresh=CASE WHEN {AUTOMATIC_METADATA} THEN ? ELSE 0 END
+                  last_attempt=?,next_refresh=CASE WHEN ? OR {AUTOMATIC_METADATA} THEN ? ELSE 0 END
                   WHERE id=? AND revision=?
                   AND (SELECT epoch FROM runtime)=?""",
             (
@@ -340,6 +425,7 @@ def complete(library, item, epoch, finished, status, payload, error):
                 status,
                 error,
                 finished,
+                limited,
                 finished + delay,
                 item["id"],
                 item["revision"],
