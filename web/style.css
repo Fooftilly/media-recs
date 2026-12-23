@@ -2,7 +2,8 @@
   font:
     15px/1.45 system-ui,
     sans-serif;
-  color: #111214;
+  color: var(--ink);
+  --ink: #111214;
   --muted: #616368;
   --surface: #f2f3f4;
   --line: #e3e4e6;

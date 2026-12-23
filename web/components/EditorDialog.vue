@@ -106,8 +106,8 @@ watch(saving, (busy) => {
   if (!busy) nextTick(() => ui.focus?.restore())
 })
 const warning = ref(null)
-// The form can be longer than the dialog, so bring the answer into view.
-watch(warning, (element) => element?.scrollIntoView({ block: 'end' }))
+// The form can be longer than the dialog, so bring the answer into view after each check.
+watch(possible, () => warning.value?.scrollIntoView({ block: 'end' }), { flush: 'post' })
 function openSaved(row) {
   if (!confirm('Discard this new item and open the saved one?')) return
   dialog.value.close()
@@ -319,6 +319,7 @@ defineExpose({ show })
               <button type="button" @click="openSaved(row)">Open saved item</button>
             </li>
           </ul>
+          <button type="button" @click="submit({ separate: true })">Save separate item</button>
         </div>
         <div class="actions">
           <button type="button" @click="dismiss">Cancel</button>
@@ -328,13 +329,7 @@ defineExpose({ show })
                 edit: 'Save details',
                 transcript: 'Fetch transcript',
                 rename: 'Rename group',
-                links: possible.length
-                  ? 'Save separate item'
-                  : urls.length > 1
-                    ? 'Preview links'
-                    : urls.length
-                      ? 'Save links'
-                      : 'Save work',
+                links: urls.length > 1 ? 'Preview links' : urls.length ? 'Save links' : 'Save work',
                 topic: 'Create group',
                 comment: 'Save comment',
                 tags: 'Save tags',
@@ -357,7 +352,7 @@ defineExpose({ show })
 }
 .possible span,
 .possible button {
-  color: var(--text);
+  color: var(--ink);
 }
 .possible p {
   margin: 0;

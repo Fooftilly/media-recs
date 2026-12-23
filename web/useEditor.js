@@ -119,7 +119,9 @@ export function useEditor(ui, dialog) {
       dialog.value.querySelector('input,textarea')?.focus({ preventScroll: true })
     })
   }
-  async function submit() {
+  // Saving beside a possible duplicate is a separate choice. The normal submit only checks
+  // again, so a double click or a second Enter cannot accept an unread warning.
+  async function submit({ separate = false } = {}) {
     if (form.saving || ui.writing) {
       ui.error = 'Save already in progress.'
       return
@@ -183,7 +185,10 @@ export function useEditor(ui, dialog) {
           tags: tags.value,
           rating: form.rating,
           group_id: form.target,
-          ...(urls.value.length > 1 ? {} : { separate_from: form.possible.map((row) => row.id) }),
+          // An empty list asks for the check. Without the list, links are saved unchecked.
+          ...(urls.value.length > 1
+            ? {}
+            : { separate_from: separate ? form.possible.map((row) => row.id) : [] }),
         })
         if (result[0]?.possible) {
           form.possible = result[0].possible
