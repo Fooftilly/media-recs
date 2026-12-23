@@ -403,10 +403,15 @@ history. Use a full backup to preserve it.
   show their website name without fetching an image.
 - Use the buttons under a title to set a rating or choose **Pending**,
   **Watched** or **Dismissed**. The selected status includes its name.
-  Use **Comment** or **Groups** to organize the link. Expand **More actions**
-  to add tags, recycle an item or explore available recommendation evidence
-  and similar works. Expand
-  **Metadata** for corrections and transcripts.
+  With the keyboard, Tab reaches these buttons once and the arrow keys move
+  between them. Use the bookmark to save an item for later, or **Comment** to
+  add feedback. Expand **More actions** to edit details, change tags or groups,
+  block a channel, recycle an item or explore available recommendation evidence
+  and similar works. **Metadata** in the same menu holds corrections and
+  transcripts. An item page shows all of these actions directly.
+- Media types without items are under **More types**. Press `/` to jump to
+  search. The menu beside the layout buttons sets the theme and the browsing
+  mode. The theme follows your system unless you choose **Light** or **Dark**.
 - Use the navigation button beside the logo to show or hide rating filters,
   topics and management tools. **Continue** shows your queue and work in progress. **Recommendations** contains Discovery, Taste and Sessions.
   **Settings** includes Organize, Preferences and library tools.
@@ -416,7 +421,7 @@ history. Use a full backup to preserve it.
   **Remember search and text filters** in Filters. This saves them for a
   reload within this tab only. Locking the library clears this state.
   The result window resets if a search term or text filter was omitted.
-  Choose a sort order above the results. **Infinite scroll** loads 24 links
+  Choose a sort order above the results. **Infinite scroll** in the view menu loads 24 links
   at a time as you approach either end. It keeps at most 72 cards loaded
   and reloads earlier results as you scroll back. Use **Back to start** to
   jump to the beginning or **Retry** after a failed request. Select **Pages**
@@ -466,7 +471,7 @@ history. Use a full backup to preserve it.
 - Rate, tag, group, change status, refresh or delete the selection in
   one transaction. Check the selection count before deleting.
   **Library tools** can rename a tag or merge it into an existing tag.
-- Choose **Block channel** directly on a YouTube card. The library hides
+- Choose **More actions → Block channel** on a YouTube card. The library hides
   videos with a matching channel ID from normal browsing, search and similar
   results. Use **Blocked videos** to find them and **Preferences** to remove
   the rule. Ratings, notes, links, archive exports and duplicate checks stay
@@ -1078,7 +1083,8 @@ Use **Save for later** in the sidebar to reorder the queue. Browsing leaves
 priority, progress and ratings unchanged. Continue shows saved playback
 positions, watched episode counts and reading or course progress where available. Duration means the full length
 of a work or the estimated length of one TV episode. A time limit excludes
-items of unknown length. Continue uses local artwork and saved metadata.
+items of unknown length. Continue shows the same covers as the library, and
+only requests them while automatic requests are on.
 
 Try **“Choose a pending networking video from my queue up to 20 minutes
 long. Return its ID and explain why. Don’t save anything.”** Use `list_saved`
@@ -1377,7 +1383,7 @@ or use the arrow keys and Enter. Type a comma to keep a new tag.
 Use Filters to combine required, alternative and excluded tags (comma-separated).
 Save the current rules as a smart group or a search shortcut. Both refresh on
 open and as the library changes. Smart groups are computed views. Editing a
-regular group changes membership directly. Use the clock on a card to queue it.
+regular group changes membership directly. Use the bookmark on a card to queue it.
 **Save for later**, **In progress**, **Blocked videos** and browsing from
 **Organize** keep the current media page. Saved searches and smart groups
 use their own filters. In **Save for later**, the count and Up and Down

@@ -92,6 +92,7 @@ test('keyboard language choice, saved filters, empty results and scoped reset', 
   await expect(shortcut).toBeVisible()
   await code.fill('x-private')
   await expect(page.getByText('No matching items')).toBeVisible()
+  await page.getByText('More types').click()
   await page.getByRole('link', { name: 'Music', exact: true }).click()
   await expect(page.locator('button.filters')).toContainText('3')
   await page.locator('button.filters').click()

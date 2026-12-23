@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
+import { openActions } from './cards'
 import AxeBuilder from '@axe-core/playwright'
 
 test.use({ reducedMotion: 'reduce' })
@@ -53,7 +54,7 @@ test('undo notices stay readable at rest, on hover and with keyboard focus', asy
   await search.fill('readable-undo')
   await expect(page.locator('article')).toHaveCount(2)
   page.once('dialog', (d) => d.accept())
-  await page.locator('article').first().getByText('More actions').click()
+  await openActions(page.locator('article').first())
   await page.locator('article').first().getByRole('button', { name: 'Move to recycle' }).click()
   const undo = page.getByRole('button', { name: 'Undo move to recycle bin' })
   await expect(undo).toBeVisible()
@@ -130,6 +131,7 @@ test('unsaved comments and links ask before closing', async ({ page, request }) 
   await dialog.getByRole('button', { name: 'Save comment' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('article')).toContainText('Kept')
+  await openActions(page.locator('article'))
   await page.locator('article').getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')

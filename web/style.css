@@ -1,16 +1,37 @@
 :root {
+  /* Every color has a light and a dark value. A saved choice sets data-theme. */
+  color-scheme: light dark;
   font:
     15px/1.45 system-ui,
     sans-serif;
   color: var(--ink);
-  --ink: #111214;
-  --muted: #616368;
-  --surface: #f2f3f4;
-  --line: #e3e4e6;
+  background: var(--paper);
+  --ink: light-dark(#111214, #ececf0);
+  --soft: light-dark(#46494f, #c6c9d0);
+  --muted: light-dark(#616368, #a6a9b1);
+  --paper: light-dark(#ffffff, #16171a);
+  --surface: light-dark(#f2f3f4, #25272c);
+  --hover: light-dark(#e4e5e7, #363940);
+  --line: light-dark(#e3e4e6, #35373e);
+  --field: light-dark(#c6c8cb, #5d616b);
+  --selected: light-dark(#17181b, #ececf0);
+  --on-selected: light-dark(#ffffff, #16171a);
   --accent: #da0c2a;
+  --accent-hover: #b40820;
+  --accent-ink: light-dark(#da0c2a, #ff7384);
+  --danger: light-dark(#b10722, #ff8f9b);
+  --danger-surface: light-dark(#ffe6e9, #481a22);
+  --good: light-dark(#116448, #62c9a0);
+  --focus: light-dark(#185ecc, #85b5ff);
   --top: 68px;
   --side: 224px;
   scroll-padding-top: calc(var(--top) + 16px);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
@@ -101,7 +122,7 @@ button {
 }
 button:hover,
 button[aria-expanded='true'] {
-  background: #e4e5e7;
+  background: var(--hover);
 }
 button:disabled {
   opacity: 0.45;
@@ -114,15 +135,15 @@ button.primary {
   min-height: 40px;
 }
 .primary:hover {
-  background: #b40820;
+  background: var(--accent-hover);
 }
 button.danger,
 .blocked,
 [role='alert'] {
-  color: #b10722;
+  color: var(--danger);
 }
 button.danger:hover {
-  background: #ffe6e9;
+  background: var(--danger-surface);
 }
 button.icon {
   padding: 0;
@@ -142,18 +163,29 @@ svg.lucide {
 }
 :focus-visible,
 .search:focus-within {
-  outline: 2px solid #185ecc;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 input:not([type='checkbox']),
 textarea {
-  border: 1px solid #c6c8cb;
+  border: 1px solid var(--field);
   display: block;
-  background: white;
+  background: var(--paper);
   border-radius: 10px;
   padding: 10px 12px;
   width: 100%;
   margin-top: 5px;
+}
+select {
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--field);
+  border-radius: 10px;
+  background: var(--paper);
 }
 input[type='checkbox'] {
   margin: 0;
@@ -189,7 +221,7 @@ fieldset {
 dialog {
   color: inherit;
   overflow-wrap: anywhere;
-  background: white;
+  background: var(--paper);
   padding: 30px;
   width: min(94%, 520px);
   margin: auto;
@@ -224,7 +256,7 @@ dialog .actions {
   justify-content: flex-end;
   position: sticky;
   bottom: 0;
-  background: white;
+  background: var(--paper);
   border-top: 1px solid var(--line);
   margin: 22px 0 0;
   padding: 14px 0;
@@ -261,7 +293,7 @@ header {
   top: 0;
   z-index: 5;
   height: var(--top);
-  background: white;
+  background: var(--paper);
   padding: 0 24px 0 16px;
   gap: 12px;
   border-bottom: 1px solid var(--line);
@@ -285,7 +317,7 @@ header .icon svg {
   width: min(47vw, 620px);
   height: 42px;
   padding: 0 16px;
-  border: 1px solid #c6c8cb;
+  border: 1px solid var(--field);
   border-radius: 24px;
 }
 .search svg {
@@ -343,7 +375,7 @@ aside button[aria-pressed='true'] {
   font-weight: 650;
 }
 aside button[aria-pressed='true'] svg {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 aside b {
   margin-left: auto;
@@ -369,7 +401,7 @@ main {
 }
 .heading {
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 .heading h1 {
   flex: 1;
@@ -390,7 +422,7 @@ main {
 }
 .view button[aria-pressed='true'] {
   background: var(--surface);
-  color: #101113;
+  color: var(--ink);
 }
 .choices button {
   font-size: 13px;
@@ -400,8 +432,8 @@ main {
 }
 .choices button[aria-pressed='true'],
 button.filters[aria-pressed='true'] {
-  background: #161719;
-  color: white;
+  background: var(--selected);
+  color: var(--on-selected);
 }
 .caption {
   min-width: 78px;
@@ -412,12 +444,15 @@ button.filters[aria-pressed='true'] {
   padding: 4px;
 }
 .toolbar {
-  margin: 16px 0 22px;
-  gap: 12px;
+  margin: 8px 0 14px;
+  gap: 4px 16px;
 }
 .select-page {
-  margin-left: auto;
   font-size: 13px;
+}
+/* Without a sort order, selection takes its place at the end of the row. */
+.toolbar .select-page:not(.sort + *) {
+  margin-left: auto;
 }
 .panel {
   padding: 22px;
@@ -467,9 +502,16 @@ dialog .choices {
   border-radius: 12px;
   padding-left: 16px;
   font-size: 14px;
-  background: #202124;
-  color: white;
+  background: var(--selected);
+  color: var(--on-selected);
   box-shadow: 0 5px 20px #11131a24;
+}
+/* Leave room to scroll the last card clear of a notice. */
+main:not(.selecting):has(> .notice-stack) {
+  padding-bottom: 170px;
+}
+html:has(main:not(.selecting) > .notice-stack) {
+  scroll-padding-bottom: 170px;
 }
 .selecting .notice-stack {
   top: calc(var(--top) + 8px);
@@ -483,18 +525,18 @@ dialog .choices {
   -webkit-line-clamp: 2;
 }
 .notice button.icon:hover {
-  background: #ffffff20;
+  background: color-mix(in srgb, var(--on-selected) 15%, transparent);
 }
 .notice button:not(.icon) {
-  color: #202124;
-  background: white;
+  color: var(--selected);
+  background: var(--on-selected);
   flex: none;
 }
 .notice button:not(.icon):hover {
-  background: #d9dbde;
+  background: light-dark(#d9dbde, #3a3d44);
 }
 .notice :focus-visible {
-  outline-color: white;
+  outline-color: var(--on-selected);
 }
 main:focus {
   outline: none;
@@ -520,7 +562,7 @@ main:focus {
 .empty > svg.lucide {
   width: 76px;
   height: 76px;
-  color: var(--accent);
+  color: var(--accent-ink);
   stroke-width: 1.35;
   margin-bottom: 24px;
 }
@@ -569,9 +611,6 @@ main:focus {
   }
   .toolbar {
     margin: 10px 0 15px;
-  }
-  .select-page {
-    margin-left: 0;
   }
   .pager {
     justify-content: center;
@@ -631,15 +670,6 @@ main:focus {
   }
   .choices button {
     padding: 8px 10px;
-  }
-  .toolbar .choices {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding: 4px;
-    scrollbar-width: thin;
-  }
-  .toolbar .choices button {
-    flex: none;
   }
   .pager .actions {
     justify-content: center;

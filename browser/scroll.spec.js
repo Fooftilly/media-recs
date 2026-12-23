@@ -57,9 +57,11 @@ test('scroll both ways with bounded cards, preserved position and selection', as
   await expect(cards.first().getByRole('checkbox')).toBeChecked()
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(cards).toHaveCount(72)
+  await page.getByLabel('View options').click()
   await page.getByRole('button', { name: 'Pages', exact: true }).click()
   await expect(cards).toHaveCount(25)
   await page.reload()
+  await page.getByLabel('View options').click()
   await expect(page.getByRole('button', { name: 'Pages', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',

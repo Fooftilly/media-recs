@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import './theme'
 import './style.css'
 import './feed.css'
 import './selection.css'

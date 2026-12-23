@@ -53,6 +53,11 @@ const valid = computed(() => {
   if (operation.value === 'tag') return /[^,\s]/.test(bulkValue.value)
   return true
 })
+const first = computed(() => (ui.page - 1) * ui.batchSize + 1)
+function start() {
+  ui.goToPage(1)
+  window.scrollTo(0, 0)
+}
 function togglePage(on) {
   if (!ui.pageReady) return
   for (const item of ui.info.items) {
@@ -94,26 +99,19 @@ function bulk() {
 </script>
 <template>
   <div class="toolbar" v-if="info.total || info.stats.total || checked.length">
-    <ChoiceButtons
-      v-if="!ui.filters.continue_view"
-      label="Sort"
-      v-model="sort"
-      :options="[
-        'Newest',
-        'Oldest',
-        'Title',
-        'Published',
-        { id: 'Channel', label: creditLabel(ui.filters.media_type) },
-      ]"
-    />
-    <ChoiceButtons
-      label="Browsing"
-      v-model="ui.browsing"
-      :options="[
-        { id: 'scroll', label: 'Infinite scroll' },
-        { id: 'pages', label: 'Pages' },
-      ]"
-    />
+    <div v-if="ui.browsing === 'scroll' && ui.pageReady && info.total" class="position">
+      <span role="status">{{ first }}–{{ first + info.items.length - 1 }} of {{ info.total }}</span>
+      <button v-if="ui.page > 1" @click="start">Back to start</button>
+    </div>
+    <label v-if="!ui.filters.continue_view" class="sort"
+      >Sort
+      <select v-model="sort">
+        <option v-for="name in ['Newest', 'Oldest', 'Title', 'Published']" :key="name">
+          {{ name }}
+        </option>
+        <option value="Channel">{{ creditLabel(ui.filters.media_type) }}</option>
+      </select></label
+    >
     <label class="select-page"
       ><input
         type="checkbox"
@@ -210,3 +208,26 @@ function bulk() {
     </form>
   </section>
 </template>
+<style scoped>
+.position {
+  color: var(--muted);
+  font-size: 13px;
+}
+.position button {
+  position: fixed;
+  right: 18px;
+  top: calc(var(--top) + 8px);
+  z-index: 2;
+  color: var(--ink);
+  box-shadow: 0 2px 10px #11131a22;
+  min-height: 30px;
+  padding-block: 5px;
+}
+.sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 13px;
+}
+</style>

@@ -350,7 +350,7 @@ select {
 }
 select {
   font: inherit;
-  background: white;
+  background: var(--paper);
   color: inherit;
   padding: 8px;
   border: 1px solid var(--line);

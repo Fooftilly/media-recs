@@ -49,7 +49,7 @@
 }
 .select-page {
   min-height: 36px;
-  color: #41434b;
+  color: var(--soft);
   padding: 4px 10px;
   border-radius: 9px;
 }
@@ -73,9 +73,9 @@ main.selecting {
   inset: auto 0 max(18px, env(safe-area-inset-bottom)) var(--offset);
   width: min(740px, calc(100% - var(--offset) - 32px));
   margin-inline: auto;
-  background: white;
+  background: var(--paper);
   padding: 10px 16px 14px;
-  border: 1px solid #dcdde1;
+  border: 1px solid var(--line);
   box-shadow:
     0 10px 42px #11131a24,
     0 2px 6px #11131a10;
@@ -97,7 +97,7 @@ main.selecting {
   font-size: 14px;
 }
 .selection-head > svg {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .selection-head span {
   color: var(--muted);

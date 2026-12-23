@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
+import { openActions } from './cards'
 
 test('browse a channel shared by a video and a page', async ({ page, request }) => {
   const headers = { Authorization: 'Bearer test-owner' }
@@ -64,7 +65,7 @@ test('save a dynamic group and recover a queued link', async ({ page, request })
   await page.getByRole('navigation', { name: 'Continue' }).getByText('Save for later').click()
   await expect(page.locator('article')).toHaveCount(1)
   page.once('dialog', (d) => d.accept())
-  await item.getByText('More actions').click()
+  await openActions(item)
   await item.getByRole('button', { name: 'Move to recycle bin', exact: true }).click()
   await expect(page.locator('article')).toHaveCount(0)
   await button('Organize').click()
@@ -91,6 +92,7 @@ test('keyboard controls move queued items across pages in both directions', asyn
   await page.getByText('Open library').click()
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.getByRole('navigation', { name: 'Continue' }).getByText('Save for later').click()
+  await page.getByLabel('View options').click()
   await button('Pages').click()
   await button('10').click()
   await expect(page.locator('article')).toHaveCount(10)

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openActions, openMediaPage } from './cards'
 
 test('log a book without a URL, edit, filter reading and mark it read on mobile', async ({
   page,
@@ -29,6 +30,7 @@ test('log a book without a URL, edit, filter reading and mark it read on mobile'
   const read = card.getByRole('button', { name: 'Read', exact: true })
   await read.click()
   await expect(read).toHaveAttribute('aria-pressed', 'true')
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   await dialog.getByLabel('Creator').fill('Jo West')
   await dialog.getByText('Save details').click()
@@ -81,6 +83,7 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
   await dialog.getByText('Save work').click()
   const card = page.locator('article').filter({ hasText: 'Grid Signals' })
   await expect(card).toContainText('TV show · Owner credit · 2020')
+  await openActions(card)
   await card.locator('details.metadata > summary').click()
   await expect(card.locator('.screen-details')).toContainText('Telecast')
   await expect(card.getByRole('link', { name: 'TVmaze' })).toHaveAttribute(
@@ -92,7 +95,7 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
     'aria-pressed',
     'true',
   )
-  await page.getByRole('link', { name: 'Films', exact: true }).click()
+  await openMediaPage(page, 'Films')
   await expect(page).toHaveURL(/#\/media\/film$/)
   await expect(card).toHaveCount(0)
   await page.goBack()
@@ -104,6 +107,7 @@ test('bookmark a media page, preview a TV match and resume an in-progress series
     'aria-pressed',
     'true',
   )
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog.getByText('Channel ID')).toHaveCount(0)
   await expect(dialog.getByLabel('Publisher ID')).toHaveCount(0)
@@ -170,10 +174,12 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
   await expect(page.getByText('No matching items')).toBeVisible()
   await language.fill('el')
   await expect(card).toBeVisible()
+  await openActions(card)
   await card.locator('details.metadata > summary').click()
   await expect(card.locator('.screen-details')).toContainText('Modern Greek, English')
   await language.clear()
   await page.getByRole('button', { name: 'Close panel' }).click()
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   await expect(dialog.getByText('Search Wikidata')).toBeVisible()
   await expect(dialog.getByText('YouTube metadata')).toBeHidden()
@@ -183,6 +189,7 @@ test('a film keeps its own credits and runtime when linked to a YouTube video', 
   await dialog.getByText('Save details').click()
   await expect(card.locator('.stamp')).toHaveText('Film')
   await expect(card.locator('.byline')).toHaveText('Film · Jo West · 2022')
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   await dialog.getByLabel('Creator').clear()
   await dialog.getByText('Linked source details').click()
@@ -232,6 +239,7 @@ test('resetting web publisher corrections restores the creator and clears an exc
   await page.getByText('Open library').click()
   const card = page.locator('article').filter({ hasText: item.title })
   await expect(card.getByText('Excluded channel')).toBeVisible()
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   const dialog = page.getByRole('dialog')
   for (const [label, field] of [
@@ -246,6 +254,7 @@ test('resetting web publisher corrections restores the creator and clears an exc
   await dialog.getByText('Save details').click()
   await expect(card.locator('.byline')).toContainText(item.metadata.channel)
   await expect(card.getByText('Excluded channel')).toHaveCount(0)
+  await openActions(card)
   await card.locator('details.metadata > summary').click()
   await expect(card.getByText('Publisher ID', { exact: true })).toBeVisible()
   await expect(card.getByText(item.metadata.channel_id, { exact: true })).toBeVisible()
@@ -286,12 +295,14 @@ test('clearing a film credit uses the matched director for the byline and exclus
   await expect(card.locator('.byline')).toHaveText('Film · Owner credit · 2016')
   await expect(card.getByText('Excluded channel')).toHaveCount(0)
   const edit = card.getByRole('button', { name: 'Edit details' })
+  await openActions(card)
   await edit.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Creator').clear()
   await dialog.getByText('Save details').click()
   await expect(card.locator('.byline')).toHaveText('Film · Rae North · 2016')
   await expect(card.getByText('Excluded channel')).toBeVisible()
+  await openActions(card)
   await edit.click()
   await expect(dialog.getByLabel('Creator')).toHaveValue('')
   await dialog.getByText('Remove match').click()
@@ -409,6 +420,7 @@ test('resetting an archived author restores a title-only film to its learning pa
   await expect(card.getByText('Excluded channel')).toBeVisible()
   await expect(card.locator('.byline')).toHaveText('Film · Wrong credit')
   expect(await path()).toEqual([])
+  await openActions(card)
   await card.getByRole('button', { name: 'Edit details' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText('Manual details').click()
@@ -581,7 +593,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   const liked = library.getByRole('button', { name: /^Liked(?:\s+\d+)?$/ })
   const topics = page.getByRole('navigation', { name: 'Topics' })
   const search = page.getByRole('searchbox', { name: 'Search' })
-  const titleSort = page.getByRole('group', { name: 'Sort' }).getByRole('button', { name: 'Title' })
+  const sort = page.getByLabel('Sort')
   const selection = page.getByRole('region', { name: 'Selected links' })
   const titles = page.locator('article .title')
   const filters = page.locator('button.filters')
@@ -594,7 +606,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   await filters.click()
   await page.getByLabel('Tag', { exact: true }).fill(tag)
   await closePanel.click()
-  await titleSort.click()
+  await sort.selectOption('Title')
   await expect(titles).toHaveText([query + ' Video'])
   await page.locator('.select-page input').check()
   await expect(selection).toBeVisible()
@@ -614,7 +626,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
     if (expected.length) await expect(titles).toHaveText(expected)
     else await expect(page.getByText('No matching items')).toBeVisible()
     await expect(search).toHaveValue(query)
-    await expect(titleSort).toHaveAttribute('aria-pressed', 'true')
+    await expect(sort).toHaveValue('Title')
     await expect(selection).toHaveCount(0)
   }
   await page.getByRole('link', { name: 'Books', exact: true }).click()
@@ -622,7 +634,7 @@ test('media switches preserve active filters', async ({ page, request }) => {
   await expect(liked).toHaveAttribute('aria-pressed', 'true')
   await expect(topics.getByText(name)).toHaveAttribute('aria-pressed', 'true')
   await expect(shortcuts.getByText('In progress')).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('link', { name: 'Films', exact: true }).click()
+  await openMediaPage(page, 'Films')
   await check('film', [])
   await page.goBack()
   await check('book', [query + ' Book'])
@@ -782,6 +794,7 @@ test('review an Open Library edition and remove the match without losing the own
   await dialog.getByText('Save work').click()
   const card = page.locator('article').filter({ hasText: 'My library title' })
   await expect(card.locator('.byline')).toContainText('Book · Amy East · 1999')
+  await openActions(card)
   await card.locator('.metadata summary').first().click()
   await expect(card.getByRole('link', { name: 'OL34M' })).toHaveAttribute(
     'href',
@@ -873,6 +886,7 @@ test('review Crossref versions, opt into one abstract and keep the publisher lin
   await button('Save work').click()
   const card = page.locator('article').filter({ hasText: 'My mesh notes' })
   await expect(card.locator('.byline')).toContainText('Paper · Jane Wu · 2022')
+  await openActions(card)
   await card.locator('.metadata summary').first().click()
   await expect(card.getByRole('link', { name: paper.doi })).toHaveAttribute(
     'href',
@@ -963,6 +977,7 @@ test('MusicBrainz lets the owner choose a release track on mobile and keep its I
   await button('Save work').click()
   const card = page.locator('article').filter({ hasText: 'My copy of East' })
   await expect(card.locator('.byline')).toContainText('Track · Jo East · 2022')
+  await openActions(card)
   await card.locator('.metadata summary').first().click()
   await expect(card.getByRole('link', { name: 'Check Cover Art Archive' })).toHaveAttribute(
     'href',

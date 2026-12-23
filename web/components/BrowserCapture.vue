@@ -99,7 +99,7 @@ li {
   margin: 0.5em 0;
 }
 a {
-  color: #116448;
+  color: var(--good);
   font-weight: 600;
 }
 </style>
