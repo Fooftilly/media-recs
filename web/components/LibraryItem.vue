@@ -1,6 +1,7 @@
 <script setup>
 import { mediaGroups, mediaLabels, isScreen, duration, itemTitle } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
+import { useDropMenu } from '../dropMenu'
 import { Bookmark, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import WorkSources from './WorkSources.vue'
 import MediaCover from './MediaCover.vue'
@@ -16,6 +17,8 @@ const ui = useLibrary()
 const { info } = toRefs(ui)
 const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const editing = ref(false)
+const more = ref(null)
+const { escape, toggled } = useDropMenu(more)
 // List rows keep the main actions. The item page shows everything.
 const compact = computed(() => !props.detail && ui.view === 'list')
 const { show } = ui
@@ -208,7 +211,13 @@ function drop(e) {
           }}</span>
         </button>
       </div>
-      <component :is="detail ? 'div' : 'details'" class="more">
+      <component
+        :is="detail ? 'div' : 'details'"
+        ref="more"
+        class="more"
+        @toggle="toggled"
+        @keydown.esc="escape"
+      >
         <summary v-if="!detail">More actions</summary>
         <div class="more-content">
           <div class="item-tools">

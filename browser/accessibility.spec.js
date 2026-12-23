@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { openActions } from './cards'
 
 // Scan stable states rather than transient opacity during reveal animations.
 test.use({ reducedMotion: 'reduce' })
@@ -47,6 +48,16 @@ test('accessibility of login, library, filters and editor on desktop', async ({
   await expect(page.locator('article')).toHaveCount(1)
   await expect(page.locator('.preview')).toHaveAccessibleName(/Accessibility guide/)
   await audit(page, 'library with a tagged media card')
+  await page.getByRole('button', { name: 'List view' }).click()
+  await expect(page.locator('article.compact')).toHaveCount(1)
+  for (const width of [1366, 900, 390]) {
+    await page.setViewportSize({ width, height: 768 })
+    await audit(page, 'list view at ' + width)
+    await openActions(page.locator('article'))
+    await audit(page, 'list view with open actions at ' + width)
+  }
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByRole('button', { name: 'Grid view' }).click()
   const select = page.getByLabel('Select loaded')
   await select.check()
   await expect(page.getByRole('region', { name: 'Selected links' })).toBeVisible()

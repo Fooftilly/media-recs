@@ -1,29 +1,9 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
+import { ref } from 'vue'
+import { useDropMenu } from '../dropMenu'
 defineProps({ label: String })
 const menu = ref(null)
-function close(refocus) {
-  menu.value.open = false
-  if (refocus) menu.value.querySelector('summary').focus()
-}
-function outside(event) {
-  if (!menu.value.contains(event.target)) close()
-}
-const stop = () => document.removeEventListener('pointerdown', outside)
-function toggled() {
-  stop()
-  if (menu.value.open) document.addEventListener('pointerdown', outside)
-}
-// Escape closes only this menu. The page also uses it to clear a selection.
-function escape(event) {
-  if (!menu.value.open) return
-  event.stopPropagation()
-  close(true)
-}
-function left(event) {
-  if (event.relatedTarget && !menu.value.contains(event.relatedTarget)) close()
-}
-onBeforeUnmount(stop)
+const { close, escape, toggled } = useDropMenu(menu)
 </script>
 <template>
   <details
@@ -31,7 +11,6 @@ onBeforeUnmount(stop)
     class="drop-menu"
     @toggle="toggled"
     @keydown.esc="escape"
-    @focusout="left"
     @click="$event.target.closest('a') && close()"
   >
     <summary :aria-label="label" :title="label"><slot name="label" /></summary>

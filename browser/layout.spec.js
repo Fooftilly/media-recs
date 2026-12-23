@@ -128,6 +128,95 @@ test('empty media types move into a menu and stay reachable', async ({ page, req
   await expect(options).toBeFocused()
 })
 
+test('menus stay inside narrow screens', async ({ page, request }) => {
+  await add(request, { title: 'Narrow menu book', media_type: 'book' })
+  await login(page)
+  const pages = page.getByRole('navigation', { name: 'Media pages' })
+  for (const width of [320, 340, 360, 370, 390, 700, 1366]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.getByLabel('View options').click()
+    for (const name of ['Infinite scroll', 'Pages', 'System', 'Light', 'Dark'])
+      await expect(
+        page.locator('.view-menu').getByRole('button', { name, exact: true }),
+        name + ' at ' + width,
+      ).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    // Phones show one type dropdown instead of these links.
+    if (!(await pages.isVisible())) continue
+    await pages.getByText('More types').click()
+    for (const link of await pages.locator('.popover a').all())
+      await expect(link, 'More types at ' + width).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+  }
+  // A menu that is already open follows a change of the window size.
+  await page.getByLabel('View options').click()
+  await page.setViewportSize({ width: 360, height: 800 })
+  await expect(page.getByRole('button', { name: 'Infinite scroll' })).toBeInViewport({ ratio: 1 })
+})
+
+test('open row actions close like the other menus', async ({ page, request }) => {
+  for (const n of [1, 2, 3, 4])
+    await add(request, { title: 'Floating row ' + n, media_type: 'book' })
+  await login(page)
+  await page.getByRole('searchbox').fill('Floating row')
+  await page.getByRole('button', { name: 'List view' }).click()
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(4)
+  const open = page.locator('details.more[open]')
+  const [first, second] = [cards.nth(0), cards.nth(1)]
+
+  // One Escape closes the panel and keeps the selection, also when focus is on the page body.
+  await second.getByRole('checkbox').check()
+  for (const blur of [false, true]) {
+    await openActions(first)
+    if (blur)
+      await page.evaluate(async () => {
+        document.activeElement.blur()
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
+      })
+    else await first.getByRole('button', { name: 'Edit details' }).focus()
+    await page.keyboard.press('Escape')
+    await expect(open).toHaveCount(0)
+    await expect(first.getByText('More actions')).toBeFocused()
+    await expect(second.getByRole('checkbox')).toBeChecked()
+  }
+  await page.keyboard.press('Escape')
+  await expect(second.getByRole('checkbox')).not.toBeChecked()
+
+  await openActions(first)
+  await page.getByRole('heading', { level: 1 }).click()
+  await expect(open).toHaveCount(0)
+  await openActions(second)
+  await openActions(first)
+  await expect(open).toHaveCount(1)
+  await expect(first.locator('details.more')).toHaveAttribute('open', '')
+  // Moving on with the keyboard closes the panel as well.
+  await second
+    .getByRole('link', { name: /^Floating row/ })
+    .last()
+    .focus()
+  await expect(open).toHaveCount(0)
+
+  // The panel stays open while its own controls work, and after its dialog closes.
+  await openActions(first)
+  await first.getByText('Groups (0)').click()
+  await expect(first.getByRole('button', { name: 'New group' })).toBeVisible()
+  const edit = first.getByRole('button', { name: 'Edit details' })
+  await edit.click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(edit).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(open).toHaveCount(0)
+
+  // In the grid the card grows instead, so several can stay open.
+  await page.getByRole('button', { name: 'Grid view' }).click()
+  await openActions(first)
+  await openActions(second)
+  await expect(open).toHaveCount(2)
+})
+
 test('the theme follows the system until the owner chooses one', async ({ page }) => {
   const background = () =>
     page.evaluate(() => getComputedStyle(document.body.parentNode).backgroundColor)

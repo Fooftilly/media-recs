@@ -624,6 +624,9 @@ Requesting the limited entry again or retrying all failures ends the pause.
   tabs after changes. Keep the overview marked stale across cancelled reads
   or rejected edits until a current GET /library succeeds. Keys stay in
   per-tab session storage.
+- `web/dropMenu.js` closes floating menus on Escape, an outside click or lost
+  focus, and keeps them inside the window. Use it for every `details` element
+  whose content floats, including **More actions** in list rows.
 - `web/focus.js` remembers the focused control when a write or an item reload
   makes the page inert, then returns to it. If its card left the view, focus
   moves to the card now in that position. After the owner's own write, the page
