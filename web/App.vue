@@ -121,7 +121,7 @@ ui.show = (...args) => {
 watch(
   () => ui.writing,
   (writing) => {
-    if (writing) ui.focus.capture()
+    if (writing) ui.focus.capture({ follow: true })
     else nextTick(ui.focus.restore)
   },
   { flush: 'sync' },

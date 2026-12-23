@@ -10,7 +10,10 @@ export function createFocusReturn() {
     return height > 0 && bottom > 0 && top < window.innerHeight
   }
 
-  function capture() {
+  const place = (element) => Math.round(element.getBoundingClientRect().top + window.scrollY)
+
+  // Pass follow only for the owner's own change. A background reload never scrolls.
+  function capture({ follow = false } = {}) {
     const target = document.activeElement
     // Keep an earlier target while a second refresh starts before focus could return.
     if (!target || target === document.body) return
@@ -20,7 +23,9 @@ export function createFocusReturn() {
       target,
       source,
       label: source && name(source),
+      follow,
       visible: !!source && inView(source),
+      place: source && place(source),
       card,
       item: card?.dataset.item,
       index: card ? [...card.parentElement.children].indexOf(card) : -1,
@@ -54,14 +59,16 @@ export function createFocusReturn() {
     const element = found || document.querySelector('main')
     if (!element || element.closest('[inert]')) return
     const moved = document.activeElement && document.activeElement !== document.body
-    const { item, visible } = pending
+    const { item, follow, visible, place: before } = pending
     const replaced = item && found && found.closest('article')?.dataset.item !== item
     pending = null
     if (moved) return
     element.focus({ preventScroll: true })
-    // Follow focus to another card, or to a control that the change moved out of view.
-    // Never move a page that the owner had already scrolled away from the control.
-    if (replaced || (visible && found)) found.scrollIntoView?.({ block: 'nearest' })
+    if (!follow || !found || found.closest('dialog')) return
+    // Follow focus to another card, or to a control that the change moved.
+    // Leave the page alone when the owner had already scrolled away from the control.
+    if (replaced || (visible && place(found) !== before))
+      found.scrollIntoView?.({ block: 'nearest' })
   }
 
   return {

@@ -295,6 +295,55 @@ test('background changes leave a scrolled item page where it is', async ({ page,
   await expect(page.getByText('A new note.')).toBeVisible()
   await expect(like).toBeFocused()
   expect(await page.evaluate(() => window.scrollY)).toBe(600)
+
+  // Also when the focused button is cut off or behind the sticky header.
+  const top = await like.evaluate((e) => e.getBoundingClientRect().top + window.scrollY)
+  for (const [n, offset] of [-30, 10, 40, 75].entries()) {
+    const scrolled = await page.evaluate((y) => {
+      window.scrollTo(0, y)
+      return window.scrollY
+    }, top - offset)
+    const note = 'Background note ' + n + '.'
+    await request.put('/items/' + id + '/comment', {
+      headers,
+      data: { user_comment: (note + '\n').repeat(60), feedback: [] },
+    })
+    await page.evaluate(() => new BroadcastChannel('media-recs').postMessage('changed'))
+    await expect(page.getByText(note)).toBeVisible()
+    await expect(like).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+  }
+  // The owner's own change does not move the page either while the button stays in place.
+  const scrolled = await page.evaluate(() => window.scrollY)
+  await page.keyboard.press('Enter')
+  await expect(like).toHaveAttribute('aria-pressed', 'false')
+  await expect(like).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled)
+})
+
+test('closing the editor with Escape keeps the bulk selection', async ({ page, request }) => {
+  await add(request, { urls: links('escape-selection', 3) })
+  await login(page)
+  await page.getByRole('searchbox').fill('/escape-selection/')
+  const boxes = page.locator('article input[type=checkbox]')
+  await expect(boxes).toHaveCount(3)
+  for (const box of await boxes.all()) await box.check()
+  const dialog = page.getByRole('dialog')
+  for (const focus of [
+    () => dialog.getByRole('heading', { name: 'Add media' }).click(),
+    () => dialog.getByRole('button', { name: 'Cancel' }).focus(),
+    () => dialog.getByPlaceholder('https://…').focus(),
+  ]) {
+    await page.locator('header').getByRole('button', { name: 'Add media' }).click()
+    await expect(dialog).toBeVisible()
+    await focus()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('article input:checked')).toHaveCount(3)
+  }
+  await page.locator('article').first().getByRole('button', { name: 'Neutral' }).focus()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('article input:checked')).toHaveCount(0)
 })
 
 test('a card moved with the keyboard stays in view, but a scrolled page stays put', async ({
