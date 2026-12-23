@@ -1,12 +1,12 @@
 <script setup>
 import { mediaGroups, mediaLabels, isScreen, duration, itemTitle } from '../media'
 import { applyPageFilters, useLibrary } from '../useLibrary'
-import { Clock, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
+import { Bookmark, MessageSquare, Tag, Folder, X, Plus, Trash2, Pencil } from '@lucide/vue'
 import WorkSources from './WorkSources.vue'
 import MediaCover from './MediaCover.vue'
 import SimilarItems from './SimilarItems.vue'
 const similar = ref(false)
-import { ref, toRefs } from 'vue'
+import { computed, ref, toRefs } from 'vue'
 import RatingControls from './RatingControls.vue'
 import BlockSource from './BlockSource.vue'
 import WorkProgress from './WorkProgress.vue'
@@ -16,6 +16,8 @@ const ui = useLibrary()
 const { info } = toRefs(ui)
 const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const editing = ref(false)
+// List rows keep the main actions. The item page shows everything.
+const compact = computed(() => !props.detail && ui.view === 'list')
 const { show } = ui
 function byline(item) {
   if (
@@ -93,41 +95,43 @@ function drop(e) {
     @dragend="ui.draggedLater = null"
     @dragover.prevent
     @drop.prevent="drop"
-    :class="{ selected: ui.checked.includes(item.id) }"
+    :class="{ selected: ui.checked.includes(item.id), compact }"
   >
     <MediaCover :item="item" :detail="detail" />
     <div class="entry">
-      <h1 v-if="detail">{{ itemTitle(item) }}</h1>
-      <a v-else class="title" :href="'#/item/' + item.id">{{ itemTitle(item) }}</a>
-      <a
-        v-if="item.primary_url || item.url"
-        class="source"
-        :href="item.primary_url || item.url"
-        target="_blank"
-        rel="noopener noreferrer"
-        >Open source</a
-      >
-      <WorkSources v-if="detail" :key="item.id" :item="item" />
-      <p class="byline">{{ byline(item) }}</p>
-      <p v-if="!detail && ui.filters.continue_view" class="resume">
-        <strong
-          v-if="
-            ui.filters.continue_view === 'next' && ui.page === 1 && info.items[0]?.id === item.id
-          "
-          >Up next ·
-        </strong>
-        {{ item.queue_position != null ? 'Queued' : 'Saved' }} · {{ item.created.slice(0, 10) }}
-        <template v-if="item.playback_seconds > 0">
-          · Resume at {{ duration(item.playback_seconds) }}</template
+      <div class="about">
+        <h1 v-if="detail">{{ itemTitle(item) }}</h1>
+        <a v-else class="title" :href="'#/item/' + item.id">{{ itemTitle(item) }}</a>
+        <a
+          v-if="item.primary_url || item.url"
+          class="source"
+          :href="item.primary_url || item.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Open source</a
         >
-        <template v-if="item.duration_seconds > 0">
-          · {{ duration(item.duration_seconds) }}
-          {{ item.media_type === 'tv_show' ? 'per episode' : 'total' }}</template
-        >
-        <template v-if="item.screen?.watched_episodes?.length">
-          · Episodes watched: {{ item.screen.watched_episodes.length }}</template
-        >
-      </p>
+        <WorkSources v-if="detail" :key="item.id" :item="item" />
+        <p class="byline">{{ byline(item) }}</p>
+        <p v-if="!detail && ui.filters.continue_view" class="resume">
+          <strong
+            v-if="
+              ui.filters.continue_view === 'next' && ui.page === 1 && info.items[0]?.id === item.id
+            "
+            >Up next ·
+          </strong>
+          {{ item.queue_position != null ? 'Queued' : 'Saved' }} · {{ item.created.slice(0, 10) }}
+          <template v-if="item.playback_seconds > 0">
+            · Resume at {{ duration(item.playback_seconds) }}</template
+          >
+          <template v-if="item.duration_seconds > 0">
+            · {{ duration(item.duration_seconds) }}
+            {{ item.media_type === 'tv_show' ? 'per episode' : 'total' }}</template
+          >
+          <template v-if="item.screen?.watched_episodes?.length">
+            · Episodes watched: {{ item.screen.watched_episodes.length }}</template
+          >
+        </p>
+      </div>
       <WorkProgress
         v-if="
           (detail || ui.filters.continue_view) &&
@@ -149,44 +153,16 @@ function drop(e) {
           item.screen.locale
         "
       />
-      <p v-if="item.source === 'agent'" class="reason">
+      <p v-if="!compact && item.source === 'agent'" class="reason">
         {{ item.agent || 'Agent pick' }} · {{ item.reason }}
       </p>
       <p v-if="item.excluded" class="blocked">{{ item.excluded }}</p>
       <RatingControls :item="item" />
-      <div class="item-tools">
-        <button
-          @click="show('comment', item)"
-          :aria-label="item.user_comment || item.feedback?.length ? 'Edit comment' : 'Add comment'"
-        >
-          <MessageSquare />{{
-            item.user_comment || item.feedback?.length ? 'Edit comment' : 'Comment'
-          }}
-        </button>
-        <BlockSource
-          v-if="item.youtube_id"
-          kind="channel"
-          :item="item"
-          :value="item.metadata.channel_id?.trim()"
-        />
-
-        <button :aria-expanded="editing" @click="editing = !editing">
-          <Folder />Groups ({{ item.groups.length }})
-        </button>
-      </div>
-      <div v-if="editing" class="actions memberships">
-        <label v-for="g in info.groups" :key="g.id">
-          <input
-            type="checkbox"
-            :checked="item.groups.includes(g.id)"
-            @change="membership(item, g, $event)"
-          />{{ g.name }}
-        </label>
-        <button @click="show('topic')"><Plus />New group</button>
-      </div>
-      <p v-if="item.feedback?.length" class="feedback">{{ item.feedback.join(' · ') }}</p>
-      <p class="feedback" v-if="item.user_comment">{{ item.user_comment }}</p>
-      <div class="tags" v-if="item.tags.length">
+      <p v-if="!compact && item.feedback?.length" class="feedback">
+        {{ item.feedback.join(' · ') }}
+      </p>
+      <p class="feedback" v-if="!compact && item.user_comment">{{ item.user_comment }}</p>
+      <div class="tags" v-if="!compact && item.tags.length">
         <span class="tag-chip" v-for="tag in item.tags" :key="tag">
           <button @click="applyPageFilters(ui, { tag })" :aria-label="'Browse tag ' + tag">
             {{ tag }}
@@ -210,66 +186,90 @@ function drop(e) {
           {{ label }}
         </button>
       </div>
-      <div class="item-footer">
+      <div class="item-tools">
         <button
-          class="icon"
           :title="item.later ? 'Remove from saved queue' : 'Save for later'"
           :aria-label="item.later ? 'Remove from saved queue' : 'Save for later'"
           :aria-pressed="!!item.later"
           :disabled="!ui.pageReady || ui.writing"
           @click="later(item.later ? 'remove' : 'add')"
         >
-          <Clock />
+          <Bookmark :fill="item.later ? 'currentColor' : 'none'" /><span>{{
+            item.later ? 'Saved' : 'Later'
+          }}</span>
         </button>
-        <ItemMetadata :item="item" />
         <button
-          class="icon quick-edit"
-          title="Edit details"
-          aria-label="Edit details"
-          @click="show('edit', item)"
+          @click="show('comment', item)"
+          :title="item.user_comment || item.feedback?.length ? 'Edit comment' : 'Add comment'"
+          :aria-label="item.user_comment || item.feedback?.length ? 'Edit comment' : 'Add comment'"
         >
-          <Pencil />
+          <MessageSquare /><span>{{
+            item.user_comment || item.feedback?.length ? 'Edit comment' : 'Comment'
+          }}</span>
         </button>
       </div>
-      <details class="more" :open="detail">
-        <summary>More actions</summary>
-        <div class="actions">
-          <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
-          <button
-            class="danger"
-            title="Move to recycle bin"
-            aria-label="Move to recycle bin"
-            @click="remove(item)"
+      <component :is="detail ? 'div' : 'details'" class="more">
+        <summary v-if="!detail">More actions</summary>
+        <div class="more-content">
+          <div class="item-tools">
+            <button aria-label="Edit details" @click="show('edit', item)"><Pencil />Edit</button>
+            <button aria-label="Add tags" @click="show('tags', item)"><Tag />Tags</button>
+            <button :aria-expanded="editing" @click="editing = !editing">
+              <Folder />Groups ({{ item.groups.length }})
+            </button>
+            <BlockSource
+              v-if="item.youtube_id"
+              kind="channel"
+              :item="item"
+              :value="item.metadata.channel_id?.trim()"
+            />
+            <button
+              class="danger"
+              title="Move to recycle bin"
+              aria-label="Move to recycle bin"
+              @click="remove(item)"
+            >
+              <Trash2 />Move to recycle bin
+            </button>
+          </div>
+          <div v-if="editing" class="actions memberships">
+            <label v-for="g in info.groups" :key="g.id">
+              <input
+                type="checkbox"
+                :checked="item.groups.includes(g.id)"
+                @change="membership(item, g, $event)"
+              />{{ g.name }}
+            </label>
+            <button @click="show('topic')"><Plus />New group</button>
+          </div>
+          <ItemMetadata :item="item" />
+          <details
+            v-if="
+              item.evidence &&
+              (item.evidence.likes.length ||
+                item.evidence.favorites.length ||
+                item.evidence.preferences.length ||
+                item.evidence.strategy)
+            "
           >
-            <Trash2 /> Move to recycle bin
-          </button>
+            <summary>Why this pick?</summary>
+            <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
+            <p v-for="row in item.evidence.likes" :key="row.id">
+              Liked when suggested · {{ row.title }}
+            </p>
+            <p v-for="row in item.evidence.favorites" :key="row.id">
+              Favorite when suggested · {{ row.title }}
+            </p>
+            <p v-if="item.evidence.preferences.length">
+              Taste fields · {{ item.evidence.preferences.join(', ') }}
+            </p>
+          </details>
+          <details v-if="info.similarity" @toggle="similar = $event.target.open">
+            <summary>Find similar</summary>
+            <SimilarItems v-if="similar" :item-id="item.id" />
+          </details>
         </div>
-        <details
-          v-if="
-            item.evidence &&
-            (item.evidence.likes.length ||
-              item.evidence.favorites.length ||
-              item.evidence.preferences.length ||
-              item.evidence.strategy)
-          "
-        >
-          <summary>Why this pick?</summary>
-          <p v-if="item.evidence.strategy">Strategy · {{ item.evidence.strategy }}</p>
-          <p v-for="row in item.evidence.likes" :key="row.id">
-            Liked when suggested · {{ row.title }}
-          </p>
-          <p v-for="row in item.evidence.favorites" :key="row.id">
-            Favorite when suggested · {{ row.title }}
-          </p>
-          <p v-if="item.evidence.preferences.length">
-            Taste fields · {{ item.evidence.preferences.join(', ') }}
-          </p>
-        </details>
-        <details v-if="info.similarity" @toggle="similar = $event.target.open">
-          <summary>Find similar</summary>
-          <SimilarItems v-if="similar" :item-id="item.id" />
-        </details>
-      </details>
+      </component>
     </div>
   </article>
 </template>

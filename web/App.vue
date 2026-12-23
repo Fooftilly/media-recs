@@ -1,5 +1,6 @@
 <script setup>
 import MediaPages from './components/MediaPages.vue'
+import ViewMenu from './components/ViewMenu.vue'
 import { mediaPages } from './media'
 import { applyView, createLibrary, libraryKey, libraryTabs } from './useLibrary'
 import { computed, nextTick, onUnmounted, provide, ref, toRefs, watch } from 'vue'
@@ -96,6 +97,28 @@ function clearSourceFilters() {
   for (const key of sourceFilterKeys) delete filters[key]
   ui.filters = filters
 }
+const tabName = computed(() => libraryTabs.find((tab) => tab.id === ui.filter).name)
+const pageName = computed(() => mediaPages[ui.filters.media_type] || tabName.value)
+// Keep library names out of the title of a locked page.
+watch(
+  () => (ui.open ? (ui.detail ? ui.detailTitle : pageName.value) : ''),
+  (name) => {
+    document.title = name ? name + ' · media-recs' : 'media-recs'
+  },
+  { immediate: true },
+)
+const searchBox = ref(null)
+function searchOnSlash(event) {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.defaultPrevented || event.isComposing || !searchBox.value || ui.writing) return
+  if (event.target.closest?.('input,textarea,select,[contenteditable],.drop-menu[open]')) return
+  if (document.querySelector('dialog[open]')) return
+  event.preventDefault()
+  searchBox.value.focus()
+  searchBox.value.select()
+}
+window.addEventListener('keydown', searchOnSlash)
+onUnmounted(() => window.removeEventListener('keydown', searchOnSlash))
 const small = window.matchMedia('(max-width: 840px)')
 const navigation = ref(!small.matches)
 function clearView() {
@@ -191,8 +214,11 @@ function deleteGroup() {
       <strong class="brand"><img src="/assets/mark.svg" alt="" />media-recs</strong>
       <label v-if="!ui.detail" class="search"
         ><Search /><input
+          ref="searchBox"
           type="search"
           placeholder="Search titles, creators and tags"
+          title="Search (press /)"
+          aria-keyshortcuts="/"
           aria-label="Search"
           v-model="query"
       /></label>
@@ -210,10 +236,8 @@ function deleteGroup() {
         ><div class="heading">
           <h1>
             <span v-if="ui.filters.favorite">Favorites / </span
-            ><span v-if="ui.filters.continue_view">Continue / </span
-            >{{ mediaPages[ui.filters.media_type] || libraryTabs.find((t) => t.id === filter).name
-            }}<span v-if="ui.filters.media_type && filter !== 'all'">
-              / {{ libraryTabs.find((t) => t.id === filter).name }}</span
+            ><span v-if="ui.filters.continue_view">Continue / </span>{{ pageName
+            }}<span v-if="ui.filters.media_type && filter !== 'all'"> / {{ tabName }}</span
             ><span v-if="ui.topicLabel"> / {{ ui.topicLabel }}</span>
           </h1>
           <button
@@ -242,6 +266,7 @@ function deleteGroup() {
             >
               <List />
             </button>
+            <ViewMenu />
           </div>
         </div>
         <MediaPages />

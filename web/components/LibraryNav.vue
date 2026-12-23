@@ -4,7 +4,8 @@ import {
   Ban,
   Compass,
   ListVideo,
-  Clock,
+  Bookmark,
+  CirclePlay,
   ListFilter,
   History,
   Heart,
@@ -17,7 +18,9 @@ import {
   FolderOpen,
   Folders,
   Plus,
-  SlidersHorizontal,
+  FolderCog,
+  FolderSearch,
+  UserCog,
   HardDrive,
   ChartColumn,
   Bot,
@@ -38,9 +41,8 @@ const recommendations = [
   ['Sessions', History],
 ]
 const panels = [
-  ['Organize', Folders],
-  ['Preferences', SlidersHorizontal],
-
+  ['Organize', FolderCog],
+  ['Preferences', UserCog],
   ['Library tools', Settings2],
   ['Metadata queue', HardDrive],
   ['Agents', Bot],
@@ -103,10 +105,10 @@ function forget(view) {
         :aria-pressed="ui.filters.status === 'in_progress'"
         @click="shortcut(ui.filters.status === 'in_progress' ? {} : { status: 'in_progress' })"
       >
-        <Clock />In progress
+        <CirclePlay />In progress
       </button>
       <button :aria-pressed="!!ui.filters.later" @click="shortcut({ later: true })">
-        <Clock />Save for later <b>{{ ui.info.later || 0 }}</b>
+        <Bookmark />Save for later <b>{{ ui.info.later || 0 }}</b>
       </button>
       <button
         :aria-pressed="!!ui.filters.blocked"
@@ -116,7 +118,7 @@ function forget(view) {
       </button>
       <div v-for="view in ui.info.views" :key="view.id" class="shortcut">
         <button @click="open(view)">
-          <component :is="view.kind === 'smart' ? Folders : ListFilter" />{{ view.name }}
+          <component :is="view.kind === 'smart' ? FolderSearch : ListFilter" />{{ view.name }}
         </button>
         <button :aria-label="'Remove shortcut ' + view.name" @click="forget(view)">×</button>
       </div>

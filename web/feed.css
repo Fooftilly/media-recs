@@ -32,7 +32,7 @@ article {
 }
 .selected .preview {
   box-shadow:
-    0 0 0 2px white,
+    0 0 0 2px var(--paper),
     0 0 0 5px var(--accent);
 }
 .art,
@@ -115,9 +115,9 @@ article {
 }
 .feedback {
   white-space: pre-wrap;
-  border-left: 3px solid #d8dadf;
+  border-left: 3px solid var(--line);
   padding: 3px 10px;
-  color: #414247;
+  color: var(--soft);
 }
 .rating-strip,
 .item-tools {
@@ -143,25 +143,27 @@ article {
   padding: 7px 9px;
   font-size: 12px;
   background: transparent;
-  color: #464950;
+  color: var(--soft);
 }
 .rating-strip button:hover,
 .item-tools button:hover {
-  background: #e7e8eb;
+  background: var(--hover);
 }
 .rating-strip button[aria-pressed='true'] {
-  background: #1c1d20;
-  color: white;
+  background: var(--selected);
+  color: var(--on-selected);
 }
 .statuses button[aria-pressed='true'] {
   background: var(--surface);
-  color: #202226;
+  color: var(--ink);
 }
 .rating-strip .like[aria-pressed='true'] {
   background: #116448;
+  color: white;
 }
 .rating-strip .dislike[aria-pressed='true'] {
   background: #bd1934;
+  color: white;
 }
 .rating-strip svg.lucide {
   width: 17px;
@@ -173,7 +175,7 @@ article {
   font-size: 12px;
   padding: 5px 7px;
   gap: 5px;
-  color: #484a50;
+  color: var(--soft);
 }
 .item-tools button {
   background: transparent;
@@ -201,7 +203,7 @@ article {
   background: transparent;
 }
 .tags .tag-chip button:hover {
-  background: #e4e5e7;
+  background: var(--hover);
 }
 .tags .tag-chip button:first-child {
   padding-inline: 10px;
@@ -222,8 +224,7 @@ article {
   margin-top: 0;
   font-size: 19px;
 }
-.list .rating-strip,
-.list .item-tools {
+.list .rating-strip {
   max-width: 352px;
 }
 @media (max-width: 700px) {
@@ -270,31 +271,139 @@ article {
   }
 }
 
-.item-footer {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+.item-tools button.danger {
+  color: var(--danger);
 }
-.item-footer details {
-  flex: 1;
-  min-width: 0;
+.item-tools button.danger:hover {
+  background: var(--danger-surface);
 }
-.item-footer button.icon {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  color: var(--muted);
+.item-tools {
+  justify-content: flex-start;
 }
-.metadata[open] + .quick-edit {
-  display: none;
+@media (min-width: 701px) {
+  .feed.list:not(.detail) {
+    gap: 0;
+  }
+  .feed article.compact {
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .compact .preview,
+  .compact .preview:has(.poster) {
+    aspect-ratio: 16/9;
+    border-radius: 8px;
+  }
+  .compact .stamp,
+  .compact .art span {
+    display: none;
+  }
+  .compact .art svg.lucide {
+    width: 24px;
+    height: 24px;
+  }
+  .compact .entry {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: 0 12px;
+    align-items: center;
+  }
+  .compact .entry > * {
+    grid-column: 1/-1;
+  }
+  .compact .title,
+  .compact .byline {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .compact .about {
+    display: grid;
+    grid-template-columns: fit-content(80%) minmax(0, 1fr);
+    gap: 0 12px;
+    align-items: center;
+  }
+  .compact .about > * {
+    grid-column: 1/-1;
+  }
+  .compact .title {
+    font-size: 15px;
+  }
+  .compact .byline {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .compact .about .source {
+    grid-column: 2;
+    grid-row: 2;
+    padding: 0;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .compact .byline {
+    margin: 2px 0;
+  }
+  .compact .rating-strip,
+  .compact .entry > .item-tools,
+  .compact .more {
+    grid-row: 2;
+    margin: 0;
+  }
+  .compact .rating-strip {
+    grid-column: 1;
+    flex-wrap: nowrap;
+  }
+  .compact .entry > .item-tools {
+    grid-column: 2;
+    flex-wrap: nowrap;
+  }
+  .compact .entry > .item-tools span {
+    display: none;
+  }
+  .feed .compact .more {
+    grid-column: 3;
+    margin: 0;
+    position: relative;
+  }
+  .compact .more summary {
+    width: max-content;
+  }
+  /* Open actions float, so the rows below keep their place. */
+  .compact .more-content {
+    position: absolute;
+    z-index: 2;
+    right: 0;
+    width: min(460px, 80vw);
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--paper);
+    box-shadow: 0 8px 30px #11131a33;
+  }
 }
-.item-footer .danger:hover {
-  color: var(--accent);
-  background: #ffe6e9;
-}
-.item-footer svg.lucide {
-  width: 16px;
-  height: 16px;
+@media (min-width: 1200px) {
+  .compact .entry {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .compact .about {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .compact .rating-strip,
+  .compact .entry > .item-tools,
+  .compact .more {
+    grid-row: 1;
+  }
+  .compact .rating-strip {
+    grid-column: 2;
+  }
+  .compact .entry > .item-tools {
+    grid-column: 3;
+  }
+  .feed .compact .more {
+    grid-column: 4;
+  }
 }
 @media (max-width: 359px) {
   .rating-strip button {

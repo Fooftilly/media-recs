@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openActions } from './cards'
 
 async function removeRule(page, value) {
   const row = page.locator('div.actions').filter({ hasText: 'exclude · ' + value })
@@ -42,12 +43,15 @@ test('block a channel by ID and a site from saved items, then remove the rules',
     site = card('Site test'),
     unknown = card('Unknown ID')
   const local = card('Local link')
+  await openActions(local)
   await local.locator('summary').filter({ hasText: 'Metadata' }).click()
   await expect(local.getByText(/Site blocking requires/)).toBeVisible()
   await expect(local.getByRole('button', { name: 'Block site' })).toHaveCount(0)
+  await openActions(unknown)
   await unknown.locator('summary').filter({ hasText: 'Metadata' }).click()
   await expect(unknown.getByText(/Channel ID unavailable/)).toBeVisible()
   await expect(unknown.getByRole('button', { name: 'Block channel' })).toHaveCount(0)
+  await openActions(video)
   await expect(video.getByRole('button', { name: 'Block channel' })).toBeVisible()
   await expect(video.locator('details.metadata')).not.toHaveAttribute('open', '')
   page.once('dialog', (d) => d.accept())
@@ -60,6 +64,7 @@ test('block a channel by ID and a site from saved items, then remove the rules',
   await expect(card('Namesake')).toHaveCount(0)
   await page.getByText('Back to library').click()
   await expect(video).toHaveCount(0)
+  await openActions(site)
   await site.locator('summary').filter({ hasText: 'Metadata' }).click()
   page.once('dialog', (d) => d.accept())
   await site.getByRole('button', { name: 'Block site' }).click()
@@ -111,6 +116,7 @@ test('site shortcut follows the YouTube block regardless of topic rule order', a
   await page.getByText('Open library').click()
   const cards = titles.map((title) => page.locator('article').filter({ hasText: title }))
   for (const [index, card] of cards.entries()) {
+    await openActions(card)
     await card.locator('summary').filter({ hasText: 'Metadata' }).click()
     await expect(card.getByText(index === 0 ? 'Excluded topic' : 'Excluded site')).toBeVisible()
     await expect(card.getByRole('button', { name: 'Block site' })).toHaveCount(0)

@@ -8,6 +8,7 @@ import { reactive, nextTick, provide, h } from 'vue'
 import EditorDialog from './components/EditorDialog.vue'
 import MetadataQueue from './components/MetadataQueue.vue'
 import ItemMetadata from './components/ItemMetadata.vue'
+import MediaCover from './components/MediaCover.vue'
 import RatingControls from './components/RatingControls.vue'
 import BulkControls from './components/BulkControls.vue'
 import { applyView, createLibrary, libraryKey, pageQuery } from './useLibrary'
@@ -426,10 +427,7 @@ test('a sort change during a save refresh cannot expose the old page or overwrit
     await flushPromises()
     expect(fetch.mock.calls[2][0]).toBe('/library?page=3&size=25&sort=Newest')
     expect(ui.writing).toBe(true)
-    await wrapper
-      .findAll('[aria-label="Sort"] button')
-      .find((button) => button.text() === 'Title')
-      .trigger('click')
+    await wrapper.get('.sort select').setValue('Title')
     expect(ui.pageReady).toBe(false)
     oldPage.resolve(Response.json({ ...snapshot, page: 2, items: [{ id: 20, edit_version: 0 }] }))
     await save
@@ -709,7 +707,8 @@ test('book sorting and bulk completion keep the shared API values', async () => 
       .findAll('[aria-label="' + group + '"] button')
       .find((button) => button.text() === label)
       .trigger('click')
-  await choose('Sort', 'Author')
+  expect(wrapper.get('.sort select').findAll('option').at(-1).text()).toBe('Author')
+  await wrapper.get('.sort select').setValue('Channel')
   expect(ui.sort).toBe('Channel')
   await choose('Bulk action', 'Status')
   await choose('Bulk status', 'Read')
@@ -732,4 +731,25 @@ test('the metadata queue names a paused source and when it resumes', () => {
   expect(
     render(MetadataQueue, reactive({ info, settings: {}, change: vi.fn() })).text(),
   ).not.toContain('limiting')
+})
+
+test('Continue loads covers only while automatic requests are on', () => {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  for (const automatic of [true, false]) {
+    const ui = reactive({
+      checked: [],
+      filters: { continue_view: 'next' },
+      info: { settings: { automatic } },
+      api: vi.fn(),
+    })
+    const item = { id: 1, media_type: 'video', youtube_id: 'abcdefghijk', title: 'A', metadata: {} }
+    const cover = render(MediaCover, ui, { item })
+    expect(cover.find('img').exists()).toBe(automatic)
+  }
 })

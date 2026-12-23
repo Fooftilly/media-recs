@@ -100,7 +100,7 @@ dl {
   font-size: 14px;
 }
 dt {
-  color: #626570;
+  color: var(--muted);
 }
 dd {
   margin: 0;

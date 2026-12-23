@@ -9,6 +9,7 @@ import {
   CircleMinus,
   CirclePlay,
 } from '@lucide/vue'
+import { ref } from 'vue'
 import { completedLabel, itemTitle } from '../media'
 import { useLibrary, ratings } from '../useLibrary'
 const ui = useLibrary()
@@ -58,12 +59,35 @@ function setStatus(status) {
   if (status.value === props.item.status) return
   return save('marked ' + statusLabel(status), '/bulk', 'POST', bulk('status', status.value))
 }
+// One tab stop for the strip. Arrow keys move between its buttons.
+const strip = ref(null)
+const active = ref(0)
+const buttons = () => [...strip.value.querySelectorAll('button')]
+function move(event) {
+  const all = buttons()
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+  const next = step
+    ? (active.value + step + all.length) % all.length
+    : { Home: 0, End: all.length - 1 }[event.key]
+  if (next === undefined) return
+  event.preventDefault()
+  all[next].focus()
+}
+const stop = (index) => (active.value === index ? 0 : -1)
 </script>
 <template>
-  <div class="rating-strip">
+  <div
+    ref="strip"
+    class="rating-strip"
+    role="toolbar"
+    aria-label="Rating and status"
+    @keydown="move"
+    @focusin="active = Math.max(0, buttons().indexOf($event.target))"
+  >
     <div class="ratings" role="group" aria-label="Rating">
       <button
-        v-for="r in ratings"
+        v-for="(r, index) in ratings"
+        :tabindex="stop(index)"
         :key="r.id"
         :class="r.id"
         :title="r.label"
@@ -75,6 +99,7 @@ function setStatus(status) {
       </button>
     </div>
     <button
+      :tabindex="stop(ratings.length)"
       aria-label="Favorite"
       :title="item.favorite ? 'Remove from Favorites' : 'Add to Favorites'"
       :aria-pressed="!!item.favorite"
@@ -84,7 +109,8 @@ function setStatus(status) {
     </button>
     <div class="statuses" role="group" aria-label="Status">
       <button
-        v-for="s in statuses"
+        v-for="(s, index) in statuses"
+        :tabindex="stop(ratings.length + 1 + index)"
         :key="s.value"
         :title="statusLabel(s)"
         :aria-label="statusLabel(s)"

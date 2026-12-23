@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openActions } from './cards'
 function choice(page, group, name) {
   return page
     .getByRole('group', { name: group, exact: true })
@@ -24,6 +25,7 @@ test('add, rate, comment, tag, organize, filter, export and lock', async ({ page
   await choice(page, 'Group', 'Labs').click()
   await page.getByText('Save links').click()
   const row = page.locator('article').filter({ hasText: 'Network manual' })
+  await openActions(row)
   await expect(row.getByText('Groups (1)')).toBeVisible()
   await row.getByRole('button', { name: 'Dislike', exact: true }).click()
   await expect(row.getByRole('button', { name: 'Dislike', exact: true })).toHaveAttribute(
@@ -58,6 +60,7 @@ test('mobile cross-page selection and atomic bulk edits', async ({ page }) => {
   await page.getByText('Preview links').click()
   await page.getByText('Import selected (11)').click()
   await page.getByLabel('Search', { exact: true }).fill('/batch/')
+  await page.getByLabel('View options').click()
   await choice(page, 'Browsing', 'Pages').click()
   await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
@@ -107,13 +110,14 @@ test('edit metadata, manage tags, issue and revoke a key, and delete a link', as
   const item = page
     .locator('article')
     .filter({ has: page.locator('a[href="https://example.org/metadata"]') })
+  await openActions(item)
   await item.locator('details.metadata > summary').click()
   await item.getByText('Edit title and metadata').click()
   await page.getByLabel('Library title').fill('Example article')
   await page.getByLabel('Duration (seconds)').fill('90')
   await page.getByText('Save details').click()
   await expect(item.getByRole('link', { name: 'Example article', exact: true })).toBeVisible()
-  await item.getByText('More actions').click()
+  await openActions(item)
   await item.getByRole('button', { name: 'Add tags', exact: true }).click()
   await page.getByPlaceholder('Networking, tutorials').fill('TCP')
   await page.getByText('Save tags').click()
@@ -196,13 +200,14 @@ test('deleting the last row on a page keeps subsequent refreshes on the returned
   expect(result.ok()).toBe(true)
   await login(page)
   await page.getByLabel('Search', { exact: true }).fill('/clamp/')
+  await page.getByLabel('View options').click()
   await choice(page, 'Browsing', 'Pages').click()
   await choice(page, 'Page size', '10').click()
   await expect(page.getByText('1 / 2 · 11 results')).toBeVisible()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('2 / 2 · 11 results')).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
-  await page.locator('article').getByText('More actions').click()
+  await openActions(page.locator('article'))
   await page
     .locator('article')
     .getByRole('button', { name: 'Move to recycle bin', exact: true })
@@ -304,7 +309,7 @@ test('video cards keep ratings, status and layout independent on desktop and mob
   await choice(page.locator('.settings'), 'Status', 'Completed').click()
   await choice(page, 'Saved tags', 'Steelmaking').click()
   await expect(card).toHaveCount(1)
-  await expect(page.locator('select')).toHaveCount(0)
+  await expect(card.locator('select')).toHaveCount(0)
   await page.getByRole('button', { name: 'Grid view' }).click()
   await expect(page.locator('.feed.grid')).toBeVisible()
   await expect(like).toHaveAttribute('aria-pressed', 'true')
@@ -347,6 +352,7 @@ test('thumbnail selection keeps the grid still and Escape respects the editor', 
   await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
   await page.getByLabel('Minimize actions').click()
   await expect(page.getByLabel('Bulk rating')).toBeHidden()
+  await openActions(first)
   await first.getByRole('button', { name: 'Edit details' }).click()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -388,6 +394,7 @@ test('the mobile editor shows cached metadata and sends only owner changes', asy
   await page.setViewportSize({ width: 360, height: 740 })
   await login(page)
   const item = page.locator('article').filter({ hasText: 'Inside the mill' })
+  await openActions(item)
   await item.getByRole('button', { name: 'Edit details' }).click()
   const editor = page.getByRole('dialog')
   await expect(editor.getByLabel('Video title', { exact: true })).toHaveValue('Inside the mill')
@@ -538,7 +545,7 @@ test.describe('safe save and recycle actions', () => {
       cards.filter({ has: page.getByLabel('Select item ' + id, { exact: true }) })
     const undo = page.getByRole('button', { name: 'Undo move to recycle bin' })
     page.once('dialog', (d) => d.accept())
-    await card(a.id).getByText('More actions').click()
+    await openActions(card(a.id))
     const recycle = card(a.id).getByRole('button', { name: 'Move to recycle bin' })
     await recycle.focus()
     await expect(recycle).toBeFocused()
@@ -548,7 +555,7 @@ test.describe('safe save and recycle actions', () => {
 
     // An unrelated successful edit must not hide the pending recycle receipt.
     await page.setViewportSize({ width: 390, height: 845 })
-    await card(c.id).getByText('More actions').click()
+    await openActions(card(c.id))
     await card(c.id).getByRole('button', { name: 'Add tags' }).click()
     const dialog = page.getByRole('dialog')
     await dialog.getByPlaceholder('Networking, tutorials').fill('undo-other-edit')

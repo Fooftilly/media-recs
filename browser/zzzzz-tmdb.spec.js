@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { openActions } from './cards'
 
 test('localized TMDB lookup, credits, artwork, episode titles and progress on mobile', async ({
   page,
@@ -63,6 +64,7 @@ test('localized TMDB lookup, credits, artwork, episode titles and progress on mo
     await dialog.getByText('Save work').click()
     const card = page.locator('article').filter({ hasText: 'Northern Stars' })
     await expect(card.locator('img.poster')).toHaveAttribute('src', /^blob:/)
+    await openActions(card)
     await card.locator('.metadata summary').first().click()
     await expect(card.getByRole('link', { name: 'IMDb' })).toHaveAttribute(
       'href',

@@ -209,6 +209,7 @@ def dashboard(db, group_id, blocked, media_type):
         feedback_options=REASONS,
         media_feedback=MEDIA_REASONS,
         rules=rules(db),
+        media=dict(db.execute("SELECT media_type,count(*) FROM items GROUP BY media_type")),
         groups=[dict(r) for r in db.execute("SELECT * FROM topics ORDER BY name")],
         tags=[r[0] for r in db.execute("SELECT min(name) FROM item_tags GROUP BY tag_key")],
         agents=access.list_keys(db),

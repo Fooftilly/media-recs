@@ -1,5 +1,6 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { itemTitle } from '../media'
 import { useLibrary } from '../useLibrary'
 import { useReport } from '../useReport'
 import LibraryItem from './LibraryItem.vue'
@@ -16,6 +17,12 @@ watch(
   },
   { flush: 'sync' },
 )
+watch(data, (item) => {
+  ui.detailTitle = item ? itemTitle(item) : ''
+})
+onBeforeUnmount(() => {
+  ui.detailTitle = ''
+})
 onMounted(() => back.value.focus({ preventScroll: true }))
 </script>
 <template>

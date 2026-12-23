@@ -185,7 +185,7 @@ function choose(match) {
 <style scoped>
 .lookup,
 .match {
-  border-top: 1px solid #d8dadf;
+  border-top: 1px solid var(--line);
   margin: 12px 0;
   padding-top: 10px;
 }

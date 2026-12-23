@@ -49,6 +49,15 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | web/api.js, web/useRequests.js | Authenticated fetch, stale response checks, cancellation, retry and polling |
 | web/useLibrary.js, web/useEditor.js | Shared browsing state, selection, cross-tab events and isolated editor drafts |
 
+Every color in the styles is a `:root` variable with a light and a dark value
+through `light-dark()`. web/theme.js stores the owner's choice in this browser
+and sets `data-theme`. Keep white text only on fixed accent or cover colors.
+The document title names the current page and returns to a neutral value on lock.
+Cards show rating, status, saving and comments. Put other item actions in the
+**More actions** block, which the item page renders open. RatingControls is one
+tab stop with arrow keys. List rows use the same component with a compact class.
+Use one icon per meaning across cards and navigation.
+
 Continue uses the library window and its existing media, filter, history
 and selection lifecycle. Keep `continue_view` in the structured tab snapshot.
 The owner and audited MCP `list_saved` share `browse.item_window`. Apply
@@ -666,7 +675,9 @@ npm run browser
 Python tests use temporary SQLite files. Vitest mounts Vue components and
 controls request timing. Playwright starts a disposable FastAPI instance on
 127.0.0.1:18793 (Chromium) and 127.0.0.1:18794 (Firefox), with separate
-temporary libraries and automatic requests off. Rebuild before browser tests.
+temporary libraries and automatic requests off. The chromium-dark project on
+127.0.0.1:18795 repeats the accessibility and feedback files in the dark theme.
+Rebuild before browser tests.
 Chromium runs the full suite; Firefox runs the owner, media, archive/import,
 TMDB, companion and accessibility regression files. Run either project
 with `npm run browser -- --project=chromium` or `--project=firefox`.
