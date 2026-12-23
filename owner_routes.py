@@ -3,7 +3,7 @@
 import json
 from typing import Annotated, Literal
 
-from fastapi import Body, HTTPException, Query, Response
+from fastapi import Body, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 import access
@@ -20,7 +20,7 @@ import tmdb
 import work_merge
 from browse import Browse, browse, hidden, queue
 from catalog import SAVED_TITLE, WORK_CREDIT, Rule, same_titles
-from insights import Report, recommendation_stats
+from insights import LibraryReport, Report, library_stats, recommendation_stats
 from library import Group, tag_name, upsert_rule
 from management import (
     Bulk,
@@ -184,6 +184,24 @@ def routes(app, db, thumbnails):
     def revoke(agent_id: int):
         access.revoke(db, agent_id)
 
+    @app.post("/browsers")
+    def remember(request: Request):
+        try:
+            return access.remember_browser(db, request.headers.get("user-agent", ""))
+        except PermissionError as exc:
+            raise HTTPException(403, str(exc)) from None
+
+    @app.delete("/browsers/current")
+    def forget_current():
+        browser = access.owner_browser.get()
+        if browser is None:
+            raise HTTPException(409, "This browser is not remembered.")
+        access.revoke(db, browser, kind="owner")
+
+    @app.delete("/browsers/{browser_id}")
+    def forget(browser_id: int):
+        access.revoke(db, browser_id, kind="owner")
+
     @app.get("/library")
     def library(params: Annotated[Browse, Query()]):
         return browse(db, params, overview=True)
@@ -198,6 +216,11 @@ def routes(app, db, thumbnails):
         ids: Annotated[list[Annotated[int, Field(gt=0, lt=2**63)]], Body(max_length=5000)],
     ):
         return hidden(db, params, ids)
+
+    @app.get("/insights/library")
+    def library_insights(params: Annotated[LibraryReport, Query()]):
+        with db.transaction(write=False) as conn:
+            return library_stats(conn, params)
 
     @app.get("/insights")
     def insights(params: Annotated[Report, Query()]):

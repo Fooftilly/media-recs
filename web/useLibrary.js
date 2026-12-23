@@ -2,7 +2,18 @@ import { useRequests } from './useRequests'
 import { computed, reactive, watch, inject, onMounted, onBeforeUnmount } from 'vue'
 import { completedLabel } from './media'
 import { bindNavigation, resumeBrowse, scope } from './navigation'
-import { sessionApi } from './api'
+import { request, sessionApi } from './api'
+import {
+  forgetAllKeys,
+  forgetKey,
+  holdsKey,
+  isRemembered,
+  rememberedKey,
+  rememberKey,
+  savedKey,
+  saveLockWarning,
+  takeLockWarning,
+} from './ownerKey'
 
 export const libraryKey = Symbol('library')
 export const useLibrary = () => inject(libraryKey)
@@ -38,6 +49,7 @@ export function activeFilters(filters) {
 
 export function pageQuery(ui, page = ui.page, span = ui.span) {
   const params = new URLSearchParams({ page, size: ui.batchSize, sort: ui.sort })
+  if (ui.sort === 'Random') params.set('seed', ui.seed)
   if (span > 1) params.set('span', span)
   if (ui.filter !== 'all') params.set('rating', ui.filter === 'pending' ? 'unrated' : ui.filter)
   for (const [k, v] of Object.entries({
@@ -84,13 +96,17 @@ function initialState(route) {
     page: 1,
     size: 25,
     sort: 'Newest',
+    seed: 0,
   }
 }
 
 export function createLibrary(router) {
   const ui = reactive({
     ...initialState(router?.currentRoute.value),
-    ownerKey: sessionStorage.getItem('owner') || '',
+    ownerKey: savedKey(),
+    locking: false,
+    remembering: false,
+    error: takeLockWarning(),
     pageReady: computed(() => !ui.loadingPage && ui.loadedQuery === pageQuery(ui)),
     topic: computed(() => ui.info.groups.find((g) => g.id === ui.group)),
     topicLabel: computed(() => {
@@ -127,7 +143,7 @@ export function createLibrary(router) {
       if (previous !== undefined) {
         stop()
         clearTimeout(debounce)
-        sessionStorage.removeItem('owner')
+        forgetKey(previous)
         Object.assign(ui, initialState(router?.currentRoute.value))
       }
       const session = new AbortController()
@@ -146,9 +162,57 @@ export function createLibrary(router) {
       await ui.api(path, method, body)
       ui.notice = 'Changes saved'
     })
-  function lock() {
+  // Locking ends the session in every tab and revokes the key this browser remembers,
+  // even if this tab signed in with another one.
+  async function lock() {
+    const keys = forgetAllKeys(ui.ownerKey)
+    ui.locking = true
     ui.ownerKey = ''
+    channel?.postMessage('locked')
+    const signal = AbortSignal.timeout(5000)
+    const results = await Promise.allSettled(
+      keys.map((key) => request(key, '/browsers/current', 'DELETE', undefined, { signal })),
+    )
+    // An unknown key was already revoked.
+    if (results.some(({ reason }) => reason && reason.status !== 401))
+      saveLockWarning(
+        'Library locked and the key removed from this browser. The app did not confirm that it was revoked. After you sign in, revoke this browser in Library tools.',
+      )
     location.reload()
+  }
+  // A browser has one key, which its tabs share. Two tabs can sign in at the same time.
+  const rememberBrowser = (key) =>
+    navigator.locks.request('media-recs-remember', async () => {
+      const held = rememberedKey()
+      if (held) {
+        await request(key, '/queue')
+        try {
+          await request(held, '/queue')
+          return held
+        } catch (error) {
+          // Replace a key that was revoked or expired.
+          if (error.status !== 401) throw error
+        }
+      }
+      const { token } = await request(key, '/browsers', 'POST')
+      rememberKey(token)
+      return token
+    })
+  async function signIn(remember) {
+    if (ui.remembering) return
+    if (remember && !isRemembered(ui.ownerKey)) {
+      ui.error = ''
+      ui.remembering = true
+      try {
+        ui.ownerKey = await rememberBrowser(ui.ownerKey)
+      } catch (error) {
+        ui.error = error.message
+        return
+      } finally {
+        ui.remembering = false
+      }
+    }
+    return refresh()
   }
   function toggle(item, on) {
     if (on) {
@@ -201,6 +265,7 @@ export function createLibrary(router) {
     refresh,
     change,
     lock,
+    signIn,
     toggle,
     clearSelection,
     recycleItems,
@@ -223,7 +288,7 @@ export function createLibrary(router) {
     }, 180)
   }
   watch(
-    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.browsing],
+    () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.seed, ui.browsing],
     () => {
       // The notice described the view that the owner just left.
       ui.hidden = null
@@ -247,7 +312,13 @@ export function createLibrary(router) {
   }
   onMounted(() => {
     channel = new BroadcastChannel('media-recs')
-    channel.onmessage = sync
+    channel.onmessage = ({ data }) => {
+      if (data !== 'locked') return sync()
+      // A tab that is loading, or failed to load, already holds a key.
+      if (!ui.open && !holdsKey(ui.ownerKey)) return
+      ui.ownerKey = ''
+      location.reload()
+    }
     if (ui.ownerKey) refresh()
   })
   onBeforeUnmount(() => {
@@ -265,12 +336,20 @@ export function applyPageFilters(ui, filters) {
 }
 
 export function applyView(ui, spec) {
-  const { query = '', rating = 'all', group_id = null, sort = 'Newest', ...filters } = spec
+  const {
+    query = '',
+    rating = 'all',
+    group_id = null,
+    sort = 'Newest',
+    seed = 0,
+    ...filters
+  } = spec
   Object.assign(ui, {
     query,
     filter: rating === 'unrated' ? 'pending' : rating,
     group: group_id,
     sort,
+    seed,
     filters,
     panel: '',
     page: 1,

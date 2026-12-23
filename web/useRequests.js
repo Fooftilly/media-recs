@@ -1,3 +1,4 @@
+import { forgetKey, keepKey } from './ownerKey'
 import { adjacentPage, appendBatch, nextWindow } from './scrollWindow'
 
 const fields = ['automatic', 'days', 'retry_hours']
@@ -42,7 +43,7 @@ export function useRequests(ui, api, getQuery, broadcast) {
     pollError = ''
   }
   function expire(error) {
-    sessionStorage.removeItem('owner')
+    forgetKey(ui.ownerKey)
     ui.open = false
     ui.ownerKey = ''
     ui.error = error.message
@@ -175,7 +176,7 @@ export function useRequests(ui, api, getQuery, broadcast) {
         }
       }
       applySnapshot(ui, data)
-      sessionStorage.setItem('owner', ui.ownerKey)
+      keepKey(ui.ownerKey)
       ui.open = true
       if (page) {
         // Only a matching response may clamp the requested page.

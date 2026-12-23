@@ -35,7 +35,7 @@ Node runs yt-dlp scripts. Vite and the browser test tools are build-time depende
 | sessions.py | Batch details, indexed session history, portable session validation and ID remapping |
 | taste.py | Owner profile validation, revision checks and the shared feedback vocabulary |
 | catalog.py | FTS projection, filter predicates, corrections, rule identity and exclusion policy |
-| insights.py | On-demand GET /insights and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
+| insights.py | On-demand GET /insights, GET /insights/library for the owner's own totals, and read-only MCP statistics. Compute totals before grouping so tags cannot inflate the denominator. |
 | browse.py | Owner query windows, stable sorting, counts, queue status and dashboard data |
 | metadata.py | Worker claims, bounded subprocesses, web-page extraction |
 | thumbnails.py | Owner-only image downloads, privacy checks, concurrency and time limits |
@@ -104,6 +104,20 @@ under a lock. Do not use forwarded headers. The authenticated tab uses the
 normal owner lifecycle. Never pass the code or owner key to the opener,
 launcher preferences, tunnel, MCP or companion. Test with disposable
 libraries, isolated desktop directories and simulated browser openers.
+
+A remembered browser gets its own key with the owner: digest prefix. Accept
+it only on the owner listener and check it on every request. It expires 90
+days after creation. Issue one only to a session with the startup key, never
+to another remembered browser. Keep it in local storage, not in a cookie,
+because browsers send cookies for 127.0.0.1 to every port. A browser
+has one key. A tab that signs in later reuses it, so revoking it signs out
+every tab that remembers the browser. Report a busy database as 503, since a
+401 makes the browser forget its key. Without this
+option a new tab asks for the key again on purpose. If open tabs answered
+requests for the startup key, a program that took the port of a stopped app
+could ask them for it. The loopback bind, Origin and Host checks still apply.
+The accepted risks are in the README under Sign in. `web/ownerKey.js` is the
+only code that reads or writes either stored key.
 
 The general capture extension uses a toolbar popup instead of the YouTube
 userscript. It needs no all-sites script, background worker or history
@@ -628,7 +642,7 @@ Requesting the limited entry again or retrying all failures ends the pause.
   GET /library before applying new rows. Transient failures back off to
   60 seconds. Retry reads only. A BroadcastChannel signals other open owner
   tabs after changes. Keep the overview marked stale across cancelled reads
-  or rejected edits until a current GET /library succeeds. Keys stay in
+  or rejected edits until a current GET /library succeeds. Startup keys stay in
   per-tab session storage.
 - `web/dropMenu.js` closes floating menus on Escape, an outside click or lost
   focus, and keeps them inside the window. Use it for every `details` element
@@ -647,6 +661,9 @@ Requesting the limited entry again or retrying all failures ends the pause.
   page and overview. Route downloads through the same session API. Capture
   it before asynchronous file reads so imports cannot switch credentials.
   Ignore stale responses, including late authentication failures.
+- Random sorting hashes the item ID with the owner's seed, so pages neither
+  repeat nor skip items. Saved views keep the seed. There is no "recently
+  changed" order because items do not store a modification time.
 - Publication sorting uses SQLite timestamp parsing, with date-only values at
   midnight UTC, unknown or unparseable values last and ID as a stable tie-breaker.
 

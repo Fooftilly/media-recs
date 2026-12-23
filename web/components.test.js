@@ -56,7 +56,12 @@ test('rolling reports wait for slow reads and discard them on a period change or
   const pending = Promise.withResolvers()
   const report = { totals: { picks: 1, like_pct: 100 }, rows: [] }
   const api = vi.fn().mockResolvedValue(report)
-  const panel = render(LibraryStats, reactive({ info: { stats: {} }, api }))
+  const panel = mount(LibraryStats, {
+    global: {
+      provide: { [libraryKey]: reactive({ info: {}, api }) },
+      stubs: { OwnerStats: true },
+    },
+  })
   const period = (name) =>
     panel.findAll('[aria-label="Period"] button').find((button) => button.text() === name)
   try {
@@ -722,7 +727,7 @@ test('book sorting and bulk completion keep the shared API values', async () => 
       .findAll('[aria-label="' + group + '"] button')
       .find((button) => button.text() === label)
       .trigger('click')
-  expect(wrapper.get('.sort select').findAll('option').at(-1).text()).toBe('Author')
+  expect(wrapper.get('.sort select').get('[value=Channel]').text()).toBe('Author')
   await wrapper.get('.sort select').setValue('Channel')
   expect(ui.sort).toBe('Channel')
   await choose('Bulk action', 'Status')

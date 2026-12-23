@@ -313,3 +313,43 @@ class BrowseTests(LibraryCase):
         self.assertTrue(self.saved(urls=[VIDEO], separate_from=[])["inserted"])
         batch = dict(urls=[PICK["url"], "https://example.org/x"], separate_from=[])
         self.assertEqual(self.owner.post("/items", json=batch).status_code, 400)
+
+    def test_rating_duration_and_random_order(self):
+        def add(title, minutes=None, rating=None):
+            item = self.saved(media_type="other", title=title, rating=rating)["id"]
+            if minutes:
+                self.owner.put(
+                    f"/items/{item}/details",
+                    json={"title": title, "corrections": {"duration_seconds": minutes * 60}},
+                ).raise_for_status()
+            return item
+
+        long, plain, short, liked = (
+            add("Long", 90, "dislike"),
+            add("Plain"),
+            add("Short", 5, "neutral"),
+            add("Liked", 30, "like"),
+        )
+
+        def order(sort, size=2, **params):
+            pages = [self.found("", sort=sort, size=size, page=n, **params) for n in (1, 2)]
+            return pages[0] + pages[1]
+
+        self.assertEqual(order("Rating"), [liked, short, long, plain])
+        self.assertEqual(order("Shortest"), [short, liked, long, plain])
+        self.assertEqual(order("Longest"), [long, liked, short, plain])
+        orders = {tuple(order("Random", seed=seed)) for seed in range(12)}
+        self.assertGreater(len(orders), 4)
+        for found in orders:
+            self.assertEqual(sorted(found), [long, plain, short, liked])
+        self.assertEqual(order("Random", seed=7), order("Random", size=4, seed=7)[:4])
+        for seed in (-1, 2**31, "x"):
+            response = self.owner.get("/page", params={"sort": "Random", "seed": seed})
+            self.assertEqual(response.status_code, 422)
+        spec = {"sort": "Random", "seed": 7}
+        self.owner.post(
+            "/views", json={"name": "Mix", "kind": "search", "spec": spec}
+        ).raise_for_status()
+        view = self.owner.get("/library").json()["views"][0]["id"]
+        saved = self.owner.get(f"/views/{view}").json()
+        self.assertEqual((saved["sort"], saved["seed"]), ("Random", 7))

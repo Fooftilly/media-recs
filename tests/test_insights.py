@@ -172,3 +172,44 @@ class InsightTests(LibraryCase):
         self.assertEqual([r["picks"] for r in result["rows"]], [1])
         self.assertEqual(expired["totals"]["picks"], 0)
         self.assertEqual(expired["rows"], [])
+
+    def test_library_statistics_cover_owner_items_and_agent_picks(self):
+        group = self.call("create_group", name="Shelf")["id"]
+        for title, creator, rating, tags in (
+            ("One", "Ivo", "like", ["Novel", "Balkan"]),
+            ("Two", "Ivo", "like", ["Novel"]),
+            ("Three", "Ana", "dislike", ["Essay"]),
+        ):
+            body = dict(urls=[], media_type="book", title=title, creator=creator)
+            body |= dict(rating=rating, tags=tags, group_id=group if title == "One" else None)
+            self.owner.post("/items", json=body).raise_for_status()
+        self.call("recommend_videos", videos=[PICK])
+        self.owner.post(
+            "/bulk", json={"ids": [1], "action": "status", "value": "watched"}
+        ).raise_for_status()
+        with self.db.connect() as db:
+            db.execute("UPDATE items SET created='2020-02-03 04:05:06' WHERE id=3")
+
+        def report(**params):
+            return self.owner.get("/insights/library", params=params).raise_for_status().json()
+
+        def brief(rows, key="items"):
+            return [(row["label"], row[key]) for row in rows]
+
+        full = report()
+        totals = full["totals"]
+        self.assertEqual((totals["items"], totals["added_by_owner"]), (4, 3))
+        self.assertEqual((totals["liked"], totals["disliked"], totals["unrated"]), (2, 1, 1))
+        self.assertEqual((totals["completed"], totals["pending"]), (1, 3))
+        self.assertEqual(brief(full["media"]), [("book", 3), ("video", 1)])
+        self.assertEqual(full["months"][-1]["label"], "2020-02")
+        self.assertEqual(brief(full["creators"], "liked"), [("Ivo", 2)])
+        self.assertEqual(brief(full["tags"], "liked"), [("Novel", 2), ("Balkan", 1)])
+        # The agent report still counts picks only.
+        self.assertEqual(self.owner.get("/insights").json()["totals"]["picks"], 1)
+        self.assertEqual(report(days=30)["totals"]["items"], 3)
+        self.assertEqual(report(group_id=group)["totals"]["items"], 1)
+        self.assertEqual(brief(report(group_id=group)["tags"]), [("Balkan", 1), ("Novel", 1)])
+        self.assertEqual(report(group_id=500)["media"], [])
+        self.assertEqual(self.owner.get("/insights/library?days=0").status_code, 422)
+        self.assertEqual(self.agent.get("/insights/library").status_code, 404)
