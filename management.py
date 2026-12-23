@@ -184,7 +184,7 @@ def write_details(db, item_id, body: Edit, *, check_new_matches=False):
             key != row["work_key"]
             if key
             else (media_type, title, creator, year)
-            != (row["media_type"], row["title"], row["creator"], row["release_year"])
+            != (row["media_type"], row["title"].strip(), row["creator"], row["release_year"])
         )
         if changed or previous_identity.qualifier() != work.qualifier():
             raise ValueError(

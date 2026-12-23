@@ -79,6 +79,90 @@ class ImportReviewTests(LibraryCase):
                 for i, tags in enumerate((["Books", "History"], [], ["A", "B"], ["Fixed"])):
                     self.assertEqual(self.db.items(url=base + str(i))[0]["tags"], tags)
 
+    def test_imported_titles_are_trimmed_and_stay_editable_with_progress(self):
+        text = 'url,title,type,comment\nhttps://example.org/novel," A Novel ",book," Good "\n'
+        rows = [
+            dict(url="https://example.org/json", title="\tA Novel\n", media_type="book"),
+            dict(url="https://example.org/blank", title="   "),
+        ]
+        source = dict(format="csv", text=text)
+        self.commit(source, self.review(source), [1]).raise_for_status()
+        self.owner.post("/import", json=dict(format="json", text=json.dumps(rows)))
+        [reviewed] = self.db.items(url="https://example.org/novel")
+        self.assertEqual((reviewed["title"], reviewed["user_comment"]), ("A Novel", "Good"))
+        [direct] = self.db.items(url="https://example.org/json")
+        self.assertEqual(direct["title"], "A Novel")
+        self.assertEqual(self.db.items(url="https://example.org/blank")[0]["title"], "")
+
+        # Libraries saved before titles were trimmed can hold padded values.
+        with self.db.transaction() as db:
+            db.execute("UPDATE items SET title=' A Novel ' WHERE id=?", (direct["id"],))
+
+        def version(item):
+            return self.db.items(item_id=item)[0]["edit_version"]
+
+        for item in (reviewed["id"], direct["id"]):
+            with self.subTest(item=item):
+                self.owner.put(
+                    f"/items/{item}/progress",
+                    json=dict(
+                        edit_version=version(item),
+                        media_type="book",
+                        progress=dict(unit="page", position=5, total=90),
+                    ),
+                ).raise_for_status()
+                sources = [dict(role="publisher", url=f"https://publisher.example/{item}")]
+                self.call(
+                    "edit_media",
+                    item_id=item,
+                    edit_version=version(item),
+                    changes=dict(identity=dict(sources=sources)),
+                )
+                details = dict(title="A Novel", media_type="book", corrections={})
+                self.owner.put(f"/items/{item}/details", json=details).raise_for_status()
+                [saved] = self.db.items(item_id=item)
+                self.assertEqual(saved["title"], "A Novel")
+                self.assertEqual(saved["progress"]["position"], 5)
+                for change in (
+                    dict(title="Another"),
+                    dict(media_type="article"),
+                    dict(creator="Someone"),
+                    dict(release_year=1999),
+                ):
+                    result = self.owner.put(f"/items/{item}/details", json=details | change)
+                    self.assertEqual(result.status_code, 400, change)
+                    self.assertIn("Reset reading", result.json()["detail"])
+
+    def test_differently_written_catalog_links_repeat_within_one_file(self):
+        cases = {
+            "https://www.imdb.com/title/tt0111161/?ref_=nv_sr_1": (
+                "https://WWW.IMDb.com/title/tt0111161/",
+                " https://m.imdb.com/title/tt0111161/",
+                "HTTPS://imdb.com/title/tt0111161",
+            ),
+            "https://www.themoviedb.org/movie/278": (
+                " https://WWW.TheMovieDB.org/movie/278-the-shawshank-redemption",
+            ),
+        }
+        for first, variants in cases.items():
+            for second in variants:
+                for urls in ((first, second), (second, first)):
+                    with self.subTest(urls=urls):
+                        with self.db.transaction() as db:
+                            db.execute("DELETE FROM items")
+                        rows = [
+                            dict(url=url, title=f"Title {n}", media_type="film")
+                            for n, url in enumerate(urls)
+                        ]
+                        source = dict(format="json", text=json.dumps(rows))
+                        report = self.review(source)
+                        self.assertEqual([r["state"] for r in report["rows"]], ["new", "known"])
+                        self.assertIn("Repeats row 1", report["rows"][1]["message"])
+                        self.commit(source, report, [1]).raise_for_status()
+                        self.assertEqual(len(self.db.items()), 1)
+                        alone = dict(format="json", text=json.dumps(rows[1:]))
+                        self.assertEqual(self.review(alone)["rows"][0]["state"], "known")
+
     def test_literal_bracket_tags_still_split_without_accepting_broken_arrays(self):
         source = dict(
             format="csv",

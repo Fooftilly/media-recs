@@ -23,13 +23,15 @@ class Commit(BaseModel):
 
 
 def keys(record, kind, key, manual):
-    links = set(works.urls(record.identity, key if kind == "page" else None))
+    page = key if kind == "page" else None
+    links = set(works.urls(record.identity, page))
     if kind == "video":
         links.add("video:" + key)
     if manual:
         links.add("manual:" + manual)
-    links.update(library.screen_claims(record.screen, record.url).items())
-    for url in [record.url, *(s.url for s in record.identity.sources)]:
+    links.update(library.screen_claims(record.screen, page).items())
+    # Use normalized links so repeats in a file match the same way as saved items.
+    for url in [page, *(s.url for s in record.identity.sources)]:
         if tmdb := capture.tmdb_title(url):
             links.add(("provider", ("TMDB", *tmdb.split("/"))))
         if imdb := library.imdb_title(url):
@@ -57,7 +59,9 @@ def match(db, record, kind, key, manual):
         if item := capture.known(db, link):
             matches.add(item)
     if record.screen:
-        for name, value in library.screen_claims(record.screen, record.url).items():
+        for name, value in library.screen_claims(
+            record.screen, key if kind == "page" else None
+        ).items():
             if row := library.screen_item(db, {name: value}):
                 matches.add(row[0])
     if len(matches) > 1:
