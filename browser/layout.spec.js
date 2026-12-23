@@ -212,11 +212,7 @@ test('open row actions close like the other menus', async ({ page, request }) =>
   await second.getByRole('checkbox').check()
   for (const blur of [false, true]) {
     await openActions(first)
-    if (blur)
-      await page.evaluate(async () => {
-        document.activeElement.blur()
-        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
-      })
+    if (blur) await page.evaluate(() => document.activeElement.blur())
     else await first.getByRole('button', { name: 'Edit details' }).focus()
     await page.keyboard.press('Escape')
     await expect(open).toHaveCount(0)
@@ -239,6 +235,23 @@ test('open row actions close like the other menus', async ({ page, request }) =>
     .last()
     .focus()
   await expect(open).toHaveCount(0)
+  // Both also work before the browser has reported that the panel opened.
+  for (const leave of ['focus', 'Escape', 'pointer']) {
+    await page.evaluate(async (leave) => {
+      const [row, next] = document.querySelectorAll('article')
+      row.querySelector('details.more > summary').focus()
+      row.querySelector('details.more > summary').click()
+      await Promise.resolve()
+      if (leave === 'focus') next.querySelector('a.title').focus()
+      else if (leave === 'pointer')
+        next.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      else
+        document.activeElement.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        )
+    }, leave)
+    await expect(open, leave).toHaveCount(0)
+  }
 
   // The panel stays open while its own controls work, and after its dialog closes.
   await openActions(first)

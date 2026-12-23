@@ -29,10 +29,8 @@ export function useDropMenu(menu) {
   const outside = (target) =>
     target && !menu.value.contains(target) && !target.closest('dialog') && floats()
 
-  // Browsers report the toggle a moment after opening, so also bind this to the element.
   function escape(event) {
-    if (!menu.value?.open || event.key !== 'Escape' || event.defaultPrevented || event.isComposing)
-      return
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
     if (!floats() || document.querySelector('dialog[open]')) return
     // One Escape closes only this menu. The page also uses it to clear a selection.
     event.preventDefault()
@@ -53,7 +51,16 @@ export function useDropMenu(menu) {
     document.addEventListener('pointerdown', (e) => outside(e.target) && close(), { signal })
     menu.value.addEventListener('focusout', (e) => outside(e.relatedTarget) && close(), { signal })
   }
-  watch(menu, (element) => !element && stop())
-  onBeforeUnmount(stop)
-  return { close, escape, toggled }
+  // The toggle event arrives late, after a quick key press or focus change. This does not.
+  const observer = new MutationObserver(toggled)
+  watch(menu, (element) => {
+    stop()
+    observer.disconnect()
+    if (element) observer.observe(element, { attributeFilter: ['open'] })
+  })
+  onBeforeUnmount(() => {
+    stop()
+    observer.disconnect()
+  })
+  return { close }
 }

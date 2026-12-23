@@ -18,7 +18,7 @@ const { info } = toRefs(ui)
 const props = defineProps({ detail: Boolean, item: { type: Object, required: true } })
 const editing = ref(false)
 const more = ref(null)
-const { escape, toggled } = useDropMenu(more)
+useDropMenu(more)
 // Wide windows show list rows on one line, see feed.css. The item page shows everything.
 const compact = computed(() => !props.detail && ui.view === 'list')
 const { show } = ui
@@ -211,13 +211,7 @@ function drop(e) {
           }}</span>
         </button>
       </div>
-      <component
-        :is="detail ? 'div' : 'details'"
-        ref="more"
-        class="more"
-        @toggle="toggled"
-        @keydown.esc="escape"
-      >
+      <component :is="detail ? 'div' : 'details'" ref="more" class="more">
         <summary v-if="!detail">More actions</summary>
         <div class="more-content">
           <div class="item-tools">

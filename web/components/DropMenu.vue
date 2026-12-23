@@ -3,16 +3,10 @@ import { ref } from 'vue'
 import { useDropMenu } from '../dropMenu'
 defineProps({ label: String })
 const menu = ref(null)
-const { close, escape, toggled } = useDropMenu(menu)
+const { close } = useDropMenu(menu)
 </script>
 <template>
-  <details
-    ref="menu"
-    class="drop-menu"
-    @toggle="toggled"
-    @keydown.esc="escape"
-    @click="$event.target.closest('a') && close()"
-  >
+  <details ref="menu" class="drop-menu" @click="$event.target.closest('a') && close()">
     <summary :aria-label="label" :title="label"><slot name="label" /></summary>
     <div class="popover"><slot /></div>
   </details>
