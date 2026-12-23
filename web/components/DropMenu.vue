@@ -1,0 +1,40 @@
+<script setup>
+import { ref } from 'vue'
+import { useDropMenu } from '../dropMenu'
+defineProps({ label: String })
+const menu = ref(null)
+const { close } = useDropMenu(menu)
+</script>
+<template>
+  <details ref="menu" class="drop-menu" @click="$event.target.closest('a') && close()">
+    <summary :aria-label="label" :title="label"><slot name="label" /></summary>
+    <div class="popover"><slot /></div>
+  </details>
+</template>
+<style scoped>
+.drop-menu {
+  position: relative;
+}
+summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+.popover {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  top: calc(100% + 6px);
+  width: max-content;
+  max-width: min(320px, 84vw);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 8px 30px #11131a33;
+}
+</style>

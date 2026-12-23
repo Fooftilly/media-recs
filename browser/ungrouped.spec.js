@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openActions } from './cards'
 
 test('Ungrouped follows memberships across scroll batches and link edits', async ({
   page,
@@ -34,12 +35,14 @@ test('Ungrouped follows memberships across scroll batches and link edits', async
   await expect(page.getByText('1–26 of 26', { exact: true })).toBeVisible()
   await expect(page.getByText(/loose-links\/filed/)).toHaveCount(0)
   const card = page.locator('article').filter({ hasText: urls[25] })
+  await openActions(card)
   await card.getByText('Groups (0)').click()
   await card.getByLabel('Filed links').click()
   await expect(card).toHaveCount(0)
   await expect(button('Ungrouped')).toHaveAttribute('aria-pressed', 'true')
   await button('Filed links').click()
   await expect(card).toHaveCount(1)
+  await openActions(card)
   await card.getByText('Groups (1)').click()
   await card.getByLabel('Filed links').click()
   await expect(card).toHaveCount(0)

@@ -13,10 +13,10 @@
   list-style: none;
   min-height: 34px;
   font-weight: 550;
-  color: #474950;
+  color: var(--soft);
 }
 .metadata summary:hover {
-  color: #111214;
+  color: var(--ink);
 }
 .metadata summary::-webkit-details-marker {
   display: none;
@@ -37,7 +37,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #858891;
+  background: var(--muted);
 }
 .state.ready::before {
   background: #22805d;
@@ -110,10 +110,10 @@
   padding: 3px 6px;
   font-size: 12px;
   gap: 4px;
-  color: #b00824;
+  color: var(--danger);
 }
 .field-head button:hover {
-  background: #fff1f2;
+  background: var(--danger-surface);
 }
 .field-head svg.lucide {
   width: 14px;
@@ -149,10 +149,10 @@
 }
 .details input:focus-visible,
 .details textarea:focus-visible {
-  border-color: #185ecc;
-  outline: 3px solid #185ecc21;
+  border-color: var(--focus);
+  outline: 3px solid color-mix(in srgb, var(--focus) 25%, transparent);
   outline-offset: 0;
 }
 .metadata-fields > div:has(.field-head button) :is(input, textarea) {
-  border-color: #c18d97;
+  border-color: var(--danger);
 }

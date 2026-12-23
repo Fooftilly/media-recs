@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { mediaLabels, isScreen, duration } from '../media'
+import { mediaLabels, isScreen, duration, itemTitle } from '../media'
 import {
   FileText,
   Play,
@@ -65,7 +65,7 @@ function domain(url) {
       tabindex="-1"
     >
       <span v-if="!detail && !ui.checked.length" class="visually-hidden">{{
-        item.title || item.metadata.title || item.url
+        itemTitle(item)
       }}</span>
       <div class="art">
         <template v-if="item.youtube_id"><Play fill="currentColor" /></template>
@@ -76,7 +76,7 @@ function domain(url) {
         >
       </div>
       <img
-        v-if="!ui.filters.continue_view && ui.info.settings.automatic && image"
+        v-if="ui.info.settings.automatic && image"
         :key="image"
         :class="{ poster: !!poster }"
         class="thumbnail"

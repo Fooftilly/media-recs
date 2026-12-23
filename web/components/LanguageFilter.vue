@@ -115,7 +115,7 @@ function navigate(event) {
   position: absolute;
   z-index: 2;
   width: 100%;
-  background: white;
+  background: var(--paper);
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -126,11 +126,11 @@ button {
   text-align: left;
   justify-content: flex-start;
   border-radius: 6px;
-  background: white;
+  background: var(--paper);
 }
 button:hover,
 button[aria-selected='true'] {
-  background: #202226;
-  color: white;
+  background: var(--selected);
+  color: var(--on-selected);
 }
 </style>

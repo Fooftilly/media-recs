@@ -69,6 +69,7 @@ function initialState(route) {
     versions: {},
     filters: scope(route),
     detail: route?.name === 'item',
+    detailTitle: '',
     rememberSearch: false,
     activeView: null,
     draggedLater: null,
