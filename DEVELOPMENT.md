@@ -584,6 +584,8 @@ Requesting the limited entry again or retrying all failures ends the pause.
   untrusted. Resolve and check every hop in `thumbnails.py`, connect to the
   checked address and keep the hostname for Host and TLS. Use a separate client
   per image to avoid keeping cookies. Never allow SVG or send the browser there.
+  Previews have their own slots on the server and in `web/thumbnail.js`, because
+  dead sites would otherwise hold up the provider covers.
 - The UI sends the item edit version for rating, status, comment with feedback labels, details,
   deletion and selected rows. A mismatch rejects the entire edit. Refresh and
   review the new values before resubmitting. Additive tags and memberships

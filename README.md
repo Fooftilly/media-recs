@@ -1287,7 +1287,8 @@ new links wait until the web server starts. Imports and ratings work offline.
   idle tabs. The preview image of a saved web page comes from the address that
   the page names. It has the same public address, port and redirect limits as
   the page lookup. It does not store the images. Each owner server allows four
-  concurrent thumbnail downloads. The five-second deadline includes queue
+  concurrent thumbnail downloads and three more for page previews. If a site
+  does not answer, its previews are not requested again for a minute. The five-second deadline includes queue
   time, DNS and the full response. Images are limited to 512 KiB.
 - When a site limits requests, or YouTube asks to confirm that you are not a
   bot, the queue pauses that site and leaves its other entries queued. Other

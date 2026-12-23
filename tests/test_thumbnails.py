@@ -1,6 +1,7 @@
 import asyncio
 import json
 import socket
+import time
 from unittest.mock import patch
 
 import httpx
@@ -261,6 +262,78 @@ class PagePreviewTests(LibraryCase):
         self.send.side_effect = pause
         self.assertEqual(self.owner.get(PATH).status_code, 503)
         self.send.assert_awaited_once()
+
+    def test_dead_sites_do_not_delay_provider_covers(self):
+        pages = [f"https://example.org/{number}" for number in range(6)]
+        self.owner.post("/items", json={"urls": pages}).raise_for_status()
+        self.call("recommend_videos", videos=[PICK])
+        with self.db.connect() as db:
+            db.execute(
+                """UPDATE items SET metadata=json_object('thumbnail','https://dead'||id||'.example/a.jpg')
+                WHERE youtube_id IS NULL"""
+            )
+            video = db.execute("SELECT id FROM items WHERE youtube_id IS NOT NULL").fetchone()[0]
+            previews = [
+                row[0] for row in db.execute("SELECT id FROM items WHERE youtube_id IS NULL")
+            ]
+
+        async def exercise():
+            waiting = asyncio.Event()
+            blocked = 0
+
+            async def answer(request):
+                nonlocal blocked
+                if request.url.host == "i.ytimg.com":
+                    return jpeg()
+                blocked += 1
+                if blocked == thumbnails.MAX_PREVIEWS:
+                    waiting.set()
+                await asyncio.Event().wait()
+
+            self.send.side_effect = answer
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=self.owner.app),
+                base_url=str(self.owner.base_url),
+                headers={"Authorization": "Bearer owner"},
+            ) as client:
+
+                def image(item):
+                    return client.get(f"/items/{item}/thumbnail")
+
+                requests = [asyncio.create_task(image(item)) for item in previews]
+                async with asyncio.timeout(2):
+                    await waiting.wait()
+                    self.assertEqual((await image(video)).status_code, 200)
+                self.assertFalse(any(request.done() for request in requests))
+                self.assertEqual(blocked, thumbnails.MAX_PREVIEWS)
+                responses = await asyncio.gather(*requests)
+                self.assertEqual({response.status_code for response in responses}, {503})
+
+        with patch("thumbnails.DEADLINE", 1):
+            asyncio.run(exercise())
+
+    def test_a_site_that_does_not_answer_is_left_alone_for_a_minute(self):
+        async def hang(request):
+            await asyncio.Event().wait()
+
+        for name, failure in {"refuses": httpx.ConnectError("down"), "hangs": hang}.items():
+            site = f"https://{name}.example.org"
+            self.preview(site + "/a.jpg")
+            self.send.reset_mock()
+            self.send.side_effect = failure
+            with patch("thumbnails.DEADLINE", 0.2):
+                self.assertEqual(self.owner.get(PATH).status_code, 503)
+            self.send.assert_awaited_once()
+            self.send.side_effect = lambda request: jpeg()
+            # Other images of the site wait too, but other sites do not.
+            self.preview(site + "/b.jpg")
+            self.assertEqual(self.owner.get(PATH).status_code, 503)
+            self.send.assert_awaited_once()
+            self.preview(f"https://not-{name}.example.org/a.jpg")
+            self.assertEqual(self.owner.get(PATH).status_code, 200)
+            self.preview(site + "/a.jpg")
+            with patch("thumbnails.time.monotonic", return_value=time.monotonic() + 61):
+                self.assertEqual(self.owner.get(PATH).status_code, 200)
 
     def test_items_without_a_preview_keep_their_tile(self):
         for value in (None, "", 5, "not a link"):

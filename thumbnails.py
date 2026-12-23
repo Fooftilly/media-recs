@@ -7,7 +7,9 @@ import re
 import socket
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from functools import partial
 from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
@@ -18,7 +20,9 @@ from metadata import check_port, check_public
 from musicbrainz import UUID, MusicMatch
 
 MAX_CONCURRENT = 4
+MAX_PREVIEWS = 3
 DEADLINE = 5.0
+RETRY_SITE = 60
 MAX_BYTES = 512 * 1024
 # Never add SVG. Page previews come from arbitrary sites.
 PREVIEW_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
@@ -97,6 +101,11 @@ class Thumbnails:
         self.artwork = asyncio.Lock()
         self.artwork_pause = 0
         self.slots = asyncio.Semaphore(MAX_CONCURRENT)
+        # Any site can host a preview. Keep dead ones from delaying the provider covers.
+        self.previews = asyncio.Semaphore(MAX_PREVIEWS)
+        self.unreachable = OrderedDict()
+        # A name lookup cannot be cancelled, so it must not hold a thread that others need.
+        self.lookups = ThreadPoolExecutor(16, "preview-dns")
         self.tls = httpx.create_ssl_context()
         self.client = httpx.AsyncClient(
             headers={
@@ -107,26 +116,39 @@ class Thumbnails:
             trust_env=False,
         )
 
+    async def aclose(self):
+        self.lookups.shutdown(wait=False, cancel_futures=True)
+        await self.client.aclose()
+
     async def get(self, item_id):
         try:
             # Include the queue, DNS, headers and the entire streamed body in one budget.
-            async with asyncio.timeout(DEADLINE), self.slots:
-                # A pause while this request was queued must prevent external I/O.
-                url = await asyncio.to_thread(eligible_image, self.library, item_id)
-                if not url:
+            async with asyncio.timeout(DEADLINE):
+                queued = await asyncio.to_thread(eligible_image, self.library, item_id)
+                if not queued:
                     return None
-                if url.startswith("https://coverartarchive.org/"):
-                    async with self.artwork:
-                        if url != await asyncio.to_thread(eligible_image, self.library, item_id):
-                            return None
-                        return await self._cover(url, item_id)
-                if url.startswith("https://covers.openlibrary.org/"):
-                    return await self._cover(url)
-                if isinstance(url, PagePreview):
-                    return await self._cover(url, item_id)
-                return await self._download(url)
+                async with self.previews if isinstance(queued, PagePreview) else self.slots:
+                    # A pause while this request was queued must prevent external I/O.
+                    url = await asyncio.to_thread(eligible_image, self.library, item_id)
+                    if not url:
+                        return None
+                    if type(url) is not type(queued):
+                        raise ThumbnailUnavailable
+                    return await self._fetch(item_id, url)
         except (TimeoutError, httpx.HTTPError, OSError) as exc:
             raise ThumbnailUnavailable from exc
+
+    async def _fetch(self, item_id, url):
+        if url.startswith("https://coverartarchive.org/"):
+            async with self.artwork:
+                if url != await asyncio.to_thread(eligible_image, self.library, item_id):
+                    return None
+                return await self._cover(url, item_id)
+        if url.startswith("https://covers.openlibrary.org/"):
+            return await self._cover(url)
+        if isinstance(url, PagePreview):
+            return await self._cover(url, item_id)
+        return await self._download(url)
 
     async def _cover(self, url, item_id=None):
         cached = self.covers.get(url)
@@ -136,7 +158,7 @@ class Thumbnails:
         if item_id is None:
             result = await self._download(url)
         elif isinstance(url, PagePreview):
-            result = await self._preview(item_id, url)
+            result = await self._reachable(item_id, url)
         else:
             if time.monotonic() < self.artwork_pause:
                 raise ThumbnailUnavailable
@@ -166,6 +188,26 @@ class Thumbnails:
             url = target.replace("http://", "https://", 1)
         return None
 
+    async def _reachable(self, item_id, url):
+        """Do not wait for the same dead site each time the owner opens a page."""
+        site = "/".join(url.split("/")[:3])
+        started = time.monotonic()
+        if self.unreachable.get(site, 0) > started:
+            raise ThumbnailUnavailable
+        try:
+            return await self._preview(item_id, url)
+        except (httpx.TransportError, OSError, asyncio.CancelledError) as exc:
+            # The deadline includes the queue. Only blame a site that had time to answer.
+            if (
+                not isinstance(exc, asyncio.CancelledError)
+                or time.monotonic() - started > DEADLINE / 2
+            ):
+                self.unreachable[site] = time.monotonic() + RETRY_SITE
+                self.unreachable.move_to_end(site)
+                if len(self.unreachable) > 256:
+                    self.unreachable.popitem(last=False)
+            raise
+
     async def _preview(self, item_id, original):
         """Apply the page lookup checks to every hop and connect to the checked address."""
         url = str(original)
@@ -184,10 +226,14 @@ class Thumbnails:
                     check_port(parts)
                     if kind != "page":
                         return None
-                    addresses = await asyncio.get_running_loop().getaddrinfo(
-                        parts.hostname,
-                        443 if parts.scheme == "https" else 80,
-                        type=socket.SOCK_STREAM,
+                    addresses = await asyncio.get_running_loop().run_in_executor(
+                        self.lookups,
+                        partial(
+                            socket.getaddrinfo,
+                            parts.hostname,
+                            443 if parts.scheme == "https" else 80,
+                            type=socket.SOCK_STREAM,
+                        ),
                     )
                     check_public(addresses)
                 except ValueError:

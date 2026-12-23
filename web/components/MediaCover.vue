@@ -81,7 +81,7 @@ function domain(url) {
         :class="{ poster: !!poster }"
         class="thumbnail"
         alt=""
-        v-thumbnail="{ id: item.id, api: ui.api }"
+        v-thumbnail="{ id: item.id, api: ui.api, preview: !poster && !item.youtube_id }"
       />
       <span class="stamp" v-if="isScreen(item.media_type)"
         >{{ mediaLabels[item.media_type]
