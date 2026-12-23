@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { test, expect } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
@@ -224,6 +225,76 @@ test('new items hidden by the current filters are reported and reachable', async
   await expect(page.locator('article').filter({ hasText: 'visible-arrival' })).toBeVisible()
   await track('visible-arrival')
   await expect(notice).toHaveCount(0)
+
+  // Changing the view by hand also ends the notice.
+  const search = page.getByRole('searchbox')
+  await search.fill('nothing matches this')
+  await expect(page.getByText('No matching items')).toBeVisible()
+  await open.click()
+  await dialog.getByPlaceholder('https://…').fill('https://example.org/late-arrival')
+  await dialog.getByRole('button', { name: 'Save links' }).click()
+  await expect(notice).toBeVisible()
+  await track('late-arrival')
+  await search.fill('late-arrival')
+  await expect(page.locator('article')).toHaveCount(1)
+  await expect(notice).toHaveCount(0)
+})
+
+test('a file import keeps the group and search and reports hidden items', async ({
+  page,
+  request,
+}) => {
+  const group = await (
+    await request.post('/groups', { headers, data: { name: 'Import scope' } })
+  ).json()
+  await login(page)
+  await page.getByRole('button', { name: 'Import scope', exact: true }).click()
+  await page.getByRole('searchbox').fill('scoped search')
+  await page.getByRole('button', { name: 'Library tools' }).click()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'rows.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('title,url\nImported row,https://example.org/imported-row\n'),
+  })
+  await page.getByRole('button', { name: 'Review file' }).click()
+  await page.getByRole('button', { name: 'Import selected (1)' }).click()
+  await expect(
+    page.locator('.notice').filter({ hasText: 'hidden by the current view' }),
+  ).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('All media / Import scope')
+  await expect(page.getByRole('searchbox')).toHaveValue('scoped search')
+  const { items } = await (
+    await request.get('/page', { headers, params: { query: 'imported-row' } })
+  ).json()
+  inserted.push(...items.map((item) => item.id))
+  await request.delete('/groups/' + group.id, { headers })
+})
+
+test('background changes leave a scrolled item page where it is', async ({ page, request }) => {
+  const [id] = await add(request, { urls: [], title: 'Scrolled page', media_type: 'book' })
+  await page.setViewportSize({ width: 1000, height: 420 })
+  await login(page, 'item/' + id)
+  await request.put('/items/' + id + '/comment', {
+    headers,
+    data: { user_comment: 'A long note.\n'.repeat(60), feedback: [] },
+  })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(page.getByText('A long note.')).toBeVisible()
+  const like = page.getByRole('button', { name: 'Like', exact: true })
+  await like.click()
+  await expect(like).toHaveAttribute('aria-pressed', 'true')
+  await expect(like).toBeFocused()
+  await page.evaluate(() => window.scrollTo(0, 600))
+  const reloaded = page.waitForResponse((r) => r.url().endsWith('/items/' + id))
+  await request.put('/items/' + id + '/comment', {
+    headers,
+    data: { user_comment: 'A new note.\n'.repeat(60), feedback: [] },
+  })
+  await page.evaluate(() => new BroadcastChannel('media-recs').postMessage('changed'))
+  await reloaded
+  await expect(page.getByText('A new note.')).toBeVisible()
+  await expect(like).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(600)
 })
 
 test('an unfinished duration range is explained beside the fields', async ({ page }) => {

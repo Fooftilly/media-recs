@@ -170,6 +170,7 @@ export function createLibrary(router) {
       })
       for (const id of selected) delete ui.versions[id]
       ui.checked = Object.keys(ui.versions).map(Number)
+      ui.hidden = null
       ui.recycleUndo = { id: result.undo_id, count: selected.length }
       await done?.()
     })
@@ -223,6 +224,8 @@ export function createLibrary(router) {
   watch(
     () => [ui.filters, ui.query, ui.filter, ui.group, ui.size, ui.sort, ui.browsing],
     () => {
+      // The notice described the view that the owner just left.
+      ui.hidden = null
       ui.page = ui.span = 1
       ui.edgeError = null
       reload()

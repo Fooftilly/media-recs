@@ -1,4 +1,5 @@
 import json
+import subprocess
 import time
 from threading import Event
 from unittest.mock import patch
@@ -406,10 +407,39 @@ class MetadataTests(LibraryCase):
             "ERROR: unable to download: HTTP Error 429: Too Many Requests",
             "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.",
             "ValueError: HTTP 429",
+            self.SESSION_LIMIT,
+            "ERROR: [youtube] x: Video unavailable. " + self.SESSION_LIMIT,
+            "ERROR: [youtube] x: YouTube is requiring a captcha challenge before playback",
         ):
             self.assertEqual(metadata.failure(ValueError(text)), metadata.RATE_LIMITED)
         self.assertIn("Access", metadata.failure(ValueError("Sign in to confirm your age")))
         self.assertIn("Extraction", metadata.failure(ValueError("[youtube] a429b-42900: Failed")))
+
+    SESSION_LIMIT = (
+        "This content isn't available, try again later. The current session has been "
+        "rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep`"
+    )
+
+    def test_session_limit_pauses_working_videos(self):
+        self.add_videos(3)
+        for prefix in ("", "Video unavailable. "):
+            text = "ERROR: [youtube] x: " + prefix + self.SESSION_LIMIT
+            result = subprocess.CompletedProcess([], 1, "", text)
+            with self.subTest(prefix=prefix), patch("metadata.run_bounded", return_value=result):
+                with self.assertRaises(ValueError) as caught:
+                    metadata.video_metadata("abcdefghijk")
+                self.assertNotIsInstance(caught.exception, metadata.Unavailable)
+        with patch("metadata.run_bounded", return_value=result) as run:
+            self.assertTrue(metadata.process_one(self.db))
+            self.assertFalse(metadata.process_one(self.db))
+        run.assert_called_once()
+        self.assertEqual(list(self.pause()), ["youtube.com"])
+        removed = subprocess.CompletedProcess([], 1, "", "ERROR: [youtube] x: Video unavailable")
+        with (
+            patch("metadata.run_bounded", return_value=removed),
+            self.assertRaises(metadata.Unavailable),
+        ):
+            metadata.video_metadata("abcdefghijk")
 
     def page(self, body, charset=None, status=200):
         with patch("metadata.public_connection") as connect:

@@ -46,10 +46,13 @@ export function createFocusReturn() {
     const element = found || document.querySelector('main')
     if (!element || element.closest('[inert]')) return
     const moved = document.activeElement && document.activeElement !== document.body
+    const { item } = pending
+    const replaced = item && found && found.closest('article')?.dataset.item !== item
     pending = null
     if (moved) return
     element.focus({ preventScroll: true })
-    found?.scrollIntoView?.({ block: 'nearest' })
+    // Follow focus only to another card. A reload must not move a page the owner scrolled.
+    if (replaced) found.scrollIntoView?.({ block: 'nearest' })
   }
 
   return {

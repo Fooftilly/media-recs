@@ -607,7 +607,8 @@ Requesting the limited entry again or retrying all failures ends the pause.
   per-tab session storage.
 - `web/focus.js` remembers the focused control when a write or an item reload
   makes the page inert, then returns to it. If its card left the view, focus
-  moves to the card now in that position. Route new blocking states through it.
+  moves to the card now in that position and scrolls there. Returning to the
+  same item never scrolls. Route new blocking states through it.
 - Closing an editor compares the draft with its initial values and asks before
   discarding changes. Successful saves, lock and a new owner key never ask.
 - Adding items never changes the owner's filters. `POST /items/hidden` checks

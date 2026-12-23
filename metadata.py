@@ -82,6 +82,15 @@ def run_bounded(command, *, timeout, input=None):
         return subprocess.CompletedProcess(command, child.returncode, out, err)
 
 
+# YouTube asks suspected bots to sign in or solve a captcha, and names its session limit.
+# Age and membership prompts are ordinary denials.
+RATE_LIMIT = re.compile(
+    r"\bhttp (?:error )?429\b|too many requests|not a bot"
+    r"|rate-limited by youtube|requiring a captcha challenge",
+    re.IGNORECASE,
+)
+
+
 def failure(exc):
     message = str(exc).lower()
     if isinstance(exc, Unavailable):
@@ -95,8 +104,7 @@ def failure(exc):
         return "Timeout · retry later."
     if "certificate" in message or "ssl" in message:
         return "TLS · check the certificate chain and system clock."
-    # YouTube asks suspected bots to sign in. Age and membership prompts are ordinary denials.
-    if re.search(r"\bhttp (?:error )?429\b|too many requests|not a bot", message):
+    if RATE_LIMIT.search(message):
         return RATE_LIMITED
     if "public web" in message or "nonstandard" in message:
         return "Unsupported address · use a public HTTP(S) site on its default port."
@@ -138,7 +146,8 @@ def video_metadata(video_id):
         timeout=40,
     )
     if result.returncode:
-        if re.search(
+        # The session limit can start with "Video unavailable." for a working video.
+        if not RATE_LIMIT.search(result.stderr) and re.search(
             r"video unavailable|private video|video has been removed|video has been deleted",
             result.stderr,
             re.IGNORECASE,
