@@ -3,6 +3,7 @@ from unittest.mock import patch
 import httpx
 
 import metadata
+import open_library
 from tests.support import PAGE, LibraryCase
 from tests.test_thumbnails import jpeg
 
@@ -114,6 +115,26 @@ class BookTests(LibraryCase):
         )
         self.assertEqual(len(self.db.items()), 1)
         self.assertEqual(self.agent.post("/books/search", json=dict(title="x")).status_code, 404)
+
+    def test_catalog_dates_keep_their_publication_year(self):
+        for value, expected in {
+            "c1985": 1985,
+            "[c1985]": 1985,
+            "c1985.": 1985,
+            "p1999": 1999,
+            "©1985": 1985,
+            "cop. 1998": 1998,
+            "March 1985": 1985,
+            "1985-03-01": 1985,
+            1985: 1985,
+            "12345": None,
+            "c12345": None,
+            "0985": None,
+            "undated": None,
+            None: None,
+        }.items():
+            with self.subTest(value=value):
+                self.assertEqual(open_library.year(value), expected)
 
     def test_isbn_lookup_verifies_edition_membership_and_identifier(self):
         self.send.side_effect = [

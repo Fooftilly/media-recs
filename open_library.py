@@ -39,7 +39,8 @@ def strings(values, size, limit):
 
 
 def year(value):
-    if match := re.search(r"\b([1-9][0-9]{3})\b", str(value)):
+    # Catalog dates can prefix the year with a letter, such as c1985 or p1999.
+    if match := re.search(r"(?<![0-9])([1-9][0-9]{3})(?![0-9])", str(value)):
         return int(match[1])
 
 
