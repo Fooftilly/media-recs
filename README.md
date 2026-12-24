@@ -412,8 +412,9 @@ history. Use a full backup to preserve it.
 ## Manage the library
 
 - The library opens in a thumbnail grid. Choose **List view** for compact
-  rows. Click a cover or title to open a bookmarkable item page, including
-  works without a URL. Use **Open source** to visit the primary link in a new tab.
+  rows. Click a thumbnail or **Open source** to visit the original link in a
+  new tab. Click a title to open a bookmarkable item page. Works without a URL
+  have no link to visit, so their covers open the item page too.
   **Back to library** returns to your results. Browser Back and Forward
   also work. Opening an item clears bulk selection. When
   automatic requests are off, video cards show local artwork. Articles
