@@ -140,8 +140,25 @@ class MetadataTests(LibraryCase):
                     "description": "Details",
                     "author": "Author",
                     "published": "2025-05-01",
+                    "thumbnail": None,
                 },
             )
+            for tag, expected in (
+                (
+                    'property="og:image" content="/a.png?x=1&amp;y=2"',
+                    "https://example.org/a.png?x=1&y=2",
+                ),
+                (
+                    'property="og:image:url" content="//cdn.example.org/a"',
+                    "https://cdn.example.org/a",
+                ),
+                ('name="twitter:image" content="http://a.example/b"', "http://a.example/b"),
+                ('property="og:image" content="data:image/png;base64,AAAA"', None),
+                ('property="og:image" content="javascript:alert(1)"', None),
+                ('property="og:image" content="https://u:p@example.org/a"', None),
+            ):
+                response.read.return_value = f"<title>A</title><meta {tag}>".encode()
+                self.assertEqual(metadata.page_metadata(PAGE)["thumbnail"], expected)
         with self.assertRaises(ValueError):
             metadata.page_metadata("http://127.0.0.1/article")
 

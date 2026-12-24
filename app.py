@@ -139,7 +139,7 @@ def owner_app(db, key, *, pairing=None):
             stop.set()
             thread.join()
             indexing.join()
-            await thumbnails.client.aclose()
+            await thumbnails.aclose()
 
     app = FastAPI(openapi_url=None, lifespan=lifespan)
 

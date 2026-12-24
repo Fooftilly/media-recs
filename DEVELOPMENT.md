@@ -602,6 +602,12 @@ Requesting the limited entry again or retrying all failures ends the pause.
   Acquire a slot before checking the saved setting and validated artwork path or video ID. Close the
   database connection before HTTP. Keep the queue and stream under one
   deadline. Return 503 on transient failure and 204 for ineligible images.
+- A page preview address comes from the page or an archive, so treat it as
+  untrusted. Resolve and check every hop in `thumbnails.py`, connect to the
+  checked address and keep the hostname for Host and TLS. Use a separate client
+  per image to avoid keeping cookies. Never allow SVG or send the browser there.
+  Previews have their own slots on the server and in `web/thumbnail.js`, because
+  dead sites would otherwise hold up the provider covers.
 - The UI sends the item edit version for rating, status, comment with feedback labels, details,
   deletion and selected rows. A mismatch rejects the entire edit. Refresh and
   review the new values before resubmitting. Additive tags and memberships

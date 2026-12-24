@@ -39,6 +39,13 @@ const poster = computed(
     props.item.screen?.tvmaze_poster ||
     props.item.screen?.commons_file,
 )
+const image = computed(
+  () =>
+    poster.value ||
+    props.item.youtube_id ||
+    (props.item.url && props.item.metadata.thumbnail) ||
+    undefined,
+)
 function selectOrOpen(event) {
   if (!ui.checked.length) return
   event.preventDefault()
@@ -69,12 +76,12 @@ function domain(url) {
         >
       </div>
       <img
-        v-if="ui.info.settings.automatic && (poster || item.youtube_id)"
-        :key="poster || item.youtube_id"
+        v-if="ui.info.settings.automatic && image"
+        :key="image"
         :class="{ poster: !!poster }"
         class="thumbnail"
         alt=""
-        v-thumbnail="{ id: item.id, api: ui.api }"
+        v-thumbnail="{ id: item.id, api: ui.api, preview: !poster && !item.youtube_id }"
       />
       <span class="stamp" v-if="isScreen(item.media_type)"
         >{{ mediaLabels[item.media_type]

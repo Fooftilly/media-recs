@@ -73,10 +73,10 @@ function revoke(key) {
       </li>
       <li>Create a browser key below and copy it. Leave all options off for a save-only key.</li>
       <li>
-        Reload YouTube. On search and channel pages, hover over a video or use Tab to reveal the
-        bookmark at the top left of the thumbnail. On touchscreens, tap it directly. On a video
-        page, use <strong>Save to media-recs</strong> or <strong>Rate</strong>. Paste the key on the
-        first action.
+        Reload YouTube. On the home, subscriptions, search and channel pages, hover over a video or
+        use Tab to reveal the bookmark at the top left of the thumbnail. On touchscreens, tap it
+        directly. On a video page, use <strong>Save to media-recs</strong> or <strong>Rate</strong>.
+        Paste the key on the first action.
       </li>
     </ol>
     <details open>

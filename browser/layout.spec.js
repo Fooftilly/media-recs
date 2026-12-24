@@ -329,6 +329,66 @@ test('slash focuses search and tab titles name the page', async ({ page, request
   await expect(page).toHaveTitle('media-recs')
 })
 
+test('unanswered page previews leave connections free for other covers', async ({
+  page,
+  request,
+}) => {
+  const previews = []
+  for (let n = 0; n < 7; n++)
+    previews.push(
+      await add(request, { title: 'Slow cover page ' + n, urls: ['https://example.org/slow' + n] }),
+    )
+  const video = await add(request, {
+    title: 'Slow cover video',
+    urls: ['https://youtu.be/slowcover01'],
+  })
+  await page.route(/\/(library|page)\?/, async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    if (data.settings) data.settings.automatic = 1
+    for (const item of data.items)
+      if (previews.includes(item.id)) item.metadata.thumbnail = 'https://slow.example/a.png'
+    await route.fulfill({ response, json: data })
+  })
+  // Covers load when they are visible, so make room for every row.
+  await page.setViewportSize({ width: 1366, height: 2400 })
+  // Leaving a view cancels its requests, so count only the open ones.
+  const open = new Map()
+  let videoAsked = false
+  page.on('requestfailed', (canceled) => open.delete(canceled))
+  await page.route('**/items/*/thumbnail', (route) => {
+    if (!route.request().url().includes(`/items/${video}/`)) return open.set(route.request(), route)
+    videoAsked = true
+    return route.fulfill({ status: 204 })
+  })
+  const answer = async () => {
+    const [[asked, route]] = open
+    open.delete(asked)
+    await route.fulfill({ status: 503 })
+    return asked.url()
+  }
+  await login(page)
+  await page.getByRole('button', { name: 'List view' }).click()
+  await page.getByRole('searchbox').fill('Slow cover')
+  await expect(page.locator('article')).toHaveCount(8)
+  await expect.poll(() => videoAsked).toBe(true)
+  await expect.poll(() => open.size).toBe(3)
+  // Leaving the results drops the queue and frees the slots.
+  await page.getByRole('searchbox').fill('Slow cover page 1')
+  await expect(page.locator('article')).toHaveCount(1)
+  await expect.poll(() => open.size).toBe(1)
+  await page.getByRole('searchbox').fill('Slow cover')
+  await expect(page.locator('article')).toHaveCount(8)
+  await expect.poll(() => open.size).toBe(3)
+  // Each answer makes room for the next preview, also after a failure.
+  const answered = new Set()
+  for (let n = 0; n < previews.length; n++) {
+    await expect.poll(() => open.size).toBe(Math.min(3, previews.length - n))
+    answered.add(await answer())
+  }
+  expect(answered.size).toBe(previews.length)
+})
+
 test('random order can be reshuffled and statistics cover owner items', async ({
   page,
   request,

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.4.3
+// @version      2.5.0
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -522,6 +522,10 @@
   }
   const cardSelector =
     'ytd-video-renderer,ytd-rich-item-renderer,ytd-grid-video-renderer,ytm-video-with-context-renderer,yt-lockup-view-model'
+  // Adverts, posts and collections can link to a video that the card is not about.
+  const otherCards =
+    'ytd-ad-slot-renderer,ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-post-renderer,yt-collection-thumbnail-view-model'
+  const feedPage = () => /^\/(feed\/subscriptions\/?)?$/.test(location.pathname)
   const cardStyle = element('style')
   cardStyle.textContent = `
     :where([data-yt-recs-thumbnail]){position:relative}
@@ -659,16 +663,32 @@
   // Keep pairing state off the page and discard it with each removed card.
   // YouTube may replace a thumbnail while its save is pending.
   const cardStates = new WeakMap()
-  function cards() {
-    if (!/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) return
+  let scannedUrl
+  // Long feeds change constantly. Pass the changed cards to leave the rest alone.
+  function cards(changed) {
+    if (!feedPage() && !/^\/(results|channel\/|user\/|c\/|@)/.test(location.pathname)) {
+      scannedUrl = null
+      return
+    }
+    // Another page can reuse cards that did not change while it was hidden.
+    const scan =
+      changed && scannedUrl === location.href ? changed : document.querySelectorAll(cardSelector)
+    scannedUrl = location.href
     const pairing = { key: keyNow(), id: pairingId() }
-    for (const card of document.querySelectorAll(cardSelector)) {
-      if (card.parentElement?.closest(cardSelector) || card.closest('a')) continue
-      const anchor = () =>
-        card.querySelector(
+    for (const card of scan) {
+      if (!card.isConnected || card.parentElement?.closest(cardSelector) || card.closest('a'))
+        continue
+      const videoId = () => {
+        if (card.closest(otherCards) || card.querySelector(otherCards)) return null
+        const anchor = card.querySelector(
           'a#video-title,a#video-title-link,a[href*="/watch?"],a[href*="/shorts/"]',
         )
-      const id = resultId(anchor())
+        // Mixes and playlists in a feed link to their first video.
+        if (feedPage() && anchor?.search && new URLSearchParams(anchor.search).has('list'))
+          return null
+        return resultId(anchor)
+      }
+      const id = videoId()
       const previous = cardStates.get(card)
       const old = previous?.button
       const mounted = card.querySelector('.yt-recs-card')
@@ -697,11 +717,10 @@
       button.addEventListener('click', async (event) => {
         event.stopPropagation()
         event.preventDefault()
-        if (!event.isTrusted || button.disabled || !card.isConnected || resultId(anchor()) !== id)
-          return
+        if (!event.isTrusted || button.disabled || !card.isConnected || videoId() !== id) return
         const stored = keyNow()
         const key = stored === rejected || !portOf(stored) ? connect() : stored
-        if (!key || resultId(anchor()) !== id) return
+        if (!key || videoId() !== id) return
         // First use may have paired this button while the prompt was open.
         const generation = pairingId()
         Object.assign(state, { key, id: generation })
@@ -710,7 +729,7 @@
           if (!paired() || cardStates.get(card) !== state) return
           // Retain the outcome on the original button. Only show it when the
           // card has a verified link to the same video again.
-          if (resultId(anchor()) !== id) {
+          if (videoId() !== id) {
             clearPlacement(button)
             button.remove()
           }
@@ -1257,7 +1276,26 @@
   document.addEventListener('pause', (event) => playback(false, event.target), true)
   render()
   cards()
+  // Collect outermost cards. Return false when a change can affect all of them.
+  function collectCards(record, changed) {
+    if (record.attributeName === 'dir') return false
+    const add = (node) => {
+      for (let card = node; card; card = card.parentElement?.closest(cardSelector)) node = card
+      changed.add(node)
+    }
+    const card = record.target.closest(cardSelector)
+    if (card) add(card)
+    else {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue
+        if (node.matches(cardSelector)) add(node)
+        else node.querySelectorAll(cardSelector).forEach(add)
+      }
+    }
+    return true
+  }
   let pendingCards = false
+  let changedCards = new Set()
   new MutationObserver((records) => {
     // Removed cards are no longer reachable from cards(). Release observers
     // even when navigation to a player suppresses the next card scan.
@@ -1270,11 +1308,20 @@
         }
       }
     }
-    if (pendingCards || currentVideoId()) return
+    if (currentVideoId()) {
+      // Feeds stay in the page behind a player. Check every card on return.
+      scannedUrl = null
+      return
+    }
+    if (changedCards && !records.every((record) => collectCards(record, changedCards)))
+      changedCards = null
+    if (pendingCards) return
     pendingCards = true
     setTimeout(() => {
+      const changed = changedCards
       pendingCards = false
-      cards()
+      changedCards = new Set()
+      cards(changed)
     }, 500)
   }).observe(document.body, {
     childList: true,

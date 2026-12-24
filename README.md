@@ -721,8 +721,10 @@ close the library tab after setup.
    the browser key into the first-use prompt and allow the manager to
    contact `127.0.0.1` if it asks. Later saves take one click.
 
-On search and channel pages, hover over a video or use Tab to reveal the
-bookmark in the upper-left corner of its thumbnail. Tap the bookmark directly
+On the home, subscriptions, search and channel pages, hover over a video or
+use Tab to reveal the bookmark in the upper-left corner of its thumbnail.
+Adverts, posts, mixes and playlists in a feed have no bookmark. Open a video
+to save it from the related list. Tap the bookmark directly
 on a touchscreen. A check mark means the video is saved, a clock means it is
 queued offline, and a circular arrow lets you retry. Hover over the icon for details.
 
@@ -748,7 +750,7 @@ media-recs key** removes the local copy. SQLite restore clears browser keys.
 
 Use **Library tools → YouTube companion → Optional browser permissions** to
 create a dedicated key. Each checkbox grants a limited capability. Revoke the old key after changing keys. The save-only option
-also works on supported search and channel result cards.
+also works on supported home, subscriptions, search and channel cards.
 
 In the YouTube **Rate** panel, **Check key** shows the connected browser
 name and its permissions without sending the video ID. To change them,
@@ -1311,8 +1313,11 @@ new links wait until the web server starts. Imports and ratings work offline.
   requests still contact their sources. The owner server checks the saved setting
   before each image request to i.ytimg.com, image.tmdb.org, static.tvmaze.com
   or upload.wikimedia.org, including requests from
-  idle tabs. It does not store the images. Each owner server allows four
-  concurrent thumbnail downloads. The five-second deadline includes queue
+  idle tabs. The preview image of a saved web page comes from the address that
+  the page names. It has the same public address, port and redirect limits as
+  the page lookup. It does not store the images. Each owner server allows four
+  concurrent thumbnail downloads and three more for page previews. If a site
+  does not answer, its previews are not requested again for a minute. The five-second deadline includes queue
   time, DNS and the full response. Images are limited to 512 KiB.
 - When a site limits requests, or YouTube asks to confirm that you are not a
   bot, the queue pauses that site and leaves its other entries queued. Other
@@ -1336,8 +1341,9 @@ new links wait until the web server starts. Imports and ratings work offline.
   Refresh existing entries to get new fields or wait for the next lookup.
   YouTube restrictions or changes can prevent extraction.
 - For articles the worker requests the saved URL, follows up to three
-  redirects and reads up to 512 KiB of HTML for title, description, author
-  and publication date. Without a charset in the HTTP header it uses the one
+  redirects and reads up to 512 KiB of HTML for title, description, author,
+  publication date and the address of a preview image. Pages without one keep
+  a plain tile. Refresh earlier entries to add their images. Without a charset in the HTTP header it uses the one
   declared in the page. It uses public addresses on standard HTTP(S)
   ports only. It does not run page scripts.
 - Open **Metadata → Refresh metadata** to request a new lookup. Successful
