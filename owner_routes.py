@@ -120,6 +120,10 @@ def routes(app, db, thumbnails):
             body, media_type=content_type, headers={"X-Content-Type-Options": "nosniff"}
         )
 
+    @app.put("/items/{item_id}/finished")
+    def finished_route(item_id: int, body: management.FinishedEdit):
+        return management.set_finished(db, item_id, body)
+
     @app.post("/bulk")
     def bulk_route(body: Bulk):
         return bulk(db, body)

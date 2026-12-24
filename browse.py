@@ -36,6 +36,7 @@ ORDER = {
     "Rating": "CASE rating WHEN 'like' THEN 1 WHEN 'neutral' THEN 2 WHEN 'dislike' THEN 3 ELSE 4 END,id DESC",
     "Shortest": f"nullif({DURATION},0) ASC NULLS LAST,id DESC",
     "Longest": f"nullif({DURATION},0) DESC NULLS LAST,id DESC",
+    "Finished": "finished DESC NULLS LAST,id DESC",
     # The seed keeps one order across pages. A new seed reshuffles.
     "Random": "shuffle({seed},id),id",
     "Title": f"fold(coalesce(nullif(title,''),nullif(json_extract({META},'$.title'),''),url,'{WATCH_PREFIX}'||youtube_id)),id DESC",
@@ -58,6 +59,7 @@ class Browse(Filters):
         "Rating",
         "Shortest",
         "Longest",
+        "Finished",
         "Random",
     ] = "Newest"
     seed: int = Field(default=0, ge=0, lt=2**31)

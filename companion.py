@@ -6,7 +6,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import access
-from catalog import Rule
+from catalog import Rule, set_status
 from library import WATCH_PREFIX, Group, add_membership, insert_tags, upsert_rule
 from organizer import record_edit
 
@@ -168,10 +168,9 @@ def apply(db, body):
 
 def mark_watched(db, item):
     with record_edit(db, "status", [item]):
-        db.execute(
-            "UPDATE items SET status='watched' WHERE id=? AND status IN ('pending','in_progress')",
-            (item,),
-        )
+        status = db.execute("SELECT status FROM items WHERE id=?", (item,)).fetchone()[0]
+        if status in ("pending", "in_progress"):
+            set_status(db, item, "watched")
 
 
 class Video(BaseModel):

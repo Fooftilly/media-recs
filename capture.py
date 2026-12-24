@@ -97,7 +97,7 @@ def apply(library, db, body):
         [(url, body.title, "")], fields=fields, source="owner", tags=tags, skip_known=True
     )
     if row["inserted"] and body.status != "pending":
-        db.execute("UPDATE items SET status=? WHERE id=?", (body.status, row["id"]))
+        catalog.set_status(db, row["id"], body.status)
     return dict(result="saved" if row["inserted"] else "existing", id=row["id"])
 
 

@@ -162,7 +162,8 @@ def capture(db, action, ids):
         "episodes": """media_type,status,json_extract(screen,'$.provider') provider,
             json_extract(screen,'$.tmdb_type') namespace,json_extract(screen,'$.source_id') source_id,
             coalesce(json_extract(screen,'$.watched_episodes'),'[]') watched""",
-        "status": "status",
+        "status": "status,finished",
+        "finished": "status,finished",
         "refresh": "metadata_status,next_refresh,failure,last_attempt,refreshed_at",
     }[action]
     return rows(db, f"SELECT id,{fields} FROM items WHERE id" + keys + " ORDER BY id", args)
@@ -390,7 +391,8 @@ def undo(db, key):
                 "favorite": "favorite=:favorite",
                 "progress": "progress=:progress,status=:status",
                 "episodes": "status=:status,screen=json_set(screen,'$.watched_episodes',json(:watched))",
-                "status": "status=:status",
+                "status": "status=:status,finished=:finished",
+                "finished": "finished=:finished",
                 "refresh": "metadata_status=:metadata_status,next_refresh=:next_refresh,failure=:failure,revision=revision+1",
             }[action]
             db.executemany(f"UPDATE items SET {sql} WHERE id=:id", data["before"])

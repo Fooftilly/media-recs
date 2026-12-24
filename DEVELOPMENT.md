@@ -476,7 +476,15 @@ stable release, introduce explicit schema versions and tested migrations.
 | credentials, history | Store only named key digests. History records identity, operation, outcome and time independently of credential lifetime. |
 | documents, library_fts | A view projects searchable fields. Triggers replace FTS rows on relevant item or tag changes. Row IDs match item IDs. |
 
-Schema media-recs-core-31 adds items.identity and work_claims. Store sparse
+Schema media-recs-core-32 adds items.finished, the calendar day on which the
+owner completed an item. It is null for other statuses and for completions with
+an unknown date, and a CHECK enforces both rules and the ISO format. Change a
+status only through `catalog.set_status`, which sets the date once and clears it
+with the status. Never derive a missing date from other timestamps. Status undo
+restores both values together. Earlier archives import with unknown dates. One
+column keeps the latest completion. Repeat viewings would need a separate log.
+
+Schema media-recs-core-31 added items.identity and work_claims. Store sparse
 validated JSON. Normalize ISBN-10 to ISBN-13, lowercase DOI strings and bind
 direct provider links in work_identity.prepare. Use the same prepared values
 before deriving a manual key, checking candidates or writing an archive.

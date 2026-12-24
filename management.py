@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from datetime import date
 from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import media
 import metadata
 import work_identity as works
-from catalog import validate_corrections
+from catalog import set_status, validate_corrections
 from library import (
     Group,
     add_membership,
@@ -114,7 +115,7 @@ def bulk(library, body: Bulk):
             elif body.action == "rate":
                 db.execute("UPDATE items SET rating=? WHERE id=?", (body.value or None, item))
             elif body.action == "status":
-                db.execute("UPDATE items SET status=? WHERE id=?", (body.value, item))
+                set_status(db, item, body.value)
             elif body.action == "tag":
                 insert_tags(db, item, body.tags, "owner")
             elif body.action == "group":
@@ -244,6 +245,27 @@ def set_progress(library, item_id, change):
                 ),
             )
         return receipt
+
+
+class FinishedEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    edit_version: int = Field(strict=True, ge=0)
+    finished: date | None
+
+
+def set_finished(library, item_id, change):
+    if change.finished and change.finished > date.today():
+        raise ValueError("Choose today or an earlier date.")
+    with library.transaction() as db:
+        check_version(db, item_id, change.edit_version)
+        if db.execute("SELECT status FROM items WHERE id=?", (item_id,)).fetchone()[0] != "watched":
+            raise ValueError("Only completed items have a finished date.")
+        with record_edit(db, "finished", [item_id]) as receipt:
+            db.execute(
+                "UPDATE items SET finished=? WHERE id=?",
+                (change.finished and change.finished.isoformat(), item_id),
+            )
+        return receipt or None
 
 
 class Episode(BaseModel):
