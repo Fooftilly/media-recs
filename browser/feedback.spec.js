@@ -625,6 +625,9 @@ test('a double click or a second Enter does not accept the duplicate warning', a
       if (pause === 'Enter') {
         await title.press('Enter')
         await expect(warning).toBeVisible()
+        // The warning appears before the save ends, and Enter does nothing until then.
+        // Firefox keeps the focus in the disabled field meanwhile.
+        await expect(title).toBeEnabled()
         await expect(title).toBeFocused()
         await page.keyboard.press('Enter')
         await expect.poll(() => answers).toBe(2)
