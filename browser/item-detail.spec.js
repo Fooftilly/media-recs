@@ -104,7 +104,7 @@ test('history restores the list and selection stays cleared, private searches re
   await page.getByLabel('Close panel').click()
   await search.fill(prefix)
   await expect(cards).toHaveCount(18)
-  await card.locator('.preview').click()
+  await title.click()
   await expect(source).toHaveAttribute('href', urls[9])
   await page.reload()
   await expect(source).toBeVisible()
@@ -340,4 +340,47 @@ test('review sources and combine two copies of one book on a narrow screen', asy
   expect(kept.identity.sources[0].url).toBe(link)
   await page.reload()
   await expect(page.getByRole('heading', { name: book.title })).toBeVisible()
+})
+
+test('a thumbnail opens the original link in a new tab', async ({ page, request, context }) => {
+  await context.route('https://example.org/**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: 'Original page' }),
+  )
+  const url = 'https://example.org/thumbnail-original/one'
+  const id = await add(request, { urls: [url, url + '-more'], rating: 'neutral' })
+  await login(page, 'media/web')
+  await page.getByRole('searchbox').fill('thumbnail-original')
+  const cards = page.locator('article')
+  await expect(cards).toHaveCount(2)
+  const card = cards.filter({ has: page.locator(`a.title[href="#/item/${id}"]`) })
+  const list = page.url()
+  const opens = async (thumbnail) => {
+    const [tab] = await Promise.all([context.waitForEvent('page'), thumbnail.click()])
+    await expect(tab).toHaveURL(url)
+    expect(await tab.evaluate(() => [window.opener, document.referrer])).toEqual([null, ''])
+    await tab.close()
+  }
+  await opens(card.locator('.preview'))
+  await expect(page).toHaveURL(list)
+  // While links are being selected, a thumbnail only toggles its own link.
+  await cards.getByRole('checkbox').first().check()
+  await cards.last().locator('.preview').click()
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await card.locator('.title').click()
+  await expect(page.getByRole('heading', { name: url })).toBeVisible()
+  // The item page has no title link, so find its thumbnail directly.
+  await opens(cards.locator('.preview'))
+  expect(context.pages()).toHaveLength(1)
+})
+
+test('a thumbnail without an original link opens the item page', async ({ page, request }) => {
+  const title = 'Thumbnail without a link'
+  const id = await add(request, { urls: [], media_type: 'book', title })
+  await login(page, 'media/all')
+  await page.getByRole('searchbox').fill(title)
+  await expect(page.locator('article')).toHaveCount(1)
+  await page.locator('article .preview').click()
+  await expect(page).toHaveURL(new RegExp('#/item/' + id + '$'))
+  await expect(page.locator('article .preview')).not.toHaveAttribute('href')
 })

@@ -46,6 +46,13 @@ const image = computed(
     (props.item.url && props.item.metadata.thumbnail) ||
     undefined,
 )
+const original = computed(() => props.item.primary_url || props.item.url)
+// The thumbnail opens the original link. A work without one opens its item page.
+const link = computed(() => {
+  if (ui.checked.length) return {}
+  if (original.value) return { href: original.value, target: '_blank', rel: 'noopener noreferrer' }
+  return props.detail ? {} : { href: '#/item/' + props.item.id }
+})
 function selectOrOpen(event) {
   if (!ui.checked.length) return
   event.preventDefault()
@@ -60,13 +67,13 @@ function domain(url) {
     <a
       class="preview"
       @click="selectOrOpen"
-      :href="ui.checked.length || detail ? undefined : '#/item/' + item.id"
+      v-bind="link"
       :aria-hidden="ui.checked.length ? 'true' : undefined"
       tabindex="-1"
     >
-      <span v-if="!detail && !ui.checked.length" class="visually-hidden">{{
-        itemTitle(item)
-      }}</span>
+      <span v-if="link.href" class="visually-hidden"
+        >{{ original ? 'Original link: ' : '' }}{{ itemTitle(item) }}</span
+      >
       <div class="art">
         <template v-if="item.youtube_id"><Play fill="currentColor" /></template>
         <template v-else
