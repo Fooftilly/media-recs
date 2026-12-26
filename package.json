@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "@lucide/vue": "1.92.0",
-    "vue": "3.5.47",
+    "vue": "3.5.48",
     "vue-router": "5.7.1"
   },
   "devDependencies": {
