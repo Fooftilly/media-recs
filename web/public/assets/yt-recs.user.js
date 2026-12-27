@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         media-recs · Save from YouTube
 // @namespace    https://github.com/Fooftilly/media-recs
-// @version      2.5.0
+// @version      2.5.1
 // @description  Save, rate and organize YouTube videos in your local media-recs library.
 // @match        https://www.youtube.com/*
 // @match        https://youtube.com/*
@@ -172,12 +172,24 @@
   function pending(id) {
     return 'pending:' + (optIns().queueId || '') + ':' + id
   }
+  // Tracking an unsaved video cannot succeed. Pause its automatic requests, but
+  // look again later because another tab or the library can save it too.
+  function pauseTracking(session) {
+    // A reply can predate a save that finished while it was in flight.
+    session.retryAt = session.saved ? 0 : Date.now() + 300000
+    session.saved = false
+  }
+  function resumeTracking(key, id) {
+    if (current?.id === id && current.key === key)
+      Object.assign(current.playback, { saved: true, retryAt: 0 })
+  }
   async function save(key, id, title = titleFor(id)) {
     const data = { video_id: id, title }
     const slot = pending(id)
     try {
       const response = await send(key, 'videos', data)
       if (typeof response?.inserted !== 'boolean') throw 502
+      resumeTracking(key, id)
       if (enabled('offline') && key === keyNow()) GM_deleteValue(slot)
       return response.inserted
     } catch (status) {
@@ -210,6 +222,7 @@
         const reply = await send(key, 'videos', data)
         if (!active()) break
         if (typeof reply?.inserted !== 'boolean') throw 502
+        resumeTracking(key, data.video_id)
         GM_deleteValue(name)
         if (current?.id === data.video_id) current.button.textContent = '✓ Saved to media-recs'
         state.delay = 10000
@@ -351,6 +364,7 @@
       if (!active()) return
       if (name === 'save_rate') {
         if (result?.ok !== true) throw 502
+        resumeTracking(key, id)
         hideRated(state, key)
         return
       }
@@ -369,6 +383,7 @@
         else if (result.seconds > 0) video.currentTime = result.seconds
         session.resolved = true
         session.pendingResume = false
+        session.retryAt = 0
         session.position = name === 'restart' ? 0 : undefined
         current.button.textContent = '✓ Already saved'
         return
@@ -408,12 +423,13 @@
     // A validated end belongs to this video even if YouTube advances
     // before an earlier write settles. Capture both opt-ins at the event.
     const previous = session.updating
-    if (previous && !ended) return
+    if (!ended && (previous || Date.now() < session.retryAt)) return
     // A completed video may outlive navigation, but never its pairing.
     const valid = (name) => session.pairing === pairingId() && key === keyNow() && enabled(name)
     const canSend = (name) =>
       valid(name) && (ended || (current?.playback === session && id === currentVideoId()))
     function warn(status, name) {
+      if (status === 404) pauseTracking(session)
       if (current?.playback !== session) return
       if (status === 403) current.permission(name)
       if (status === 409) current.button.textContent = notice(status, name)
@@ -1006,6 +1022,7 @@
             title: titleFor(id),
           })
           if (result?.ok !== true) throw 502
+          resumeTracking(key, id)
           if (enabled('offline') && key === keyNow()) GM_deleteValue(pending(id))
           hideRated(state, key)
           return 'Rated'

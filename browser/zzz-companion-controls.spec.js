@@ -532,6 +532,68 @@ const finish = (page) =>
     node.dispatchEvent(new Event('ended'))
   })
 
+for (const rates of [false, true]) {
+  test(
+    'tracking an unsaved video waits until it is ' + (rates ? 'rated' : 'saved'),
+    async ({ page, request }) => {
+      let exists = false
+      await page.clock.install()
+      await fixture(page, request, 'watch?v=' + first, { progress: true }, ({ body }) => {
+        if (!body.action || body.action === 'save_rate') {
+          exists = true
+          return { inserted: true, ok: true }
+        }
+        if (!exists) return { status: 404 }
+        return { ok: true, seconds: 0, item_id: 1, revision: 0 }
+      })
+      await page.locator('video').evaluate((node) => (node.currentTime = 15))
+      const ticks = async (count) => {
+        for (let i = 0; i < count; i++) {
+          await page.clock.runFor(15000)
+          await page.evaluate(() => window.reply({ body: { action: 'settle' } }))
+        }
+      }
+      await ticks(4)
+      expect(await sent(page)).toEqual(['resume'])
+      // The video can also be saved outside this page, so look again now and then.
+      await ticks(20)
+      expect(await sent(page)).toEqual(['resume', 'resume'])
+      if (rates) {
+        await page.evaluate(() => (window.prompt = () => 'like'))
+        await menu(page, 'Rate video')
+      } else {
+        const box = await page.locator('#yt-recs-companion').evaluate(() => {
+          const r = window.panelRoot.querySelector('button').getBoundingClientRect()
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+        })
+        await page.mouse.click(box.x, box.y)
+      }
+      await ticks(1)
+      await expect
+        .poll(() => sent(page))
+        .toEqual(['resume', 'resume', rates ? 'save_rate' : 'save', 'resume', 'progress'])
+    },
+  )
+}
+
+test('tracking stops asking after the video is deleted, but its end still checks', async ({
+  page,
+  request,
+}) => {
+  await page.clock.install()
+  await fixture(page, request, 'watch?v=' + first, { progress: true }, ({ body }) =>
+    body.action === 'resume' ? { seconds: 0, item_id: 1, revision: 0 } : { status: 404 },
+  )
+  await pause(page, 15)
+  await expect.poll(() => sent(page)).toEqual(['resume', 'progress'])
+  await page.evaluate(() => window.reply({ body: { action: 'resume' } }))
+  await pause(page, 30)
+  await pause(page, 45)
+  expect(await sent(page)).toEqual(['resume', 'progress'])
+  await finish(page)
+  await expect.poll(() => sent(page)).toEqual(['resume', 'progress', 'progress'])
+})
+
 for (const seconds of [50, 0]) {
   test(
     'auto-advance preserves completion while writing position ' + seconds,
