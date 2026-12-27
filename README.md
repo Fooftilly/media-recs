@@ -790,6 +790,9 @@ playback permission. Automatic features require separate opt-in.
   players. When a saved position exists, choose Resume playback or Restart
   playback in the manager menu before tracking continues. If another tab
   clears the position, Resume keeps your current time. Restart seeks to zero.
+  A video that is not in the library is not tracked. The script checks for it
+  again every five minutes, when it ends and after you save or rate it. Each
+  check of an unsaved video logs one `404 Not Found` for `/companion/action`.
 - Mark completed videos watched clears the saved position when playback
   ends, even without position tracking. It changes pending and in-progress videos to
   watched. The manual Watched button leaves the position intact. A delayed
